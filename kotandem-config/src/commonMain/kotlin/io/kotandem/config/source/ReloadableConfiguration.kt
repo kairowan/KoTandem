@@ -105,8 +105,12 @@ class ReloadableConfiguration private constructor(
      * 重新读取并校验配置，返回结构化结果；除取消外不抛出配置错误。
      * 并发调用由互斥锁串行化；只有本次读取的有效字段值或环境与当前快照不同才递增 revision 并通知，
      * 失败时返回 [ConfigurationReloadResult.Failed] 且保留旧快照。
+     *
+     * [apply] 在候选配置通过验证后、当前快照提交前执行，用于动态更新或资源重建。它可抛
+     * [InvalidSetting] 报告安全的配置字段，或抛其他异常表示应用失败；两种失败都保留旧快照且不发送更新通知。
+     * 回调必须保证自身失败时旧资源仍可使用，且不得再次调用重载（会与当前互斥锁死锁）。
      */
-    suspend fun tryReload(): ConfigurationReloadResult = reloadLock.withLock {
+    suspend fun tryReload(apply: suspend (ConfigurationSnapshot) -> Unit = {}): ConfigurationReloadResult = reloadLock.withLock {
         val previous = current.value
         val (loaded, filePresent) = try {
             loadSnapshot(previous.revision + 1, fields, environment, path, defaultPath, read, validate)
@@ -122,12 +126,20 @@ class ReloadableConfiguration private constructor(
         }
         baseFilePresent = filePresent
         if (loaded.hasSameSettings(previous)) {
-            ConfigurationReloadResult.Unchanged(previous.revision)
-        } else {
-            current.value = loaded
-            updates.tryEmit(loaded)
-            ConfigurationReloadResult.Updated(loaded)
+            return@withLock ConfigurationReloadResult.Unchanged(previous.revision)
         }
+        try {
+            apply(loaded)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: InvalidSetting) {
+            return@withLock ConfigurationReloadResult.Failed(previous.revision, safeConfigurationKey(error.key))
+        } catch (_: Exception) {
+            return@withLock ConfigurationReloadResult.Failed(previous.revision, CONFIG_APPLY_KEY)
+        }
+        current.value = loaded
+        updates.tryEmit(loaded)
+        ConfigurationReloadResult.Updated(loaded)
     }
 
     /**
@@ -171,6 +183,7 @@ class ReloadableConfiguration private constructor(
 }
 
 private const val CONFIGURATION_ERROR_KEY = "CONFIG"
+private const val CONFIG_APPLY_KEY = "CONFIG_APPLY"
 private val configurationKeyPattern = Regex("[A-Z][A-Z0-9_]*")
 
 private fun safeConfigurationKey(key: String): String =

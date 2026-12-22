@@ -1,8 +1,10 @@
 package io.kotandem.server.application
 
 import io.kotandem.config.source.ServerSettings
+import io.kotandem.config.source.ConfigurationReloadResult
+import io.kotandem.config.source.ConfigurationSnapshot
+import io.kotandem.config.source.ReloadableConfiguration
 import io.kotandem.config.source.environmentValue
-import io.kotandem.config.source.loadConfiguration
 import io.kotandem.config.source.serverFields
 import io.kotandem.core.config.Configuration
 import io.kotandem.core.config.InvalidSetting
@@ -23,6 +25,8 @@ import io.kotandem.server.transport.toServerLimits
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -36,10 +40,16 @@ import kotlin.system.exitProcess
  * Description: 收集应用的模块、插件和资源声明，预检只验证依赖图，正式启动时管理资源生命周期。
  */
 class KoTandemApplication internal constructor(
-    val configuration: Configuration,
+    initialConfiguration: Configuration,
     initialServer: ServerSettings,
     val scope: CoroutineScope,
 ) {
+    private val initialConfiguration: Configuration = initialConfiguration
+    private var reloadable: ReloadableConfiguration? = null
+
+    /** 当前正式入口使用的配置快照；重载成功后读取到新的冻结配置，旧快照保持不可变。 */
+    val configuration: Configuration get() = reloadable?.snapshot?.configuration ?: initialConfiguration
+
     /** 当前生效的服务端设置；可由 [server] DSL 在启动前覆盖。 */
     var server: ServerSettings = initialServer
         private set
@@ -60,6 +70,12 @@ class KoTandemApplication internal constructor(
             put("modules", JsonArray(ids.map { JsonPrimitive(it) }))
         }.toString()
     }
+
+    /** 当前配置版本；通过正式入口创建的应用从 1 开始，未附加可用于重载的配置时保持 1。 */
+    val configurationRevision: Long get() = reloadable?.snapshot?.revision ?: 1
+
+    /** 成功重载并提交配置后发出的通知；未附加可重载配置时为空流。 */
+    val configurationChanges: Flow<ConfigurationSnapshot> get() = reloadable?.changes ?: emptyFlow()
 
     /** 登记工厂声明。连接和其他外部资源仅在工厂中创建。 */
     fun install(module: Modules.() -> Unit) {
@@ -100,6 +116,26 @@ class KoTandemApplication internal constructor(
         check(!serverConfigured) { "Duplicate server configuration block" }
         server = ServerDsl(server).apply(configure).toServerSettings(configuration)
         serverConfigured = true
+    }
+
+    /**
+     * 重新读取正式入口的 `--config` 文件和 `KOTANDEM_CONFIG` 指定的配置。
+     *
+     * [apply] 在候选配置通过字段校验后、快照提交前运行，用于动态更新或构建新资源；抛
+     * [InvalidSetting] 会在结果中返回安全字段名，抛其他异常返回 `CONFIG_APPLY`，两种情况都保留旧快照。
+     * 该 API 只负责配置快照与回调事务，不自动重建监听器、数据库或线程池；这些资源由应用回调负责替换并在
+     * 失败时保留旧资源。当前正式入口没有自动文件轮询，调用方通过本方法、管理端点或自定义计划触发重载。
+     */
+    suspend fun tryReloadConfiguration(
+        apply: suspend (ConfigurationSnapshot) -> Unit = {},
+    ): ConfigurationReloadResult {
+        val current = reloadable ?: error("Configuration reload unavailable")
+        return current.tryReload(apply)
+    }
+
+    internal fun attachReloadable(source: ReloadableConfiguration) {
+        check(reloadable == null) { "Configuration reload already attached" }
+        reloadable = source
     }
 
     /** 启动标准 RPC 服务，向路由注入已装配完成的应用作用域。 */
@@ -162,9 +198,20 @@ fun kotandemApplication(
             }
         }
         require(fields.keys.none { it in serverFields }) { "Duplicate configuration field" }
-        val source = loadConfiguration(serverFields + fields, ::environmentValue, path ?: environmentValue("KOTANDEM_CONFIG"))
+        val reloadable = ReloadableConfiguration.load(
+            fields = serverFields + fields,
+            environment = ::environmentValue,
+            path = path ?: environmentValue("KOTANDEM_CONFIG"),
+            validate = { ServerSettings(it, port) },
+        )
+        val source = reloadable.snapshot.configuration
         val settings = ServerSettings(source, port)
-        runBlocking { KoTandemApplication(source, settings, this).apply(configure).launch(checkOnly) }
+        runBlocking {
+            KoTandemApplication(source, settings, this)
+                .also { it.attachReloadable(reloadable) }
+                .apply(configure)
+                .launch(checkOnly)
+        }
     } catch (error: InvalidSetting) {
         val key = error.key.takeIf { it.matches(Regex("[A-Z][A-Z0-9_]*")) } ?: "CONFIG"
         writeEvent("""{"event":"config.invalid","key":"$key"}""")

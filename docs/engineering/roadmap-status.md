@@ -24,7 +24,7 @@
 - `FileAuditSink` 支持 JSON Lines、可选 `maxFileBytes` 单备份轮转。
 - `FileJobStore` 持久化 Job 定义，`JobScheduler.restore` 可重绑并重新调度；没有跨进程文件锁或错过时刻补偿。
 - `tenantAccess` 已覆盖单次、批量、WebSocket、SSE 与文件路由；SSE 现在也安装 RequestContext/TenantContext。
-- **未完成**：配置热重载接入、真实 OTLP Collector 的持续验收、可续传上传跨重启、缓存一致性业务接线、长时间 soak 与生产压测。
+- **未完成**：配置重载的自动触发和资源重建业务接入（已接入正式入口 API、候选提交前应用回调和失败保留旧快照）、真实 OTLP Collector 的持续验收、可续传上传跨重启、缓存一致性业务接线、长时间 soak 与生产压测。
 
 ## 第五阶段：开发者体验
 - CLI 支持契约检查、OpenAPI 与 SDK 生成；`kotandem-test` 测试助手已扩展。

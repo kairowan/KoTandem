@@ -168,7 +168,7 @@ python3 tools/test_faults.py macosArm64 --variant debug
 
 `tools/test_soak.py` 以真实后端、临时 PostgreSQL／Redis 执行读写负载并输出分位数；`--hours 24` 才是 24 小时稳定性门槛，短时运行只验证脚本和基本恢复，不能替代长稳结论。`tools/test_faults.py` 注入截断请求、准入过载、非法关联头和重启恢复；更细的取消、超时和断线下游场景由客户端、连接池和数据模块的单测覆盖。
 
-已知未覆盖或刻意保留的边界：普通 PostgreSQL 连接仍同步建连；异步驱动的 1ms 轮询未做吞吐基准；流式查询使用独立只读事务，不提供加入当前事务的游标；COPY 仅支持固定 CSV 文本、无任意导出查询；默认并发值未做目标部署压测；调度器为单进程内存调度，JobLock 只有内存实现，JobStore 支持 JSON 文件持久化；发件箱、缓存失效通道与离线模块样例未接业务；配置热重载没有接入服务端；OTLP 已能按配置接入样例入口并由资源生命周期排空，但尚未有真实 Collector 的持续集成验收；源码契约清单不展开继承、泛型、类型别名或自定义序列化器；iOS／JS／Linux 的运行行为没有在本次环境中逐一验证。所有“未验证”项都应视为上线前仍需完成的工作，而不是已通过。
+已知未覆盖或刻意保留的边界：普通 PostgreSQL 连接仍同步建连；异步驱动的 1ms 轮询未做吞吐基准；流式查询使用独立只读事务，不提供加入当前事务的游标；COPY 仅支持固定 CSV 文本、无任意导出查询；默认并发值未做目标部署压测；调度器为单进程内存调度，JobLock 只有内存实现，JobStore 支持 JSON 文件持久化；发件箱、缓存失效通道与离线模块样例未接业务；配置重载已接入正式入口 API 和候选提交前回调，但没有自动文件轮询，应用仍需为资源重建提供自己的原子回调；OTLP 已能按配置接入样例入口并由资源生命周期排空，但尚未有真实 Collector 的持续集成验收；源码契约清单不展开继承、泛型、类型别名或自定义序列化器；iOS／JS／Linux 的运行行为没有在本次环境中逐一验证。所有“未验证”项都应视为上线前仍需完成的工作，而不是已通过。
 
 ## 9. 文件传输（第十一阶段）
 
@@ -289,7 +289,11 @@ Gradle 插件用 `kotandem { mappers(project(":server"), "demo.mapping", "src/co
 
 ### 配置重载
 
-[ReloadableConfiguration](../../kotandem-config/src/commonMain/kotlin/io/kotandem/config/source/ReloadableConfiguration.kt) 提供 `load(...)`、不可变 `snapshot`（`revision` 从 1 开始）、`changes` 热流、`tryReload()`（返回 `Updated`／`Unchanged`／`Failed`）与 `reload()`。它复用文件分层、环境覆盖、字段白名单、占位符解析和 `validate` 预检；同一有效配置不递增版本，失败保留旧快照且只返回安全字段编码。**只有显式调用才读取文件与环境，没有文件监视器或后台轮询**；更新也只更换快照，不重建已经启动的连接、线程池、监听器或服务。当前服务端入口没有接入它，修改配置仍需重启。
+[ReloadableConfiguration](../../kotandem-config/src/commonMain/kotlin/io/kotandem/config/source/ReloadableConfiguration.kt) 提供 `load(...)`、不可变 `snapshot`（`revision` 从 1 开始）、`changes` 热流、`tryReload(apply)`（返回 `Updated`／`Unchanged`／`Failed`）与 `reload()`。它复用文件分层、环境覆盖、字段白名单、占位符解析和 `validate` 预检；同一有效配置不递增版本，失败保留旧快照且只返回安全字段编码。
+
+`tryReload(apply)` 在候选配置通过校验后、提交新快照前调用应用回调：回调抛 `InvalidSetting` 返回该安全字段名，抛其他异常返回 `CONFIG_APPLY`，取消原样传播；这些失败都不递增 revision、不发送通知并保留旧快照。回调负责动态配置的应用或新资源构建及其失败的清理，提交前不得再次调用重载；成功通过后才替换快照并通知订阅者。
+
+正式 `kotandemApplication` 已通过 `ReloadableConfiguration` 加载 `--config`、环境覆盖和白名单字段，`KoTandemApplication` 暴露 `configuration`（始终读当前快照）、`configurationRevision`、`configurationChanges` 与 `tryReloadConfiguration(apply)`；注册表与服务器如需重载需由应用回调决定安全字段并原子替换资源。**仍然只有显式调用才读取文件与环境，没有文件监视器、SIGHUP 或后台轮询**；监听端口、连接池、线程池等入口资源不会因快照更新自动重建，修改这些配置仍需应用回调或重启。
 
 ### Cron、JobLock 与 JobStore
 

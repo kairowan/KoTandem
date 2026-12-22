@@ -189,6 +189,30 @@ class ReloadableConfigurationTest {
     }
 
     @Test
+    fun failedApplyKeepsOldSnapshotAndCanBeRetried() = runTest {
+        val files = mutableMapOf("app.yaml" to validYaml(8101))
+        val reloadable = reloadable(files)
+        val before = reloadable.snapshot
+        files["app.yaml"] = validYaml(8102)
+
+        val failure = reloadable.tryReload { error("resource rebuild failed") }
+        assertEquals(ConfigurationReloadResult.Failed(1, "CONFIG_APPLY"), failure)
+        assertSame(before, reloadable.snapshot)
+        assertEquals("8101", reloadable.snapshot.values["PORT"])
+
+        val invalid = reloadable.tryReload { throw InvalidSetting("RESTART_REQUIRED") }
+        assertEquals(ConfigurationReloadResult.Failed(1, "RESTART_REQUIRED"), invalid)
+        assertSame(before, reloadable.snapshot)
+
+        var appliedRevision = 0L
+        val updated = reloadable.tryReload { next -> appliedRevision = next.revision }
+        assertEquals(2L, appliedRevision)
+        assertEquals(2, reloadable.snapshot.revision)
+        assertEquals("8102", reloadable.snapshot.values["PORT"])
+        assertTrue(updated is ConfigurationReloadResult.Updated)
+    }
+
+    @Test
     fun environmentProfilesAreReevaluatedWithoutMutatingExistingSettings() = runTest {
         val files = mutableMapOf(
             "app.yaml" to "kotandem: {application: {environment: development}, server: {port: 8101}}",

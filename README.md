@@ -6,7 +6,7 @@
 
 **当前状态**　根工程是开发快照，支持 HTTP + JSON 单次 RPC 和 WebSocket 订阅。示例可以查询、更新和订阅本人资料。构建时从共享 Kotlin 接口生成请求封装、调用定义、客户端代理和服务端绑定，序列化器由编译器生成。用户资料可以存入 PostgreSQL，也可以使用默认内存仓储。账号模式支持注册、登录、会话轮换、注销和管理员撤销。已在同机两个 Native 服务进程间验证 PostgreSQL 提交通知、订阅补读以及可选的 Redis 资料缓存与共享限流。写调用支持可选的幂等键，数据库调用可按配置输出脱敏的慢查询和连接池指标。仓库的 CI 工作流会在 Linux x64 与 macOS ARM64 上自动执行验收；`v*` 标签会为 Linux x64、Linux ARM64 与 macOS ARM64 构建带清单和校验和的原生发布包。仓库提供部署示例，实际生产上线仍需按目标环境验收。框架模块和 `kotandem-bom` 可发布 Maven 构件到本地或可配置仓库，但未配置签名与中央仓库发布，见 [Maven 构件与 BOM](docs/release/README.md)。
 
-第八至十三阶段加入了资源作用域、熔断／舱壁／重试预算／限流端口、健康探针与 `/health/*`、`TypedQuery`、`DataLoader`、`upsertAll`、SQLite 与 MySQL 适配器、声明式运行期（含 `@Scheduled` 生成注册器）、文件传输及 CBOR／gzip／批量／SSE 协议扩展、离线缓存与写队列、OTLP JSON／Prometheus 导出、可手动调用的配置重载、Cron／JobLock／JobStore 端口，以及 OpenAPI／SDK 等 CLI 工具。服务端已接入受保护指标出口，样例已注册 PostgreSQL 健康探针；样例入口已可通过 `monitoring.otlp.*` 配置启用增量 OTLP 批导出，配置重载仍未接入服务入口，调度器仍是单进程内存实现。共享仓储已按会话方言生成 SQL，三库共享兼容性套件在 SQLite、PostgreSQL 17、MariaDB 13.1.2 和 Oracle MySQL 8.4.13 临时实例通过。详见[框架通用能力](docs/engineering/framework-capabilities.md)。
+第八至十三阶段加入了资源作用域、熔断／舱壁／重试预算／限流端口、健康探针与 `/health/*`、`TypedQuery`、`DataLoader`、`upsertAll`、SQLite 与 MySQL 适配器、声明式运行期（含 `@Scheduled` 生成注册器）、文件传输及 CBOR／gzip／批量／SSE 协议扩展、离线缓存与写队列、OTLP JSON／Prometheus 导出、可手动调用的配置重载、Cron／JobLock／JobStore 端口，以及 OpenAPI／SDK 等 CLI 工具。服务端已接入受保护指标出口，样例已注册 PostgreSQL 健康探针；样例入口已可通过 `monitoring.otlp.*` 配置启用增量 OTLP 批导出，正式应用入口已暴露带提交前应用回调的配置重载 API（尚无自动文件轮询），调度器仍是单进程内存实现。共享仓储已按会话方言生成 SQL，三库共享兼容性套件在 SQLite、PostgreSQL 17、MariaDB 13.1.2 和 Oracle MySQL 8.4.13 临时实例通过。详见[框架通用能力](docs/engineering/framework-capabilities.md)。
 
 [目标架构](docs/architecture/README.md) · [工程设计](docs/engineering/README.md) · [框架通用能力（第四至十三阶段）](docs/engineering/framework-capabilities.md) · [编码规范](docs/engineering/coding.md) · [构建脚本](build.sh)
 

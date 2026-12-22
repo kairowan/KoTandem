@@ -60,6 +60,7 @@ try {
 ## 多数据源选择与变更唤醒
 
 - 生成器支持 `@DataSource("name")`：声明在仓储接口上时作为所有方法的默认数据源，声明在方法上时覆盖默认值；带该注解的仓储改为注入 `DataSourceRegistry`，读取调用 `forRead(name)`，写入调用 `forWrite(name)`。没有该注解的仓储继续注入 `RepositoryContext`，保持原有构造方式。未声明默认值时必须为每个方法提供注解，否则生成在编译前失败。
+- 内置连接池在事务业务块内安装当前实际连接池标记。活动事务内的 `forRead` 固定到该事务已经选择的数据库，不再轮转到副本，因此写事务内的读取保持读己之所写；`forWrite` 只有在活动事务位于同一路由主库时才允许继续。活动事务中的调用无法解析到本路由时抛出 `CrossDataSourceTransactionException`，不会隐式另开一个数据源事务或静默回退主库。每个 `forRead()`／`forWrite()` 访问器在下一次事务或流式读取开始时才选择实际连接池；事务外仍按顺序轮转副本。
 - `DataSourceRegistry.healthChecks(prefix)` 为每个登记数据源生成独立 readiness 健康检查，在主库执行 `SELECT 1`；失败只返回 DOWN，不回传驱动异常文本。
 - [ChangeFeed](../../kotandem-core/src/commonMain/kotlin/io/kotandem/core/change/ChangeFeed.kt) 统一数据库通知与轮询：`PollingChangeFeed` 按固定间隔发送全量唤醒，`PostgresChangeFeed` 包装 LISTEN/NOTIFY 分区通知。`ChangeSignal.listen(feed)` 负责连接在首次就绪和重连时补读、分区唤醒映射；应用仍负责取消与重连循环。MySQL 没有原生通知，使用轮询来源。
 
@@ -69,4 +70,4 @@ try {
 
 ## 尚未完成
 
-[DataSourceRouting 与 DataSourceRegistry](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/transaction/DataSourceRouting.kt) 提供具名主库/只读副本的显式选择和关闭生命周期；`@DataSource` 只选择入口，不解析 SQL、不做跨库事务。示例后端的 PostgreSQL PL/pgSQL、触发器、分区和部分索引脚本尚未移植为 MySQL/SQLite 版本，示例后端通过配置切换三个数据库与完整业务运行仍未完成。多数据源的跨库边界、读写固定和错误语义仍需补齐。
+[DataSourceRouting 与 DataSourceRegistry](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/transaction/DataSourceRouting.kt) 提供具名主库/只读副本的显式选择和关闭生命周期；`@DataSource` 只选择入口，不解析 SQL、不做跨库事务，也不提供分布式事务。显式跨数据源调用需要在活动事务之外打开新事务，并由业务接受其独立提交和失败边界。示例后端的 PostgreSQL PL/pgSQL、触发器、分区和部分索引脚本尚未移植为 MySQL/SQLite 版本，示例后端通过配置切换三个数据库与完整业务运行仍未完成。

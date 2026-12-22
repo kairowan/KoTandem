@@ -1,11 +1,13 @@
 package io.kotandem.data.transaction
 
 import io.kotandem.core.health.HealthStatus
+import io.kotandem.data.pool.ConnectionPool
+import io.kotandem.data.statement.SqlResult
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -47,6 +49,21 @@ class DataSourceRoutingTest {
         }
     }
 
+    /**
+     * Project Name: KoTandem
+     * Class Name: LabelConnection
+     * Description: 返回固定标签并记录事务控制调用的最小连接，用于验证连接池安装的事务路由标记。
+     */
+    private class LabelConnection(private val label: String) : SqlConnection {
+        override fun begin() = Unit
+        override fun commit() = Unit
+        override fun rollback() = Unit
+        override fun close() = Unit
+        override fun query(sql: String, parameters: List<String?>): List<List<String?>> = listOf(listOf(label))
+        override fun fetch(sql: String, parameters: List<String?>): SqlResult =
+            SqlResult(listOf("source"), listOf(listOf(label)))
+    }
+
     @Test
     fun writesAndPlainDatabaseCallsUsePrimaryWhileReadsRotateReplicas() = runTest {
         val events = mutableListOf<String>()
@@ -60,13 +77,14 @@ class DataSourceRoutingTest {
         assertEquals("primary", routing.transaction { probe() })
         assertEquals("primary", routing.withSession { probe() })
         assertEquals("primary", routing.write { probe() })
-        assertSame(primary, routing.forWrite())
+        assertEquals("primary", routing.forWrite().transaction { probe() })
         assertEquals("replica-a", routing.read { probe() })
         assertEquals("replica-b", routing.forRead().transaction { probe() })
         assertEquals("replica-a", routing.forRead().transaction { probe() })
         assertEquals("replica-b", routing.read { probe() })
         assertEquals(
             listOf(
+                "transaction:primary",
                 "transaction:primary",
                 "transaction:primary",
                 "transaction:primary",
@@ -84,9 +102,9 @@ class DataSourceRoutingTest {
         val events = mutableListOf<String>()
         val primary = FakeDatabase("primary", events)
         val routing = DatabaseRouting(primary)
-        assertSame(primary, routing.forRead())
+        assertEquals("primary", routing.forRead().transaction { query("probe").single().single() })
         assertEquals("primary", routing.read { query("probe").single().single() })
-        assertEquals(listOf("transaction:primary"), events)
+        assertEquals(listOf("transaction:primary", "transaction:primary"), events)
     }
 
     @Test
@@ -109,6 +127,42 @@ class DataSourceRoutingTest {
         assertEquals("replica", registry.read("main") { query("probe").single().single() })
         registry.close()
         assertFailsWith<IllegalStateException> { registry.register("other", primary) }
+    }
+
+    @Test
+    fun activeTransactionPinsReadsAndRejectsImplicitSourceSwitches() = runTest {
+        fun pool(label: String) = ConnectionPool(1, StandardTestDispatcher(testScheduler)) { LabelConnection(label) }
+        val primary = pool("primary")
+        val replica = pool("replica")
+        val audit = pool("audit")
+        val registry = DataSourceRegistry()
+        registry.register("main", primary, listOf(replica))
+        registry.register("audit", audit)
+        try {
+            assertEquals("replica", registry.read("main") { query("probe").single().single() })
+            registry.write("main") {
+                assertEquals("primary", registry.forRead("main").withSession {
+                    query("probe").single().single()
+                })
+                assertFailsWith<CrossDataSourceTransactionException> {
+                    registry.forRead("audit").transaction { query("nested") }
+                }
+                assertEquals("primary", registry.forWrite("main").withSession {
+                    query("probe").single().single()
+                })
+            }
+            registry.read("main") {
+                assertFailsWith<CrossDataSourceTransactionException> {
+                    registry.forWrite("main").transaction { query("write") }
+                }
+                assertFailsWith<CrossDataSourceTransactionException> {
+                    registry.forRead("audit").transaction { query("nested") }
+                }
+            }
+            assertEquals("audit", registry.forRead("audit").transaction { query("probe").single().single() })
+        } finally {
+            registry.close()
+        }
     }
 
     @Test

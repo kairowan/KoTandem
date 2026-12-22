@@ -16,8 +16,8 @@
 ## 第三阶段：数据库
 - 共享仓储、查询构建器与连接池事务会话已按 `RepositoryContext.dialect` 生成 SQL；PostgreSQL 保留 `$n`/`RETURNING`，SQLite 使用 `?`/`RETURNING`/`ON CONFLICT`，MySQL 使用 `?`/反引号/原生 `ON DUPLICATE KEY UPDATE`，无 `RETURNING` 时在事务内按受影响行数回读。SQLite 与 MySQL 驱动不再替换共享仓储的 PostgreSQL 时间表达式。
 - 新增 `kotandem-test` 的 `RepositoryCompatibilitySuite` 共享三库兼容性检查（CRUD、批量、upsert、分页、乐观锁、逻辑删除、回滚、保存点和 REQUIRED 事务），并已在 SQLite、PostgreSQL 17、Oracle MySQL 8.4.13 临时实例通过；MySQL 目录查询已修复 8.4 保留字 `generated`。
-- `@DataSource` 路由、轮转副本、数据源健康检查与路由关闭已落地；样例后端尚未完整跑 MySQL/SQLite。
-- **未完成**：示例后端通过配置完整切换三个数据库、`@DataSource` 跨库事务边界与读写固定语义、CI 中的三库持续矩阵。此前 MariaDB 13.1.2 验收继续保留；Oracle MySQL 8.4.13 是一次性隔离实例验收，不是持续矩阵。
+- `@DataSource` 路由、轮转副本、数据源健康检查与路由关闭已落地；新增活动事务的连接池标记，事务内读取固定在当前库、写入口仍要求本路由主库，跨数据源隐式调用抛出 `CrossDataSourceTransactionException`。样例后端尚未完整跑 MySQL/SQLite。
+- **未完成**：示例后端通过配置完整切换三个数据库、跨数据源调用的显式业务示例、CI 中的三库持续矩阵。此前 MariaDB 13.1.2 验收继续保留；Oracle MySQL 8.4.13 是一次性隔离实例验收，不是持续矩阵。
 
 ## 第四阶段：生产能力
 - OTLP JSON HTTP 传输、一次性快照导出和可取消周期导出已提供，但未接入服务入口，也没有批处理/重试。

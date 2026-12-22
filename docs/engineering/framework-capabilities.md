@@ -244,7 +244,7 @@ python3 tools/test_faults.py macosArm64 --variant debug
 
 ### 多数据源、结构差异与诊断
 
-- [DataSourceRouting](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/transaction/DataSourceRouting.kt) 的 `DataSourceRegistry` 在启动时校验名称并持有主库和可选只读副本；普通事务／`withSession` 只走主库，显式 `read { … }`／`forRead()` 才轮转副本。它不解析 SQL，不自动回退主库，也不提供跨库事务。
+- [DataSourceRouting](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/transaction/DataSourceRouting.kt) 的 `DataSourceRegistry` 在启动时校验名称并持有主库和可选只读副本；普通事务／`withSession` 只走主库，显式 `read { … }`／`forRead()` 才轮转副本。连接池在事务业务块内安装连接池标记后，活动事务内的读取固定到当前数据库、写入口必须仍是本路由主库，跨路由调用抛出 `CrossDataSourceTransactionException`，不会隐式拆成两个事务。它不解析 SQL，不自动回退主库，也不提供跨库事务。
 - [SchemaDiff](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/schema/SchemaDiff.kt) 在 common 中比较生成的 `TableSchema` 与 PostgreSQL 目录 `SchemaTableSnapshot`，报告表、列、类型、可空、主键和生成列差异。`ColumnSchema.generated` 是可选期望值；它不替代启动时的只读结构校验。
 - [MigrationPreview](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/schema/MigrationPreview.kt) 用内存词法掩码分析已拆分的语句或受管 `Migration`，给出操作计数与风险标记（`NO_TRANSACTION`、`DROP_*`、`TRUNCATE`、无 WHERE 的 UPDATE／DELETE、`TYPE_CHANGE`、`DATA_LOSS_CANDIDATE`）。不保存 SQL 原文；风险是保守提示，不替代真实数据库验证。
 - PostgreSQL 的 [Database.explain](../../kotandem-data-postgres/src/nativeMain/kotlin/io/kotandem/data/postgres/query/Explain.kt) 接受单条可信只读查询和绑定参数，用 `REQUIRES_NEW` 加 `SET TRANSACTION READ ONLY` 单独执行，支持 `ANALYZE`、计划大小／节点上限，返回不含 SQL、参数、关系名和错误文本的 `QueryPlan`。

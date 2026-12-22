@@ -25,6 +25,7 @@ import io.kotandem.data.transaction.Propagation
 import io.kotandem.data.transaction.SingleReadConnection
 import io.kotandem.data.transaction.SqlConnection
 import io.kotandem.data.transaction.SqlSession
+import io.kotandem.data.transaction.TransactionOwner
 import io.kotandem.data.transaction.awaitBegin
 import io.kotandem.data.transaction.awaitCommit
 import io.kotandem.data.transaction.awaitPrepareForReuse
@@ -202,7 +203,7 @@ class ConnectionPool(
             }
             ready = true
             report(DatabaseOutcome.SUCCESS)
-            return withContext(dispatcher + binding) {
+            return withContext(dispatcher + binding + TransactionOwner(this@ConnectionPool)) {
                 val entry = borrow()
                 val result = try {
                     action(entry.connection, binding)
@@ -362,7 +363,6 @@ class ConnectionPool(
                 if (effectiveTimeout > 0 && now() - start >= effectiveTimeout) throw TransactionTimeout()
             }
             suspend fun execute(): T {
-                // withTimeout 使用自己的子 Job；owner 必须取自真正执行块时的协程。
                 val current = TransactionSession(
                     connection, binding, currentCoroutineContext().job, isolation, ::checkDeadline, trace,
                     dialect = dialect,

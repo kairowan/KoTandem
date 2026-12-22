@@ -4,12 +4,36 @@ import io.kotandem.core.health.HealthCheck
 import io.kotandem.core.health.HealthResult
 import io.kotandem.core.health.HealthStatus
 import io.kotandem.core.health.healthCheck
+import io.kotandem.data.dialect.SqlDialect
+import io.kotandem.data.statement.SqlParameter
+import io.kotandem.data.statement.SqlRow
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+
+/**
+ * Project Name: KoTandem
+ * Class Name: CrossDataSourceTransactionException
+ * Description: 表示调用试图在已经占用连接的事务中隐式切换到其他路由或副本。
+ */
+class CrossDataSourceTransactionException internal constructor() :
+    IllegalStateException("Cannot switch data source inside an active transaction")
+
+private val transactionOwnerKey = object : CoroutineContext.Key<TransactionOwner> {}
+
+/** 标记当前协程实际用于事务的数据库连接池，由内置连接池在业务块内安装。 */
+internal class TransactionOwner(val database: Database) : AbstractCoroutineContextElement(transactionOwnerKey)
+
+internal suspend fun currentTransactionOwner(): Database? = currentCoroutineContext()[transactionOwnerKey]?.database
 
 /**
  * 在一个主库和零个或多个只读副本之间显式路由，默认事务始终委托主库。
@@ -34,16 +58,14 @@ class DatabaseRouting(
     private val nextRead = MutableStateFlow(0L)
     private val closeLock = Mutex()
     private var closed = false
+    private val readAccess: Database = RoutedAccess(readOnly = true)
+    private val writeAccess: Database = RoutedAccess(readOnly = false)
 
-    /** 返回写入口，始终是主库。 */
-    fun forWrite(): Database = primary
+    /** 返回写入口；真正开始操作时仍位于本路由主库或活动事务内检查失败。 */
+    fun forWrite(): Database = writeAccess
 
     /** 返回本次读取使用的数据库；没有副本时回退主库，否则按调用顺序轮转副本。 */
-    fun forRead(): Database {
-        if (replicas.isEmpty()) return primary
-        val index = nextRead.updateAndGet { it + 1 } - 1
-        return replicas[(index % replicas.size).toInt()]
-    }
+    fun forRead(): Database = readAccess
 
     /**
      * 在本次选择的数据库上按默认传播执行只读用途的代码块，不检查代码块实际发出的语句。
@@ -53,6 +75,55 @@ class DatabaseRouting(
 
     /** 在主库上按默认传播执行写事务；需要事务选项时使用 [forWrite]。 */
     suspend fun <T> write(block: suspend SqlSession.() -> T): T = forWrite().transaction(block)
+
+    private suspend fun select(readOnly: Boolean): Database {
+        val active = currentTransactionOwner()
+        if (active != null) {
+            if (databases.none { it === active }) throw CrossDataSourceTransactionException()
+            if (!readOnly && active !== primary) throw CrossDataSourceTransactionException()
+            return active
+        }
+        if (!readOnly || replicas.isEmpty()) return primary
+        val index = nextRead.updateAndGet { it + 1 } - 1
+        return replicas[(index % replicas.size).toInt()]
+    }
+
+    /**
+     * Project Name: KoTandem
+     * Class Name: RoutedAccess
+     * Description: 在每次事务或流式读取开始时选择实际连接池，使活动事务固定并拒绝隐式跨路由。
+     */
+    private inner class RoutedAccess(private val readOnly: Boolean) : Database {
+        override val dialect: SqlDialect get() = primary.dialect
+
+        override suspend fun <T> transaction(block: suspend SqlSession.() -> T): T =
+            select(readOnly).transaction(block)
+
+        override suspend fun <T> transaction(
+            propagation: Propagation,
+            isolation: Isolation,
+            timeoutMillis: Long,
+            block: suspend SqlSession.() -> T,
+        ): T = select(readOnly).transaction(propagation, isolation, timeoutMillis, block)
+
+        override suspend fun close() {
+            throw UnsupportedOperationException("Routed database access cannot be closed directly")
+        }
+
+        override fun stream(
+            sql: String,
+            vararg parameters: SqlParameter,
+            batchSize: Int,
+            maxRows: Long,
+            timeoutMillis: Long,
+        ): Flow<SqlRow> = flow {
+            emitAll(
+                select(readOnly).stream(
+                    sql, *parameters, batchSize = batchSize, maxRows = maxRows, timeoutMillis = timeoutMillis,
+                ),
+            )
+        }
+    }
 
     /** 关闭主库和全部唯一副本；首次调用汇总全部失败，之后的调用不再重复关闭。 */
     override suspend fun close() {

@@ -4,6 +4,8 @@ import io.kotandem.config.cache.RedisSettings
 import io.kotandem.config.cache.redisFields
 import io.kotandem.config.database.PostgresSettings
 import io.kotandem.config.database.postgresFields
+import io.kotandem.config.monitoring.OtlpSettings
+import io.kotandem.config.monitoring.otlpFields
 import io.kotandem.config.source.ServerSettings
 import io.kotandem.config.source.demoToken
 import io.kotandem.core.config.Configuration
@@ -13,7 +15,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-internal val backendFields = postgresFields + redisFields + mapOf(
+internal val backendFields = postgresFields + redisFields + otlpFields + mapOf(
     "logging.capacity" to "LOG_CAPACITY",
     "auth.mode" to "AUTH",
     "redis.profileCache" to "REDIS_PROFILE_CACHE",
@@ -30,6 +32,7 @@ internal class BackendConfig(source: Configuration, val server: ServerSettings) 
     val datasource = PostgresSettings(source)
     val postgres = datasource.connection
     val redis = RedisSettings.from(source)
+    val otlp = OtlpSettings.from(source)
     val profileCache = when (source["REDIS_PROFILE_CACHE"]) {
         null, "true" -> redis != null
         "false" -> false
@@ -55,6 +58,7 @@ internal class BackendConfig(source: Configuration, val server: ServerSettings) 
         put("auth", mode)
         put("postgres", postgres != null)
         put("redis", redis != null)
+        put("otlp", otlp != null)
         put("profile_cache", profileCache)
         put("max_request_bytes", server.maxRequestBytes)
         put("max_requests", server.maxRequests)

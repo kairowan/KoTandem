@@ -168,7 +168,7 @@ python3 tools/test_faults.py macosArm64 --variant debug
 
 `tools/test_soak.py` 以真实后端、临时 PostgreSQL／Redis 执行读写负载并输出分位数；`--hours 24` 才是 24 小时稳定性门槛，短时运行只验证脚本和基本恢复，不能替代长稳结论。`tools/test_faults.py` 注入截断请求、准入过载、非法关联头和重启恢复；更细的取消、超时和断线下游场景由客户端、连接池和数据模块的单测覆盖。
 
-已知未覆盖或刻意保留的边界：普通 PostgreSQL 连接仍同步建连；异步驱动的 1ms 轮询未做吞吐基准；流式查询使用独立只读事务，不提供加入当前事务的游标；COPY 仅支持固定 CSV 文本、无任意导出查询；默认并发值未做目标部署压测；调度器为单进程内存调度，JobLock 只有内存实现，JobStore 支持 JSON 文件持久化；发件箱、缓存失效通道与离线模块样例未接业务；配置热重载没有接入服务端；OTLP 有可选 HTTP 传输模块但尚未接入服务入口；源码契约清单不展开继承、泛型、类型别名或自定义序列化器；iOS／JS／Linux 的运行行为没有在本次环境中逐一验证。所有“未验证”项都应视为上线前仍需完成的工作，而不是已通过。
+已知未覆盖或刻意保留的边界：普通 PostgreSQL 连接仍同步建连；异步驱动的 1ms 轮询未做吞吐基准；流式查询使用独立只读事务，不提供加入当前事务的游标；COPY 仅支持固定 CSV 文本、无任意导出查询；默认并发值未做目标部署压测；调度器为单进程内存调度，JobLock 只有内存实现，JobStore 支持 JSON 文件持久化；发件箱、缓存失效通道与离线模块样例未接业务；配置热重载没有接入服务端；OTLP 已能按配置接入样例入口并由资源生命周期排空，但尚未有真实 Collector 的持续集成验收；源码契约清单不展开继承、泛型、类型别名或自定义序列化器；iOS／JS／Linux 的运行行为没有在本次环境中逐一验证。所有“未验证”项都应视为上线前仍需完成的工作，而不是已通过。
 
 ## 9. 文件传输（第十一阶段）
 
@@ -280,7 +280,9 @@ Gradle 插件用 `kotandem { mappers(project(":server"), "demo.mapping", "src/co
 
 ### OTLP、指标 HTTP 与 traceparent
 
-- [OtlpJsonExporter](../../kotandem-monitoring/src/commonMain/kotlin/io/kotandem/monitoring/export/OtlpJsonExporter.kt) 把 `TraceSnapshot` 编码为 OTLP `ExportTraceServiceRequest` JSON，`Monitoring.exportOtlpJson()` 是便捷入口。只导出合法 W3C traceId／spanId、时间顺序合法的 span；属性固定为白名单，不含载荷、身份或异常文本。`OtlpJsonTransport` 是发送端口；[kotandem-monitoring-otlp](../../kotandem-monitoring-otlp) 提供 `OtlpHttpJsonTransport`（Ktor HTTP POST 到 `/v1/traces`、JSON Content-Type、可选请求头与超时）、一次性的 `exportTraceSnapshot` 助手和可取消的 `startOtlpExport` 周期协程（首次立即导出，失败回调后按间隔继续）。没有批处理、重试预算或服务入口自动接入，gRPC protobuf 也不能复用这份 JSON。
+- [OtlpJsonExporter](../../kotandem-monitoring/src/commonMain/kotlin/io/kotandem/monitoring/export/OtlpJsonExporter.kt) 把 `TraceSnapshot` 编码为 OTLP `ExportTraceServiceRequest` JSON，`Monitoring.exportOtlpJson()` 是便捷入口。只导出合法 W3C traceId／spanId、时间顺序合法的 span；属性固定为白名单，不含载荷、身份或异常文本。`TraceSnapshot.sequence` 在追加 span 时递增，供增量导出判断新增范围。`OtlpJsonTransport` 是发送端口；[kotandem-monitoring-otlp](../../kotandem-monitoring-otlp) 提供 `OtlpHttpJsonTransport`（Ktor HTTP POST 到 `/v1/traces`、JSON Content-Type、可选请求头与超时）、一次性的 `exportTraceSnapshot` 助手、兼容的 `startOtlpExport` 周期协程，以及生产用 [OtlpBatchExporter](../../kotandem-monitoring-otlp/src/commonMain/kotlin/io/kotandem/monitoring/otlp/transport/OtlpBatchExport.kt)。
+- `OtlpBatchExporter` 实现 `Resource`，按快照序号只发送每个周期的增量 span；有界队列容量、间隔、每批最多尝试次数、退避上限和关闭排空时限由 `OtlpExportPolicy` 控制。发送失败只累计 `OtlpExportStats`（失败批次、重试、因队列满或环形淘汰而丢失的 span），不抛出到主服务；`close()` 停止抽样、关闭队列并在时限内等待已接收批次，超时则取消发送。队列满和采集器不可用都可能丢失尚未发送的追踪，不影响业务请求；gRPC protobuf 不能复用这份 JSON。
+- 样例后端可通过 `monitoring.otlp.*` 配置（`OTLP_ENDPOINT`、`OTLP_INTERVAL_MS`、`OTLP_QUEUE_CAPACITY`、`OTLP_MAX_ATTEMPTS`、`OTLP_RETRY_BACKOFF_MS`、`OTLP_MAX_RETRY_BACKOFF_MS`、`OTLP_SHUTDOWN_TIMEOUT_MS`）启用它；`OTLP_ENDPOINT` 未设置时不创建网络客户端。入口资源负责启动导出器、停止后关闭 HTTP 客户端，`--check-config` 只输出是否启用，不输出端点。真实 OTLP Collector 的协议兼容和持续运行仍需目标环境验收。
 - [MetricsHttp](../../kotandem-monitoring/src/commonMain/kotlin/io/kotandem/monitoring/metrics/MetricsHttp.kt) 的 `MetricsHttp.prometheus(monitor, method, accept, ready)` 返回与 Ktor 无关的 `MetricsHttpResponse`：GET 200、HEAD 同头空正文、其他方法 405 加 `Allow: GET, HEAD`、不接受的 `Accept` 406、`ready=false` 503。它不鉴权，调用方负责挂在受保护入口前。
 - 服务端在传入 `prometheus = { monitor.exportPrometheus() }` 时注册受保护 `GET/HEAD /metrics`：先 Bearer 认证，再由 `metricsAllowed`（默认要求 `admin` 角色）授权；GET 返回文本，HEAD 返回空正文但保留头和状态，其它方法 405，导出异常只给固定内部错误码。服务端端点不做 `Accept` 内容协商（不会返回 406）。样例入口已设置 `prometheus`；默认 `admin` 授权意味着普通账号用户不能读取指标。
 - 服务端解析合法入站 `traceparent` 并通过 `onTrace(RpcTrace)` 提供本地 `spanId`、入站 `parentSpanId`、采样位和状态；`Monitoring.record(event, spanContext)` 可按相同 traceId 采纳该上下文。**样例入口没有设置 `onTrace`**，因此样例自动生成的 `TraceSpan` 仍按事件 traceId 新建 spanId 且不带父 span；本模块也没有自动 HTTP 发送器。`Traceparent`／`SpanContext` 的解析、生成和传播 helper 有测试，但这不等于端到端追踪链路已接入。

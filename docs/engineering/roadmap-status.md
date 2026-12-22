@@ -20,11 +20,11 @@
 - **未完成**：示例后端通过配置完整切换三个数据库、跨数据源调用的显式业务示例、CI 中的三库持续矩阵。此前 MariaDB 13.1.2 验收继续保留；Oracle MySQL 8.4.13 是一次性隔离实例验收，不是持续矩阵。
 
 ## 第四阶段：生产能力
-- OTLP JSON HTTP 传输、一次性快照导出和可取消周期导出已提供，但未接入服务入口，也没有批处理/重试。
+- OTLP JSON HTTP 传输、一次性快照导出、可取消周期导出和增量批处理已提供；`OtlpBatchExporter` 具备有界队列、有界重试、失败隔离、关闭排空与统计，样例后端已按 `monitoring.otlp.*` 配置接入资源生命周期。
 - `FileAuditSink` 支持 JSON Lines、可选 `maxFileBytes` 单备份轮转。
 - `FileJobStore` 持久化 Job 定义，`JobScheduler.restore` 可重绑并重新调度；没有跨进程文件锁或错过时刻补偿。
 - `tenantAccess` 已覆盖单次、批量、WebSocket、SSE 与文件路由；SSE 现在也安装 RequestContext/TenantContext。
-- **未完成**：配置热重载接入、服务入口 OTLP 自动装配、可续传上传跨重启、缓存一致性业务接线、长时间 soak 与生产压测。
+- **未完成**：配置热重载接入、真实 OTLP Collector 的持续验收、可续传上传跨重启、缓存一致性业务接线、长时间 soak 与生产压测。
 
 ## 第五阶段：开发者体验
 - CLI 支持契约检查、OpenAPI 与 SDK 生成；`kotandem-test` 测试助手已扩展。

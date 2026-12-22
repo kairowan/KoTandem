@@ -35,3 +35,13 @@ kotandem:
     database: 0
     password: ${REDIS_PASSWORD}
     namespace: demo
+  # 设置后按批次向 /v1/traces 发送新增追踪；关闭读取时等待已接收批次排空。
+  # monitoring:
+  #   otlp:
+  #     endpoint: http://127.0.0.1:4318
+  #     intervalMillis: 15000
+  #     queueCapacity: 8
+  #     maxAttempts: 3
+  #     retryBackoffMillis: 250
+  #     maxRetryBackoffMillis: 5000
+  #     shutdownTimeoutMillis: 5000

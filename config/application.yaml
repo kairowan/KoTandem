@@ -15,6 +15,16 @@ kotandem:
       queueMillis: 500
   logging:
     capacity: 256
+  # 启用 OTLP/HTTP 增量追踪导出；未配置 endpoint 时不启动网络发送。
+  # monitoring:
+  #   otlp:
+  #     endpoint: http://127.0.0.1:4318
+  #     intervalMillis: 15000
+  #     queueCapacity: 8
+  #     maxAttempts: 3
+  #     retryBackoffMillis: 250
+  #     maxRetryBackoffMillis: 5000
+  #     shutdownTimeoutMillis: 5000
   datasource:
     default:
       monitoring:

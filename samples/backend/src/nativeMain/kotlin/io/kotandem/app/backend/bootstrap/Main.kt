@@ -25,6 +25,9 @@ import io.kotandem.data.postgres.schema.SchemaMismatch
 import io.kotandem.feature.user.service.repository.UserRepository
 import io.kotandem.feature.user.service.usecase.UserService
 import io.kotandem.monitoring.lifecycle.Monitoring
+import io.kotandem.monitoring.otlp.transport.OtlpBatchExporter
+import io.kotandem.monitoring.otlp.transport.OtlpExportPolicy
+import io.kotandem.monitoring.otlp.transport.OtlpHttpJsonTransport
 import io.kotandem.server.application.kotandemApplication
 import io.kotandem.server.transport.ChangeSignal
 import io.kotandem.server.transport.IdempotencyStore
@@ -82,6 +85,34 @@ private fun runBackend(args: Array<String>) = kotandemApplication(args, backendF
                 })
             }
         }
+        config.otlp?.let { otlp ->
+            register(otlpExporterKey) {
+                val transport = OtlpHttpJsonTransport(otlp.endpoint)
+                val exporter = OtlpBatchExporter(
+                    scope,
+                    monitor,
+                    transport,
+                    OtlpExportPolicy(
+                        intervalMillis = otlp.intervalMillis,
+                        queueCapacity = otlp.queueCapacity,
+                        maxAttempts = otlp.maxAttempts,
+                        retryBackoffMillis = otlp.retryBackoffMillis,
+                        maxRetryBackoffMillis = otlp.maxRetryBackoffMillis,
+                        shutdownTimeoutMillis = otlp.shutdownTimeoutMillis,
+                    ),
+                )
+                resource(
+                    start = { exporter.start() },
+                    close = {
+                        try {
+                            exporter.close()
+                        } finally {
+                            transport.close()
+                        }
+                    },
+                )
+            }
+        }
     }
     start {
         val health = HealthRegistry()
@@ -101,6 +132,7 @@ private fun runBackend(args: Array<String>) = kotandemApplication(args, backendF
 
 private const val USER_PARTITIONS = 64
 private val listenerKey = ModuleKey<Resource>("update-listener")
+private val otlpExporterKey = ModuleKey<Resource>("otlp-exporter")
 
 // 与 005_user_update_partitions.sql 按 UTF-8 无符号字节计算相同分区。
 private fun userPartition(subject: String): Int = subject.encodeToByteArray().fold(0) { bucket, byte ->

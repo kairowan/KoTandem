@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -21,6 +22,16 @@ class BackendConfigTest {
         val settings = values.toMap()
         val source = Configuration { settings[it.removePrefix("KOTANDEM_")] }
         return BackendConfig(source, ServerSettings(source, port))
+    }
+
+    @Test
+    fun otlpIsDisabledByDefaultAndDoesNotLeakEndpointIntoSummary() {
+        assertNull(load("TOKEN" to token).otlp)
+        val config = load("TOKEN" to token, "OTLP_ENDPOINT" to "http://127.0.0.1:4318")
+        assertTrue(config.otlp != null)
+        val summary = config.summary(emptyList())
+        assertTrue(""""otlp":true""" in summary)
+        assertFalse("127.0.0.1" in summary)
     }
 
     @Test

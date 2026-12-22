@@ -15,6 +15,7 @@ kotlin {
         dependencies {
             implementation(project(":kotandem-data-postgres"))
             implementation(project(":kotandem-cache-redis"))
+            implementation(project(":kotandem-monitoring-otlp"))
         }
     }
     sourceSets.commonTest.dependencies {

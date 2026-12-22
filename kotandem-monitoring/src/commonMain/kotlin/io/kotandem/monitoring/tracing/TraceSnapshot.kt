@@ -35,6 +35,8 @@ data class TraceSpan(
 data class TraceSnapshot(
     val spans: List<TraceSpan> = emptyList(),
     val dropped: Long = 0,
+    /** 每完成并追加一个 span 递增一次；导出器据此只发送新增条目，旧构造器默认为零。 */
+    val sequence: Long = 0,
 ) {
     /** 按 traceId 分组，保持每个 trace 内 span 的完成顺序。 */
     fun byTraceId(): Map<String, List<TraceSpan>> = spans.groupBy(TraceSpan::traceId)
@@ -43,8 +45,12 @@ data class TraceSnapshot(
 internal fun TraceSnapshot.appendSpan(span: TraceSpan, capacity: Int): TraceSnapshot {
     require(capacity > 0) { "Trace snapshot capacity must be positive" }
     val combined = spans + span
-    if (combined.size <= capacity) return copy(spans = combined)
-    return TraceSnapshot(spans = combined.takeLast(capacity), dropped = dropped + (combined.size - capacity))
+    if (combined.size <= capacity) return copy(spans = combined, sequence = sequence + 1)
+    return TraceSnapshot(
+        spans = combined.takeLast(capacity),
+        dropped = dropped + (combined.size - capacity),
+        sequence = sequence + 1,
+    )
 }
 
 internal const val NANOS_PER_MILLISECOND: Long = 1_000_000L

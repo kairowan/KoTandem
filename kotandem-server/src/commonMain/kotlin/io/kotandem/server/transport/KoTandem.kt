@@ -93,6 +93,7 @@ import kotlin.time.TimeSource
  * @param fileAccess 认证后的资源访问策略，参数依次为身份、动作、文件标识和已存在的元数据。默认拒绝
  * 所有文件访问；需要公开存储时必须显式传入 [PublicFileAccess]，需要私有存储时按归属与租户授权。
  * @param fileResume 可续传上传会话的会话数、合计内存字节上限、空闲期限和分块上限。
+ * @param fileResumeDirectory 可选的续传会话目录；设置后已确认前缀跨重启恢复，且必须同时提供 [files]。
  * @param compression JSON RPC 成功响应的 gzip 协商策略；关闭后同时拒绝 gzip 请求体。
  * @param tenantAccess 认证后校验主体是否属于入站租户；默认允许所有已认证主体，应用必须按成员关系实现。
  * 错误、健康、指标、SSE 和文件流响应从不会经过该压缩逻辑。
@@ -121,12 +122,14 @@ suspend fun kotandem(
     files: FileStorage? = null,
     fileAccess: suspend (Principal, FileAction, String, FileInfo?) -> Boolean = { _, _, _, _ -> false },
     fileResume: FileResumeLimits = FileResumeLimits(),
+    fileResumeDirectory: String? = null,
     compression: HttpCompression = HttpCompression(),
     tenantAccess: suspend (Principal, TenantId) -> Boolean = { _, _ -> true },
     configure: Bindings.() -> Unit,
 ) {
     require(port in 0..65535 && host.isNotBlank())
     require(maxRequestBytes > 0)
+    require(fileResumeDirectory == null || files != null) { "File resume storage requires file storage" }
     val router = RpcRouter(configure)
     val declaredIdempotent = router.idempotentProcedures
     val effectiveIdempotent = declaredIdempotent + idempotentProcedures
@@ -142,6 +145,10 @@ suspend fun kotandem(
             (files != null && (it.path == "/files" || it.path.startsWith("/files/")))
     }) { "HTTP route conflicts with a reserved path" }
     withPlugins(plugins) {
+        val resumeStore = fileResumeDirectory?.let(::DirectoryFileResumeStore)
+        val uploadSessions = files?.let {
+            FileUploadSessions(fileResume, resumeStore).also { sessions -> sessions.restore() }
+        }
         val accepting = MutableStateFlow(false)
         val admission = RequestAdmission(limits)
         val subscriptionsAdmission = SubscriptionAdmission(limits)
@@ -309,7 +316,7 @@ suspend fun kotandem(
                 if (fileStorage != null) {
                     val fileEnvironment = FileRouteEnv(
                         files = fileStorage,
-                        sessions = FileUploadSessions(fileResume),
+                        sessions = checkNotNull(uploadSessions),
                         fileResume = fileResume,
                         authenticate = authenticate,
                         fileAccess = fileAccess,

@@ -24,6 +24,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -581,6 +582,71 @@ class FileRoutesTest {
             val oversized = init("resume-oversized", 33)
             assertEquals(413, oversized.statusCode())
             assertEquals("payload_too_large", oversized.errorCode())
+        }
+    }
+
+    @Test
+    fun resumableUploadSurvivesRestartFromDirectoryStore() = runBlocking {
+        val storage = InMemoryFileStorage()
+        val directory = Files.createTempDirectory("kotandem-upload-resume")
+        try {
+            withTestServer(
+                authenticate = { token -> if (token == "good") Principal("user") else null },
+                files = storage,
+                fileResume = FileResumeLimits(maxBufferedBytes = 16),
+                fileResumeDirectory = directory.toString(),
+            ) { port ->
+                val init = fileRequest(
+                    port,
+                    "/files/restart-1/upload",
+                    "POST",
+                    headers = mapOf("Content-Type" to "application/json"),
+                    body = """{"name":"restart.txt","contentType":"text/plain","totalSize":10}""".encodeToByteArray(),
+                )
+                assertEquals(200, init.statusCode())
+                val first = fileRequest(
+                    port,
+                    "/files/restart-1/upload",
+                    "PATCH",
+                    headers = mapOf("Content-Range" to "bytes 0-3/10"),
+                    body = "abcd".encodeToByteArray(),
+                )
+                assertEquals(200, first.statusCode())
+                assertEquals(
+                    4,
+                    responseJson.decodeFromString(ResumeState.serializer(), first.bodyText()).uploadedBytes,
+                )
+            }
+            withTestServer(
+                authenticate = { token -> if (token == "good") Principal("user") else null },
+                files = storage,
+                fileResume = FileResumeLimits(maxBufferedBytes = 16),
+                fileResumeDirectory = directory.toString(),
+            ) { port ->
+                val probe = fileRequest(port, "/files/restart-1/upload", "GET")
+                assertEquals(200, probe.statusCode())
+                val restored = responseJson.decodeFromString(ResumeState.serializer(), probe.bodyText())
+                assertEquals(4, restored.uploadedBytes)
+                val second = fileRequest(
+                    port,
+                    "/files/restart-1/upload",
+                    "PATCH",
+                    headers = mapOf("Content-Range" to "bytes 4-9/10"),
+                    body = "efghij".encodeToByteArray(),
+                )
+                assertEquals(200, second.statusCode())
+                assertTrue(responseJson.decodeFromString(ResumeState.serializer(), second.bodyText()).isComplete)
+                val finished = fileRequest(port, "/files/restart-1/upload/complete", "POST")
+                assertEquals(200, finished.statusCode())
+                assertEquals(10, responseJson.decodeFromString(FileInfo.serializer(), finished.bodyText()).size)
+                val downloaded = fileRequest(port, "/files/restart-1", "GET")
+                assertContentEquals("abcdefghij".encodeToByteArray(), downloaded.body())
+            }
+            Files.list(directory).use { files ->
+                assertTrue(files.findAny().isEmpty, "Completed upload session files were not removed")
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
         }
     }
 

@@ -10,6 +10,7 @@ kotlin {
         implementation(libs.ktor.server)
         implementation(libs.server.websockets)
         implementation(libs.coroutines)
+        implementation(libs.okio)
     }
     sourceSets.commonTest.dependencies { implementation(libs.coroutines.test) }
     sourceSets.jvmTest.dependencies { implementation(project(":kotandem-client")) }

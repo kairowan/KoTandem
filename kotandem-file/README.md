@@ -158,8 +158,9 @@ ByteArray?` 按绝对偏移读取，EOF 返回 null，合法时返回 1..limit �
   资源归属检查由 `kotandem(fileAccess = ...)` 注入，默认只验证 Bearer。认证授权、限流、配额、病毒扫描、
   内容嗅探、加密静态存储和审计不在本模块范围；`FileStorageException` 到 HTTP 状态的映射在服务端路由中。
 - 没有跨进程锁；本地存储单实例内互斥，多个实例/进程共享目录不受协调。没有后台清理历史临时文件。
-- 不提供分块上传的磁盘持久化实现；服务端续传会话只在进程内按 `FileResumeLimits` 有界保存，重启或空闲过期
-  后丢失，客户端须重新初始化。`UploadChunkAssembler` 仍是仅在内存中组装的纯辅助类型。
+- 本模块不直接提供分块上传的磁盘持久化实现；它仍只包含内存组装辅助类型。服务端路由默认只在进程内按
+  `FileResumeLimits` 有界保存会话，传入 `fileResumeDirectory` 时使用 Okio 目录存储把元数据与已确认前缀写入
+  磁盘并在重启后恢复；该目录没有跨进程锁，同一目录只允许单个服务实例使用，完成、取消或过期会删除文件。
 - 只在 JVM 与 macOS ARM64 上编译/测试；iOS、Linux、JS 目标与浏览器运行时未验证。
   macOS ARM64 测试链接需要有效 Xcode 选择（本次使用 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`）。
 

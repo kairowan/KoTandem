@@ -35,6 +35,7 @@ internal suspend fun <T> withTestServer(
     files: FileStorage? = null,
     fileAccess: suspend (Principal, FileAction, String, FileInfo?) -> Boolean = { _, _, _, _ -> true },
     fileResume: FileResumeLimits = FileResumeLimits(),
+    fileResumeDirectory: String? = null,
     maxRequestBytes: Int = 64 * 1024,
     compression: HttpCompression = HttpCompression(),
     configure: Bindings.() -> Unit = {},
@@ -61,6 +62,7 @@ internal suspend fun <T> withTestServer(
             files = files,
             fileAccess = fileAccess,
             fileResume = fileResume,
+            fileResumeDirectory = fileResumeDirectory,
             configure = configure,
         )
     }

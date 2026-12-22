@@ -71,7 +71,6 @@ import kotlinx.serialization.SerializationException
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /** 文件端点的受控资源动作；应用据 [Principal] 和可选文件元数据决定是否允许。 */
@@ -143,16 +142,79 @@ internal data class FileUploadInit(
 )
 
 /**
- * 进程内有界的可续传上传会话表：每个会话保存元数据和顺序分块，合计缓冲字节与数量都受限。
+ * 有界的可续传上传会话表：每个会话保存元数据和顺序分块，合计缓冲字节与数量都受限。
  *
  * 所有方法在互斥锁内检查空闲过期并回收额度；只在这个小表上持锁，不跨存储 I/O 或发送响应。完成时
- * 先移除会话再在锁外调用存储，因此存储失败不会留下悬挂会话。会话字节保存在
+ * 先移除会话再在锁外调用存储，因此存储失败不会留下悬挂会话。传入 [FileResumeStore] 时元数据和
+ * 连续前缀会跨重启保存；恢复仍受当前会话数、总字节和空闲期限约束。会话字节保存在
  * [UploadChunkAssembler] 内，完成时组装会产生一份额外副本，内存峰值可能达到缓冲上限的两倍左右。
  */
-internal class FileUploadSessions(private val limits: FileResumeLimits) {
+internal class FileUploadSessions(
+    private val limits: FileResumeLimits,
+    private val store: FileResumeStore? = null,
+) {
     private val mutex = Mutex()
     private val sessions = mutableMapOf<UploadSessionKey, UploadSession>()
     private var bufferedBytes = 0L
+
+    /** 从持久化文件重建尚未过期的会话；只能在开始接收请求前调用一次。 */
+    suspend fun restore() {
+        val persistence = store ?: return
+        val saved = persistence.load(limits.maxSessions, limits.maxBufferedBytes)
+        mutex.withLock {
+            if (sessions.isNotEmpty() || bufferedBytes != 0L) return@withLock
+            val now = Clock.System.now().toEpochMilliseconds()
+            for (entry in saved) {
+                if (entry.key in sessions) continue
+                val expired = now - entry.updatedAtMillis > limits.idleTimeout.inWholeMilliseconds
+                if (expired) {
+                    persistence.delete(entry.key)
+                    continue
+                }
+                if (entry.totalSize > limits.maxBufferedBytes || entry.bytes.size > limits.maxBufferedBytes) continue
+                if (sessions.size >= limits.maxSessions || bufferedBytes + entry.bytes.size > limits.maxBufferedBytes) continue
+                val assembler = try {
+                    UploadChunkAssembler(
+                        maxSizeBytes = maxOf(1L, entry.totalSize),
+                        expectedSize = entry.totalSize,
+                        expectedChecksum = entry.checksum,
+                    )
+                } catch (_: IllegalArgumentException) {
+                    continue
+                }
+                var offset = 0
+                var valid = true
+                while (offset < entry.bytes.size) {
+                    val end = minOf(entry.bytes.size, offset + limits.maxChunkBytes)
+                    val result = assembler.accept(UploadChunk(offset.toLong(), entry.bytes.copyOfRange(offset, end)))
+                    if (result is UploadChunkResult.Rejected) {
+                        valid = false
+                        break
+                    }
+                    offset = end
+                }
+                if (!valid) continue
+                if (assembler.isComplete) {
+                    try {
+                        assembler.assemble()
+                    } catch (_: Exception) {
+                        continue
+                    }
+                }
+                sessions[entry.key] = UploadSession(
+                    name = entry.name,
+                    contentType = entry.contentType,
+                    totalSize = entry.totalSize,
+                    checksum = entry.checksum,
+                    overwrite = entry.overwrite,
+                    assembler = assembler,
+                    chunkSize = minOf(entry.chunkSize, limits.maxChunkBytes),
+                    updatedAtMillis = entry.updatedAtMillis,
+                )
+                bufferedBytes += assembler.receivedBytes
+            }
+        }
+    }
 
     /** 会话是否仍存在，不消耗或修改已上传内容。 */
     suspend fun state(key: UploadSessionKey): ResumeState? = mutex.withLock {
@@ -184,8 +246,8 @@ internal class FileUploadSessions(private val limits: FileResumeLimits) {
             assembler = assembler,
             chunkSize = minOf(limits.maxChunkBytes, FileLimits.DEFAULT_CHUNK_SIZE_BYTES),
             updatedAtMillis = Clock.System.now().toEpochMilliseconds(),
-            lastActivity = TimeSource.Monotonic.markNow(),
         )
+        store?.create(key, session.meta(key))
         sessions[key] = session
         session.toState(key.id, limits)
     }
@@ -198,7 +260,8 @@ internal class FileUploadSessions(private val limits: FileResumeLimits) {
         if (bytes.isEmpty()) throw RpcFailure(RpcError.INVALID_REQUEST)
         if (bytes.size > limits.maxChunkBytes) throw RpcFailure(RpcError.TOO_LARGE)
         if (bufferedBytes + bytes.size > limits.maxBufferedBytes) throw RpcFailure(RpcError.OVERLOADED)
-        when (val result = session.assembler.accept(UploadChunk(offset, bytes))) {
+        val result = session.assembler.accept(UploadChunk(offset, bytes))
+        when (result) {
             is UploadChunkResult.Rejected -> throw when (result.reason) {
                 UploadChunkRejection.ExceedsSizeLimit -> RpcFailure(RpcError.TOO_LARGE)
                 UploadChunkRejection.OverlapConflict -> RpcFailure(RpcError.CONFLICT)
@@ -210,14 +273,31 @@ internal class FileUploadSessions(private val limits: FileResumeLimits) {
             is UploadChunkResult.Duplicate -> Unit
         }
         session.updatedAtMillis = Clock.System.now().toEpochMilliseconds()
-        session.lastActivity = TimeSource.Monotonic.markNow()
+        val accepted = result is UploadChunkResult.Accepted
+        if (accepted) {
+            try {
+                store?.append(key, offset, bytes)
+                store?.update(key, session.meta(key))
+            } catch (error: Throwable) {
+                sessions.remove(key)
+                bufferedBytes -= session.assembler.receivedBytes
+                try {
+                    store?.delete(key)
+                } catch (cleanup: Throwable) {
+                    error.addSuppressed(cleanup)
+                }
+                throw error
+            }
+        }
         session.toState(key.id, limits)
     }
 
     /** 删除并释放一个会话；返回是否存在。 */
     suspend fun delete(key: UploadSessionKey): Boolean = mutex.withLock {
         expireIdle()
-        val removed = sessions.remove(key) ?: return@withLock false
+        val removed = sessions[key] ?: return@withLock false
+        store?.delete(key)
+        sessions.remove(key)
         bufferedBytes -= removed.assembler.receivedBytes
         true
     }
@@ -227,9 +307,10 @@ internal class FileUploadSessions(private val limits: FileResumeLimits) {
         expireIdle()
         val session = sessions[key] ?: return@withLock null
         if (!session.assembler.isComplete) throw RpcFailure(RpcError.CONFLICT)
+        val bytes = session.assembler.assemble()
+        store?.delete(key)
         sessions.remove(key)
         bufferedBytes -= session.assembler.receivedBytes
-        val bytes = session.assembler.assemble()
         UploadCompletion(
             request = FileWriteRequest(
                 id = key.id,
@@ -243,14 +324,15 @@ internal class FileUploadSessions(private val limits: FileResumeLimits) {
         )
     }
 
-    private fun expireIdle() {
-        val iterator = sessions.entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            if (entry.value.lastActivity.elapsedNow() > limits.idleTimeout) {
-                bufferedBytes -= entry.value.assembler.receivedBytes
-                iterator.remove()
-            }
+    private suspend fun expireIdle() {
+        val now = Clock.System.now().toEpochMilliseconds()
+        val expired = sessions.filterValues {
+            now - it.updatedAtMillis > limits.idleTimeout.inWholeMilliseconds
+        }.keys.toList()
+        for (key in expired) {
+            store?.delete(key)
+            val removed = sessions.remove(key) ?: continue
+            bufferedBytes -= removed.assembler.receivedBytes
         }
     }
 
@@ -268,8 +350,20 @@ internal class FileUploadSessions(private val limits: FileResumeLimits) {
         val assembler: UploadChunkAssembler,
         val chunkSize: Int,
         var updatedAtMillis: Long,
-        var lastActivity: TimeMark,
     ) {
+        fun meta(key: UploadSessionKey): StoredResumeMeta = StoredResumeMeta(
+            tenantId = key.tenantId,
+            subject = key.subject,
+            id = key.id,
+            name = name,
+            contentType = contentType,
+            totalSize = totalSize,
+            checksum = checksum,
+            overwrite = overwrite,
+            chunkSize = chunkSize,
+            updatedAtMillis = updatedAtMillis,
+        )
+
         fun matches(init: FileUploadInit): Boolean =
             name == init.name && contentType == init.contentType && totalSize == init.totalSize &&
                 checksum == init.checksum && overwrite == init.overwrite

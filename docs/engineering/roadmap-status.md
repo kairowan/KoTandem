@@ -23,8 +23,9 @@
 - OTLP JSON HTTP 传输、一次性快照导出、可取消周期导出和增量批处理已提供；`OtlpBatchExporter` 具备有界队列、有界重试、失败隔离、关闭排空与统计，样例后端已按 `monitoring.otlp.*` 配置接入资源生命周期。
 - `FileAuditSink` 支持 JSON Lines、可选 `maxFileBytes` 单备份轮转。
 - `FileJobStore` 持久化 Job 定义，`JobScheduler.restore` 可重绑并重新调度；没有跨进程文件锁或错过时刻补偿。
+- 续传上传新增可选目录持久化：`FileUploadSessions` 可在启动时按当前会话数、总字节和空闲期限恢复连续前缀；元数据原子替换、分块追加，完成、取消、过期会清理文件。后端路由与测试覆盖了真实重启后继续上传、完成并删除文件；目录仍只支持单实例，未加密，无跨进程锁。
 - `tenantAccess` 已覆盖单次、批量、WebSocket、SSE 与文件路由；SSE 现在也安装 RequestContext/TenantContext。
-- **未完成**：配置重载的自动触发和资源重建业务接入（已接入正式入口 API、候选提交前应用回调和失败保留旧快照）、真实 OTLP Collector 的持续验收、可续传上传跨重启、缓存一致性业务接线、长时间 soak 与生产压测。
+- **未完成**：配置重载的自动触发和资源重建业务接入（已接入正式入口 API、候选提交前应用回调和失败保留旧快照）、真实 OTLP Collector 的持续验收、缓存一致性业务接线、长时间 soak 与生产压测、续传目录的多实例协调和加密。
 
 ## 第五阶段：开发者体验
 - CLI 支持契约检查、OpenAPI 与 SDK 生成；`kotandem-test` 测试助手已扩展。

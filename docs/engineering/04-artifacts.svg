@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 1200" width="1800" height="1200" xml:lang="zh-CN" role="img" aria-labelledby="t4 d4"><title id="t4">KoTandem · 发布产物与混淆边界</title><desc id="d4">每个目标独立管理交付文件和诊断材料。协议字段、路由标识、事件编码和外部调用入口必须在优化后保持稳定。</desc>
+<rect x="0" y="0" width="1800" height="1200" rx="0" fill="#F5F8FC" stroke="none" stroke-width="1.6"/>
+<path fill="#6545DB" d="M60 32h11v15l16-15h15L82 52l20 20H86L71 57v15H60z"/><path fill="#00A68E" d="M90 52l12-12v24z"/>
+<text x="116" y="64" fill="#13213E" font-size="36" font-weight="750" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">KoTandem</text>
+<path d="M329 36 L329 69" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<text x="356" y="61" fill="#42536F" font-size="24" font-weight="550" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">Native Backend. Shared Kotlin. No JVM.</text>
+<text x="1740" y="61" fill="#6040CB" font-size="22" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="end" data-max="0">工程架构设计     /     ARTIFACTS     /     04</text>
+<text x="60" y="143" fill="#13213E" font-size="52" font-weight="750" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">发布产物与混淆边界</text>
+<text x="60" y="191" fill="#42536F" font-size="26" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="1680">每个目标独立管理交付文件和诊断材料。协议字段、路由标识、事件编码和外部调用入口必须在优化后保持稳定。</text>
+<text x="88" y="266" fill="#42536F" font-size="23" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">目标</text>
+<text x="455" y="266" fill="#42536F" font-size="23" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">交付给使用者</text>
+<text x="876" y="266" fill="#42536F" font-size="23" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">优化与保留规则</text>
+<text x="1390" y="266" fill="#42536F" font-size="23" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">受控归档</text>
+<rect x="60" y="297" width="1680" height="630" rx="14" fill="#FFFFFF" stroke="#CCD7E7" stroke-width="1.6"/>
+<rect x="85" y="340" width="288" height="38" rx="8" fill="#DFF6EF" stroke="none" stroke-width="1.6"/>
+<text x="229.0" y="366" fill="#007765" font-size="23" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="276">Linux Native</text>
+<text x="455" y="348" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="391">ELF 可执行文件</text>
+<text x="455" y="388" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="391">匹配架构的运行库</text>
+<text x="876" y="348" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="482">Release 链接，保留 FFI 导出</text>
+<text x="876" y="388" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="482">分离调试信息后复测</text>
+<text x="1390" y="348" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="321">未裁剪文件、调试信息</text>
+<text x="1390" y="388" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="321">构建 ID 与校验值</text>
+<path d="M86 423 L1714 423" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<rect x="85" y="466" width="288" height="38" rx="8" fill="#E7F1FF" stroke="none" stroke-width="1.6"/>
+<text x="229.0" y="492" fill="#155AC4" font-size="23" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="276">Android</text>
+<text x="455" y="474" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="391">应用 AAB / APK</text>
+<text x="455" y="514" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="391">库 AAR 与消费规则</text>
+<text x="876" y="474" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="482">应用 Release 启用 R8</text>
+<text x="876" y="514" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="482">仅保留必要的动态入口</text>
+<text x="1390" y="474" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="321">mapping.txt</text>
+<text x="1390" y="514" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="321">原生符号（如有）</text>
+<path d="M86 549 L1714 549" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<rect x="85" y="592" width="288" height="38" rx="8" fill="#EFEAFF" stroke="none" stroke-width="1.6"/>
+<text x="229.0" y="618" fill="#6040CB" font-size="23" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="276">Apple</text>
+<text x="455" y="600" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="391">Framework / XCFramework</text>
+<text x="455" y="640" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="391">或签名后的应用</text>
+<text x="876" y="600" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="482">检查 Swift / ObjC 暴露面</text>
+<text x="876" y="640" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="482">验证导出 API 与签名</text>
+<text x="1390" y="600" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="321">匹配 UUID 的 dSYM</text>
+<text x="1390" y="640" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="321">原始归档</text>
+<path d="M86 675 L1714 675" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<rect x="85" y="718" width="288" height="38" rx="8" fill="#FFF1DE" stroke="none" stroke-width="1.6"/>
+<text x="229.0" y="744" fill="#9E500E" font-size="23" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="276">Web</text>
+<text x="455" y="726" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="391">JS / Wasm 与静态资源</text>
+<text x="455" y="766" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="391">版本化清单</text>
+<text x="876" y="726" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="482">压缩后回放协议样本</text>
+<text x="876" y="766" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="482">保持显式导出名称</text>
+<text x="1390" y="726" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="321">私有 Source Map</text>
+<text x="1390" y="766" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="321">源文件版本</text>
+<path d="M86 801 L1714 801" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<rect x="85" y="844" width="288" height="38" rx="8" fill="#ECF1F8" stroke="none" stroke-width="1.6"/>
+<text x="229.0" y="870" fill="#526682" font-size="23" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="276">库与工具</text>
+<text x="455" y="852" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="391">KMP 元数据与目标库</text>
+<text x="455" y="892" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="391">Gradle 插件 JAR</text>
+<text x="876" y="852" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="482">不对公共 API 整包改名</text>
+<text x="876" y="892" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="482">验证新旧消费者兼容</text>
+<text x="1390" y="852" fill="#13213E" font-size="23" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="321">依赖清单与版本</text>
+<text x="1390" y="892" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="321">API 快照</text>
+<rect x="60" y="964" width="1680" height="83" rx="14" fill="#DFF6EF" stroke="none" stroke-width="1.6"/>
+<text x="85" y="1016" fill="#007765" font-size="24" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="250">发布条件</text>
+<text x="358" y="1016" fill="#13213E" font-size="23" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="1350">编译通过 → 产物冒烟 → 协议回放 → 符号化或反混淆演练 → 校验归档 → 允许发布</text>
+<text x="85" y="1094" fill="#42536F" font-size="23" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">保留规则必须说明对应入口、需要保留的成员及验证用例。禁止对整个框架包添加宽泛的 keep 规则。</text>
+<path d="M60 1134 L1740 1134" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<text x="60" y="1176" fill="#42536F" font-size="21" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="1500">符号裁剪、R8 混淆和源代码保密是不同问题。机密不得进入客户端、生成源码、调试文件或公开构建日志。</text>
+<text x="1740" y="1176" fill="#13213E" font-size="21" font-weight="700" font-family="Menlo, Consolas, monospace" text-anchor="end" data-max="0">04   /   06</text>
+</svg>

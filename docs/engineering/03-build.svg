@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 1200" width="1800" height="1200" xml:lang="zh-CN" role="img" aria-labelledby="t3 d3"><title id="t3">KoTandem · 构建任务与生成代码</title><desc id="d3">按目标选择任务。单模块构建会带上所需的上游模块，全量构建覆盖当前目标下所有模块，强制重跑保留工作目录。</desc>
+<rect x="0" y="0" width="1800" height="1200" rx="0" fill="#F5F8FC" stroke="none" stroke-width="1.6"/>
+<path fill="#6545DB" d="M60 32h11v15l16-15h15L82 52l20 20H86L71 57v15H60z"/><path fill="#00A68E" d="M90 52l12-12v24z"/>
+<text x="116" y="64" fill="#13213E" font-size="36" font-weight="750" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">KoTandem</text>
+<path d="M329 36 L329 69" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<text x="356" y="61" fill="#42536F" font-size="24" font-weight="550" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">Native Backend. Shared Kotlin. No JVM.</text>
+<text x="1740" y="61" fill="#6040CB" font-size="22" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="end" data-max="0">工程架构设计     /     BUILD     /     03</text>
+<text x="60" y="143" fill="#13213E" font-size="52" font-weight="750" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">构建任务与生成代码</text>
+<text x="60" y="191" fill="#42536F" font-size="26" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="1680">按目标选择任务。单模块构建会带上所需的上游模块，全量构建覆盖当前目标下所有模块，强制重跑保留工作目录。</text>
+<rect x="60.0" y="230" width="397.5" height="120" rx="12" fill="#E7F1FF" stroke="none" stroke-width="1.6"/>
+<text x="258.75" y="278" fill="#155AC4" font-size="26" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="375.5">手写源码</text>
+<text x="258.75" y="318" fill="#13213E" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="375.5">契约、实现、配置输入</text>
+<path d="M460.5 290 L484.5 290" fill="none" stroke="#155AC4" stroke-width="3" stroke-dasharray="none"/>
+<path d="M484.5 290 l-13 -7 l0 14 Z" fill="#155AC4"/>
+<rect x="487.5" y="230" width="397.5" height="120" rx="12" fill="#E7F1FF" stroke="none" stroke-width="1.6"/>
+<text x="686.25" y="278" fill="#155AC4" font-size="26" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="375.5">生成源码</text>
+<text x="686.25" y="318" fill="#13213E" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="375.5">build/generated/</text>
+<path d="M888.0 290 L912.0 290" fill="none" stroke="#155AC4" stroke-width="3" stroke-dasharray="none"/>
+<path d="M912.0 290 l-13 -7 l0 14 Z" fill="#155AC4"/>
+<rect x="915.0" y="230" width="397.5" height="120" rx="12" fill="#E7F1FF" stroke="none" stroke-width="1.6"/>
+<text x="1113.75" y="278" fill="#155AC4" font-size="26" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="375.5">目标编译</text>
+<text x="1113.75" y="318" fill="#13213E" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="375.5">KLIB 或 JVM JAR</text>
+<path d="M1315.5 290 L1339.5 290" fill="none" stroke="#155AC4" stroke-width="3" stroke-dasharray="none"/>
+<path d="M1339.5 290 l-13 -7 l0 14 Z" fill="#155AC4"/>
+<rect x="1342.5" y="230" width="397.5" height="120" rx="12" fill="#E7F1FF" stroke="none" stroke-width="1.6"/>
+<text x="1541.25" y="278" fill="#155AC4" font-size="26" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="375.5">Native 链接</text>
+<text x="1541.25" y="318" fill="#13213E" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="375.5">Debug 或 Release</text>
+<rect x="60" y="390" width="1680" height="94" rx="12" fill="#FFFFFF" stroke="#CCD7E7" stroke-width="1.6"/>
+<rect x="84" y="418" width="148" height="38" rx="8" fill="#E7F1FF" stroke="none" stroke-width="1.6"/>
+<text x="158.0" y="444" fill="#155AC4" font-size="21" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="136">单模块</text>
+<text x="274" y="447" fill="#13213E" font-size="23" font-weight="600" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="703">./build.sh one core macosArm64</text>
+<text x="1003" y="446" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="712">仅编译 core 及必要依赖，不链接后端。</text>
+<rect x="60" y="500" width="1680" height="94" rx="12" fill="#FFFFFF" stroke="#CCD7E7" stroke-width="1.6"/>
+<rect x="84" y="528" width="148" height="38" rx="8" fill="#E7F1FF" stroke="none" stroke-width="1.6"/>
+<text x="158.0" y="554" fill="#155AC4" font-size="21" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="136">单入口</text>
+<text x="274" y="557" fill="#13213E" font-size="23" font-weight="600" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="703">./build.sh one backend linuxX64 release</text>
+<text x="1003" y="556" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="712">生成代码，编译依赖并链接指定可执行文件。</text>
+<rect x="60" y="610" width="1680" height="94" rx="12" fill="#FFFFFF" stroke="#CCD7E7" stroke-width="1.6"/>
+<rect x="84" y="638" width="148" height="38" rx="8" fill="#E7F1FF" stroke="none" stroke-width="1.6"/>
+<text x="158.0" y="664" fill="#155AC4" font-size="21" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="136">目标全量</text>
+<text x="274" y="667" fill="#13213E" font-size="23" font-weight="600" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="703">./build.sh all linuxArm64 release</text>
+<text x="1003" y="666" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="712">选择全部模块，允许复用已验证的缓存。</text>
+<rect x="60" y="720" width="1680" height="94" rx="12" fill="#FFFFFF" stroke="#CCD7E7" stroke-width="1.6"/>
+<rect x="84" y="748" width="148" height="38" rx="8" fill="#E7F1FF" stroke="none" stroke-width="1.6"/>
+<text x="158.0" y="774" fill="#155AC4" font-size="21" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="136">强制重跑</text>
+<text x="274" y="777" fill="#13213E" font-size="23" font-weight="600" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="703">./build.sh rebuild jvm</text>
+<text x="1003" y="776" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="712">关闭构建缓存并重跑任务，保留工具链缓存。</text>
+<rect x="60" y="830" width="1680" height="94" rx="12" fill="#FFFFFF" stroke="#CCD7E7" stroke-width="1.6"/>
+<rect x="84" y="858" width="148" height="38" rx="8" fill="#E7F1FF" stroke="none" stroke-width="1.6"/>
+<text x="158.0" y="884" fill="#155AC4" font-size="21" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="136">执行测试</text>
+<text x="274" y="887" fill="#13213E" font-size="23" font-weight="600" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="703">./build.sh test macosArm64</text>
+<text x="1003" y="886" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="712">仅在支持该测试目标的宿主机执行。</text>
+<rect x="60" y="956" width="1680" height="151" rx="14" fill="#13213E" stroke="none" stroke-width="1.6"/>
+<text x="90" y="1008" fill="#C6B6FF" font-size="26" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">优化顺序</text>
+<text x="319" y="1008" fill="#FFFFFF" font-size="24" font-weight="550" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">缩小任务范围   →   声明生成任务输入与输出   →   复用缓存   →   测量链接耗时和峰值内存</text>
+<text x="90" y="1065" fill="#D3DDF5" font-size="23" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">固定 buildId，记录冷构建、无修改复跑和单文件改动的差异。Release 优化留给交付验证。</text>
+<path d="M60 1134 L1740 1134" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<text x="60" y="1176" fill="#42536F" font-size="21" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="1500">命令在 examples/engineering 中执行。默认目标为 JVM，供快速验证。多架构发布需要分别运行每个目标的构建和验收。</text>
+<text x="1740" y="1176" fill="#13213E" font-size="21" font-weight="700" font-family="Menlo, Consolas, monospace" text-anchor="end" data-max="0">03   /   06</text>
+</svg>

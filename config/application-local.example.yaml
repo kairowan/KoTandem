@@ -1,0 +1,37 @@
+# 复制为 application-local.yaml，仅 development 自动加载。启动前配置环境变量并完成对应 SQL 迁移。
+kotandem:
+  server:
+    host: 127.0.0.1
+    port: 8080
+  auth:
+    mode: accounts
+  datasource:
+    default:
+      driver: postgresql
+      host: 127.0.0.1
+      port: 5432
+      database: kotandem_demo
+      username: ${DB_USERNAME}
+      password: ${DB_PASSWORD}
+      monitoring:
+        enabled: true
+        slowQueryMillis: 200
+        logStatements: false
+        traceTransactions: false
+      transaction:
+        timeoutMillis: 0
+      pool:
+        maximumSize: 4
+        acquireTimeoutMillis: 5000
+        idleTimeoutMillis: 600000
+        maxLifetimeMillis: 1800000
+  redis:
+    enabled: false
+    # 启用 Redis 后，可设为 false 只共享账号限流。
+    profileCache: true
+    transport: tcp
+    host: 127.0.0.1
+    port: 6379
+    database: 0
+    password: ${REDIS_PASSWORD}
+    namespace: demo

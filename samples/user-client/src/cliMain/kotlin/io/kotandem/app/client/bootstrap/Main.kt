@@ -1,0 +1,100 @@
+package io.kotandem.app.client.bootstrap
+
+import io.kotandem.app.client.proxy.RemoteAccountApi
+import io.kotandem.app.client.proxy.RemoteSessionApi
+import io.kotandem.app.client.proxy.RemoteUserApi
+import io.kotandem.app.client.proxy.RemoteUserUpdates
+import io.kotandem.client.session.ClientSession
+import io.kotandem.client.session.SessionCredentials
+import io.kotandem.client.transport.KoTandemClient
+import io.kotandem.config.source.clientEndpoint
+import io.kotandem.contract.codec.responseJson
+import io.kotandem.contract.error.KoTandemException
+import io.kotandem.feature.user.contract.dto.SessionTokens
+import io.kotandem.feature.user.contract.request.Credentials
+import io.kotandem.feature.user.contract.request.RefreshGrant
+import io.kotandem.feature.user.contract.request.UpdateUserRequest
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.toKString
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.runBlocking
+import kotlinx.io.IOException
+import kotlin.system.exitProcess
+import platform.posix.fflush
+import platform.posix.getenv
+import platform.posix.isatty
+
+/** 注册账号或读取、更新自身资料。账号模式从管道取得一行密码，响应不输出令牌。 */
+@OptIn(ExperimentalForeignApi::class)
+fun main(args: Array<String>) {
+    val register = args.firstOrNull() == "--register"
+    val watch = args.firstOrNull() == "--watch"
+    require(args.size <= if (watch) 3 else 2) { "Usage: [port] [new-name] or --register [port] or --watch [port] [count]" }
+    val endpoint = clientEndpoint(args.getOrNull(if (register || watch) 1 else 0))
+    val count = args.getOrNull(2)?.toInt() ?: Int.MAX_VALUE
+    require(count > 0)
+    val demoToken = getenv("KOTANDEM_TOKEN")?.toKString()
+    val login = getenv("KOTANDEM_LOGIN")?.toKString()
+    require((login == null) != (demoToken == null)) { "Set exactly one of KOTANDEM_LOGIN and KOTANDEM_TOKEN" }
+    require(!register || login != null) { "Registration requires KOTANDEM_LOGIN" }
+    try {
+        runBlocking {
+            KoTandemClient(endpoint) { demoToken }.use { connection ->
+                if (login == null) {
+                    execute(connection, "10001", watch, count, args.getOrNull(1))
+                    return@use
+                }
+                require(isatty(0) == 0) { "Read the password from a pipe" }
+                val credentials = Credentials(login, readln())
+                val accounts = RemoteAccountApi(connection)
+                if (register) {
+                    accounts.register(credentials)
+                    println("accepted")
+                    return@use
+                }
+                val initial = accounts.login(credentials).credentials()
+                val session = ClientSession(initial) { accounts.refresh(RefreshGrant(it)).credentials() }
+                KoTandemClient(endpoint, session).use { authenticated ->
+                    var failure: Throwable? = null
+                    try {
+                        execute(authenticated, initial.subject, watch, count, args.getOrNull(1))
+                    } catch (error: Throwable) {
+                        failure = error
+                        throw error
+                    } finally {
+                        try {
+                            RemoteSessionApi(authenticated).logout()
+                        } catch (error: Throwable) {
+                            if (failure == null) throw error
+                            failure.addSuppressed(error)
+                        } finally {
+                            session.clear()
+                        }
+                    }
+                }
+            }
+        }
+    } catch (failure: KoTandemException) {
+        println(failure.code)
+        exitProcess(1)
+    } catch (_: IOException) {
+        println("network_error")
+        exitProcess(1)
+    }
+}
+
+private fun SessionTokens.credentials(): SessionCredentials = SessionCredentials(userId, accessToken, refreshToken)
+
+@OptIn(ExperimentalForeignApi::class)
+private suspend fun execute(connection: KoTandemClient, subject: String, watch: Boolean, count: Int, name: String?) {
+    if (watch) {
+        RemoteUserUpdates(connection).observeUser(subject).take(count).collect { user ->
+            println(responseJson.encodeToString(user))
+            fflush(null)
+        }
+        return
+    }
+    val api = RemoteUserApi(connection)
+    val result = if (name != null) api.updateUser(subject, UpdateUserRequest(name)) else api.getUser(subject)
+    println(responseJson.encodeToString(result))
+}

@@ -1,0 +1,33 @@
+# 路线图实现状态（2026-12）
+
+本页总结当前已落地并可回归的改动，不代表六阶段路线图已全部完成。未完成项仍需后续实现和目标环境验证。
+
+## 第一阶段 P0 正确性
+已完成契约兼容性参数绑定比较、OpenAPI 响应/流式路由、组级流策略、MySQL UPSERT/更新返回、租户幂等、默认文件拒绝、SQLite 迁移与 schema 校验等专项；保留默认拒绝回归测试。
+
+## 第二阶段：契约、DSL、错误
+- 清单包含角色组/权限组、API 版本与废弃元数据；兼容性检查、OpenAPI 与 SDK 都读取这些字段。
+- 业务错误 `BusinessError`/`BusinessFailure` 已贯通单次、批量、WebSocket、SSE 与文件传输客户端；`BusinessErrorRegistry` 可校验错误定义。
+- CLI 生成 TypeScript fetch 与 Swift URLSession 客户端（单次 RPC/HTTP、SSE、标准响应、错误解析），已用 Node 22 与 Swift 6.3.3 本地回环验证。
+- `kotandemApplication` 提供 `server { ... }` 启动前配置覆盖；客户端提供熔断与舱壁 `ClientPlugin` 包装。
+- `kotandem-test` 提供真实测试服务、测试身份、`withClient`、`RecordingPlugin` 和扩展测试选项。
+- **未完成**：完整 i18n 错误文案、带契约参数的长期应用 DSL、参数转换器全集、自动为 `BusinessError` 生成类型化客户端错误、WebSocket Swift SDK。
+
+## 第三阶段：数据库
+- 已实现 PostgreSQL、MySQL、SQLite 方言/适配器能力、迁移以及 schema 校验；MySQL 只在本地 MariaDB 13.1.2 验证。
+- `@DataSource` 路由、轮转副本、数据源健康检查与路由关闭已落地；样例后端尚未完整跑 MySQL/SQLite。
+- **未完成**：完整方言独立 SQL 生成与共享数据库兼容性套件、`@DataSource` 跨库事务语义、Oracle MySQL 目标环境验证。
+
+## 第四阶段：生产能力
+- OTLP JSON HTTP 传输、一次性快照导出和可取消周期导出已提供，但未接入服务入口，也没有批处理/重试。
+- `FileAuditSink` 支持 JSON Lines、可选 `maxFileBytes` 单备份轮转。
+- `FileJobStore` 持久化 Job 定义，`JobScheduler.restore` 可重绑并重新调度；没有跨进程文件锁或错过时刻补偿。
+- `tenantAccess` 已覆盖单次、批量、WebSocket、SSE 与文件路由；SSE 现在也安装 RequestContext/TenantContext。
+- **未完成**：配置热重载接入、服务入口 OTLP 自动装配、可续传上传跨重启、缓存一致性业务接线、长时间 soak 与生产压测。
+
+## 第五阶段：开发者体验
+- CLI 支持契约检查、OpenAPI 与 SDK 生成；`kotandem-test` 测试助手已扩展。
+- **未完成**：开发控制台、契约兼容性断言辅助、SSE/WebSocket 测试断言、Repository 替身与临时数据库助手。
+
+## 第六阶段：多端能力
+- 离线缓存、写队列、同步模块已有基础实现与测试；跨三端运行时验收、自动业务集成、安全平台存储的实际设备验证、弱网/冲突/多设备同步尚未完成。

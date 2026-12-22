@@ -1,0 +1,427 @@
+{
+    "format": "kotandem-contract-manifest",
+    "version": 1,
+    "apis": [
+        {
+            "api": "io.kotandem.feature.user.contract.api.AccountApi",
+            "methods": [
+                {
+                    "method": "login",
+                    "route": "v1.auth.login",
+                    "streaming": false,
+                    "anonymous": true,
+                    "readOnly": false,
+                    "idempotent": false,
+                    "roles": [],
+                    "permissions": [],
+                    "parameters": [
+                        {
+                            "name": "credentials",
+                            "type": {
+                                "name": "io.kotandem.feature.user.contract.request.Credentials",
+                                "nullable": false,
+                                "arguments": []
+                            },
+                            "constraints": []
+                        }
+                    ],
+                    "returns": {
+                        "name": "io.kotandem.feature.user.contract.dto.SessionTokens",
+                        "nullable": false,
+                        "arguments": []
+                    }
+                },
+                {
+                    "method": "refresh",
+                    "route": "v1.auth.refresh",
+                    "streaming": false,
+                    "anonymous": true,
+                    "readOnly": false,
+                    "idempotent": false,
+                    "roles": [],
+                    "permissions": [],
+                    "parameters": [
+                        {
+                            "name": "grant",
+                            "type": {
+                                "name": "io.kotandem.feature.user.contract.request.RefreshGrant",
+                                "nullable": false,
+                                "arguments": []
+                            },
+                            "constraints": []
+                        }
+                    ],
+                    "returns": {
+                        "name": "io.kotandem.feature.user.contract.dto.SessionTokens",
+                        "nullable": false,
+                        "arguments": []
+                    }
+                },
+                {
+                    "method": "register",
+                    "route": "v1.auth.register",
+                    "streaming": false,
+                    "anonymous": true,
+                    "readOnly": false,
+                    "idempotent": false,
+                    "roles": [],
+                    "permissions": [],
+                    "parameters": [
+                        {
+                            "name": "credentials",
+                            "type": {
+                                "name": "io.kotandem.feature.user.contract.request.Credentials",
+                                "nullable": false,
+                                "arguments": []
+                            },
+                            "constraints": []
+                        }
+                    ],
+                    "returns": {
+                        "name": "kotlin.Boolean",
+                        "nullable": false,
+                        "arguments": []
+                    }
+                }
+            ]
+        },
+        {
+            "api": "io.kotandem.feature.user.contract.api.SessionApi",
+            "methods": [
+                {
+                    "method": "logout",
+                    "route": "v1.auth.logout",
+                    "streaming": false,
+                    "anonymous": false,
+                    "readOnly": false,
+                    "idempotent": false,
+                    "roles": [],
+                    "permissions": [],
+                    "parameters": [],
+                    "returns": {
+                        "name": "kotlin.Boolean",
+                        "nullable": false,
+                        "arguments": []
+                    }
+                },
+                {
+                    "method": "revokeSessions",
+                    "route": "v1.auth.revoke",
+                    "streaming": false,
+                    "anonymous": false,
+                    "readOnly": false,
+                    "idempotent": false,
+                    "roles": [
+                        "admin"
+                    ],
+                    "permissions": [],
+                    "parameters": [
+                        {
+                            "name": "userId",
+                            "type": {
+                                "name": "kotlin.String",
+                                "nullable": false,
+                                "arguments": []
+                            },
+                            "constraints": []
+                        }
+                    ],
+                    "returns": {
+                        "name": "kotlin.Int",
+                        "nullable": false,
+                        "arguments": []
+                    }
+                }
+            ]
+        },
+        {
+            "api": "io.kotandem.feature.user.contract.api.UserApi",
+            "methods": [
+                {
+                    "method": "getUser",
+                    "route": "v1.user.get",
+                    "streaming": false,
+                    "anonymous": false,
+                    "readOnly": true,
+                    "idempotent": false,
+                    "roles": [],
+                    "permissions": [],
+                    "parameters": [
+                        {
+                            "name": "id",
+                            "type": {
+                                "name": "kotlin.String",
+                                "nullable": false,
+                                "arguments": []
+                            },
+                            "constraints": [
+                                {
+                                    "kind": "length",
+                                    "minimum": 1,
+                                    "maximum": 64
+                                },
+                                {
+                                    "kind": "not_blank"
+                                }
+                            ]
+                        }
+                    ],
+                    "returns": {
+                        "name": "io.kotandem.feature.user.contract.dto.UserDto",
+                        "nullable": false,
+                        "arguments": []
+                    }
+                },
+                {
+                    "method": "updateUser",
+                    "route": "v1.user.update",
+                    "streaming": false,
+                    "anonymous": false,
+                    "readOnly": false,
+                    "idempotent": true,
+                    "roles": [],
+                    "permissions": [],
+                    "parameters": [
+                        {
+                            "name": "id",
+                            "type": {
+                                "name": "kotlin.String",
+                                "nullable": false,
+                                "arguments": []
+                            },
+                            "constraints": [
+                                {
+                                    "kind": "length",
+                                    "minimum": 1,
+                                    "maximum": 64
+                                },
+                                {
+                                    "kind": "not_blank"
+                                }
+                            ]
+                        },
+                        {
+                            "name": "request",
+                            "type": {
+                                "name": "io.kotandem.feature.user.contract.request.UpdateUserRequest",
+                                "nullable": false,
+                                "arguments": []
+                            },
+                            "constraints": []
+                        }
+                    ],
+                    "returns": {
+                        "name": "io.kotandem.feature.user.contract.dto.UserDto",
+                        "nullable": false,
+                        "arguments": []
+                    }
+                }
+            ]
+        },
+        {
+            "api": "io.kotandem.feature.user.contract.api.UserUpdates",
+            "methods": [
+                {
+                    "method": "observeUser",
+                    "route": "v1.user.observe",
+                    "streaming": true,
+                    "anonymous": false,
+                    "readOnly": false,
+                    "idempotent": false,
+                    "roles": [],
+                    "permissions": [],
+                    "parameters": [
+                        {
+                            "name": "id",
+                            "type": {
+                                "name": "kotlin.String",
+                                "nullable": false,
+                                "arguments": []
+                            },
+                            "constraints": [
+                                {
+                                    "kind": "length",
+                                    "minimum": 1,
+                                    "maximum": 64
+                                },
+                                {
+                                    "kind": "not_blank"
+                                }
+                            ]
+                        }
+                    ],
+                    "returns": {
+                        "name": "io.kotandem.feature.user.contract.dto.UserDto",
+                        "nullable": false,
+                        "arguments": []
+                    }
+                }
+            ]
+        }
+    ],
+    "types": [
+        {
+            "name": "io.kotandem.feature.user.contract.dto.SessionTokens",
+            "kind": "class",
+            "fields": [
+                {
+                    "name": "accessToken",
+                    "type": {
+                        "name": "kotlin.String",
+                        "nullable": false,
+                        "arguments": []
+                    },
+                    "default": false,
+                    "constraints": []
+                },
+                {
+                    "name": "refreshToken",
+                    "type": {
+                        "name": "kotlin.String",
+                        "nullable": false,
+                        "arguments": []
+                    },
+                    "default": false,
+                    "constraints": []
+                },
+                {
+                    "name": "userId",
+                    "type": {
+                        "name": "kotlin.String",
+                        "nullable": false,
+                        "arguments": []
+                    },
+                    "default": false,
+                    "constraints": []
+                }
+            ]
+        },
+        {
+            "name": "io.kotandem.feature.user.contract.dto.UserDto",
+            "kind": "class",
+            "fields": [
+                {
+                    "name": "avatar",
+                    "type": {
+                        "name": "kotlin.String",
+                        "nullable": true,
+                        "arguments": []
+                    },
+                    "default": true,
+                    "constraints": []
+                },
+                {
+                    "name": "id",
+                    "type": {
+                        "name": "kotlin.String",
+                        "nullable": false,
+                        "arguments": []
+                    },
+                    "default": false,
+                    "constraints": []
+                },
+                {
+                    "name": "username",
+                    "type": {
+                        "name": "kotlin.String",
+                        "nullable": false,
+                        "arguments": []
+                    },
+                    "default": false,
+                    "constraints": []
+                }
+            ]
+        },
+        {
+            "name": "io.kotandem.feature.user.contract.request.Credentials",
+            "kind": "class",
+            "fields": [
+                {
+                    "name": "login",
+                    "type": {
+                        "name": "kotlin.String",
+                        "nullable": false,
+                        "arguments": []
+                    },
+                    "default": false,
+                    "constraints": [
+                        {
+                            "kind": "matches",
+                            "pattern": "[a-z][a-z0-9_]{2,31}"
+                        },
+                        {
+                            "kind": "not_blank"
+                        }
+                    ]
+                },
+                {
+                    "name": "password",
+                    "type": {
+                        "name": "kotlin.String",
+                        "nullable": false,
+                        "arguments": []
+                    },
+                    "default": false,
+                    "constraints": []
+                }
+            ]
+        },
+        {
+            "name": "io.kotandem.feature.user.contract.request.RefreshGrant",
+            "kind": "class",
+            "fields": [
+                {
+                    "name": "refreshToken",
+                    "type": {
+                        "name": "kotlin.String",
+                        "nullable": false,
+                        "arguments": []
+                    },
+                    "default": false,
+                    "constraints": [
+                        {
+                            "kind": "length",
+                            "minimum": 64,
+                            "maximum": 64
+                        },
+                        {
+                            "kind": "matches",
+                            "pattern": "[0-9a-f]{64}"
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "name": "io.kotandem.feature.user.contract.request.UpdateUserRequest",
+            "kind": "class",
+            "fields": [
+                {
+                    "name": "username",
+                    "type": {
+                        "name": "kotlin.String",
+                        "nullable": false,
+                        "arguments": []
+                    },
+                    "default": false,
+                    "constraints": [
+                        {
+                            "kind": "length",
+                            "minimum": 1,
+                            "maximum": 40
+                        },
+                        {
+                            "kind": "no_control_characters"
+                        },
+                        {
+                            "kind": "not_blank"
+                        },
+                        {
+                            "kind": "trimmed"
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

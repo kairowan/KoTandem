@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+set -eu
+sdk=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+"$sdk/gradlew" -p "$sdk/kotandem-cli" -q --configuration-cache installDist
+export KOTANDEM_HOME="$sdk"
+exec "$sdk/kotandem-cli/build/install/kotandem-cli/bin/kotandem-cli" "$@"

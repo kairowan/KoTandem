@@ -1,0 +1,274 @@
+"""Run Native tests and RPC persistence checks against an isolated Unix-socket cluster."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from test_auth import verify_accounts
+from test_native import ROOT, binary, exercise, process_env, running_backend
+
+
+def postgres_bin():
+    if "KOTANDEM_PG_BIN" in os.environ:
+        return Path(os.environ["KOTANDEM_PG_BIN"])
+    if shutil.which("initdb"):
+        return Path(shutil.which("initdb")).parent
+    if shutil.which("pg_config"):
+        return Path(subprocess.check_output(["pg_config", "--bindir"], text=True).strip())
+    return Path("/opt/homebrew/opt/postgresql@17/bin")
+
+
+def verify_migrations(target, info, sql, directory):
+    from concurrent.futures import ThreadPoolExecutor
+
+    app = binary("backend", target)
+    secret = secrets.token_hex(16)
+    config = directory / "migration.json"
+    config.write_text(json.dumps({"kotandem": {"application": {"environment": "test"},
+        "datasource": {"default": {"connection": "${TEST_CONNECTION}"}}}}))
+
+    connection = f"{info} password={secret}"
+
+    def run(*args, code=0):
+        result = subprocess.run([app, *args, "--config", config], env=dict(process_env(None), TEST_CONNECTION=connection),
+                                capture_output=True, timeout=15, text=True)
+        assert secret not in result.stderr + result.stdout
+        assert result.returncode == code, (result.stdout, result.stderr)
+        return json.loads(result.stdout)
+
+    assert run("--migration-status") == {"event": "migration.status", "version": 0, "applied": 0, "pending": 9}
+    assert sql("-Atc", "SELECT to_regnamespace('kotandem') IS NULL").strip() == "t"
+    with ThreadPoolExecutor(2) as workers:
+        results = list(workers.map(run, ["--migrate", "--migrate"]))
+    assert sorted(item["applied"] for item in results) == [0, 9]
+    assert all(item["event"] == "migration.complete" and item["version"] == 9 for item in results)
+    assert run("--migration-status")["pending"] == 0
+    sql("-c", "UPDATE kotandem.users SET username = 'Preserved' WHERE id = '10001'")
+    assert run("--migrate")["applied"] == 0
+    assert sql("-Atc", "SELECT username FROM kotandem.user_updates").strip() == "Preserved"
+    assert sql("-Atc", "SELECT count(*) FROM kotandem.kotandem_migrations").strip() == "9"
+    assert sql("-Atc", "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'kotandem' "
+                       "AND table_name = 'outbox_messages' AND column_name IN ('lease_id', 'version')").strip() == "2"
+    sql("-c", "ALTER TABLE kotandem.users ALTER COLUMN username DROP NOT NULL")
+    assert run("--migrate", code=3) == {
+        "event": "schema.invalid", "field": "kotandem.users.username", "reason": "nullability"}
+    token = secrets.token_hex(32)
+    start = subprocess.run([app, "--config", config], env=dict(process_env(token), TEST_CONNECTION=connection), capture_output=True, text=True, timeout=12)
+    assert start.returncode == 3 and '"event":"schema.invalid"' in start.stdout and "server.ready" not in start.stdout
+    assert not any(value in start.stdout + start.stderr for value in (secret, token, "Preserved"))
+    sql("-c", "UPDATE kotandem.kotandem_migrations SET checksum = 'changed' WHERE version = 2")
+    for command in ("--migration-status", "--migrate"):
+        assert run(command, code=3) == {"event": "migration.conflict", "reason": "history"}
+    print("Read-only status, concurrent migration, checksum, idempotence and startup validation passed")
+
+
+def verify(target, env, info, sql):
+    migration = ROOT / "samples/backend/sql/001_users.sql"
+    sql("-f", migration)
+    unmanaged = subprocess.run([binary("backend", target), "--migrate"],
+                               env=dict(process_env(None), KOTANDEM_POSTGRES=info),
+                               text=True, capture_output=True, timeout=15)
+    assert unmanaged.returncode == 3 and json.loads(unmanaged.stdout)["reason"] == "unmanaged"
+    assert sql("-Atc", "SELECT to_regclass('kotandem.kotandem_migrations') IS NULL").strip() == "t"
+    token = secrets.token_hex(32)
+    client = binary("user-client", target)
+    # A pre-sync installation must still serve ordinary calls before the migration.
+    before = []
+    with running_backend(target, token, postgres=info, events=before,
+                         settings={"KOTANDEM_PG_IDLE_TIMEOUT_MS": "125"}) as port:
+        def read_profile():
+            result = subprocess.run([client, str(port)], env=process_env(token),
+                                    capture_output=True, timeout=15, text=True, check=True)
+            assert json.loads(result.stdout)["username"] == "Ada"
+
+        read_profile()
+        # This isolated database has no listener yet. The server must release its idle connections without another RPC.
+        deadline = time.monotonic() + 5
+        while sql("-Atc", "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                           "AND backend_type = 'client backend' AND pid <> pg_backend_pid()").strip() != "0":
+            assert time.monotonic() < deadline, "Idle PostgreSQL connections were not retired"
+            time.sleep(0.05)
+        read_profile()
+    assert any(event["event"] == "sync.disabled" for event in before)
+    metrics = [e["database"] for e in before if e["event"] == "rpc.completed"]
+    assert metrics[-1]["pool_retired_total"] >= 1 and metrics[-1]["pool_opened_total"] >= 2
+    assert metrics[-1]["sql_total"] > metrics[0]["sql_total"] > 0
+    sql("-f", ROOT / "samples/backend/sql/003_user_updates.sql")
+    tests = ROOT / "kotandem-data-postgres/build/integration/bin" / target / "debugTest/test.kexe"
+    result = subprocess.run([tests], env=dict(env, KOTANDEM_TEST_POSTGRES=info),
+                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=35)
+    assert "private_connection_value" not in result.stdout
+    print(result.stdout)
+    result.check_returncode()
+    assert "PostgresTest" in result.stdout
+    # v1.user.update is declared @Idempotent, so its generated client always supplies a key.
+    sql("-f", ROOT / "samples/backend/sql/006_idempotency.sql")
+    sql("-f", ROOT / "samples/backend/sql/009_idempotency_tenant.sql")
+    legacy = []
+    with running_backend(target, token, postgres=info, events=legacy,
+                         settings={"KOTANDEM_PG_MONITORING_ENABLED": "false"}) as port:
+        exercise(port, client, token)
+    assert any(event["event"] == "sync.polling" for event in legacy)
+    assert all("database" not in e for e in legacy)
+    sql("-f", ROOT / "samples/backend/sql/004_user_notifications.sql")
+    sql("-f", migration)
+    sql("-c", "ALTER TABLE kotandem.users ADD CHECK (username <> 'reject_this')")
+    traced = []
+    with running_backend(target, token, postgres=info, events=traced,
+                         settings={"KOTANDEM_PG_LOG_STATEMENTS": "true",
+                                   "KOTANDEM_PG_TRACE_TRANSACTIONS": "true"}) as port:
+        def call(*args):
+            return subprocess.run([client, str(port), *args], env=process_env(token),
+                                  capture_output=True, timeout=15, text=True)
+
+        assert json.loads(call().stdout)["username"] == "林音"
+        failed = call("reject_this")
+        assert failed.returncode == 1 and failed.stdout.strip() == "invalid_request"
+        assert json.loads(call().stdout)["username"] == "林音"
+        name = "O'Connor; --"
+        assert json.loads(call(name).stdout)["username"] == name
+    statements = [e for e in traced if e["event"] in ("sql.completed", "sql.slow")]
+    assert any(e["operation"] == "SELECT" and "transaction_id" not in e for e in statements)
+    transactions = {e["transaction_id"]: e["transaction_status"] for e in traced if e["event"] == "transaction.completed"}
+    updates = [e for e in statements if e["operation"] == "UPDATE" and e["parameter_count"] == 2]
+    assert [(e["outcome"], transactions[e["transaction_id"]]) for e in updates] == [
+        ("FAILURE", "ROLLED_BACK"), ("SUCCESS", "COMMITTED")]
+    assert sql("-Atc", "SELECT username FROM kotandem.users WHERE id = '10001'").strip() == name
+
+
+def verify_idempotency(target, info, sql):
+    import http.client
+    from concurrent.futures import ThreadPoolExecutor
+
+    token = secrets.token_hex(32)
+
+    def revision():
+        return int(sql("-Atc", "SELECT revision FROM kotandem.users WHERE id = '10001'").strip())
+
+    def request(port, method, body, key=None):
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
+        if key is not None:
+            headers["Idempotency-Key"] = key
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=12)
+        try:
+            conn.request("POST", "/rpc/" + method, json.dumps(body), headers)
+            response = conn.getresponse()
+            return response.status, json.loads(response.read()), response.getheader("Idempotent-Replayed")
+        finally:
+            conn.close()
+
+    def update(port, username, key=None):
+        return request(port, "v1.user.update", {"id": "10001", "request": {"username": username}}, key)
+
+    first_key = "idem-" + secrets.token_hex(8)
+    concurrent_key = "concurrent-" + secrets.token_hex(8)
+    failure_key = "failure-" + secrets.token_hex(8)
+    persisted_key = "persisted-" + secrets.token_hex(8)
+    secrets_to_hide = (first_key, concurrent_key, failure_key, persisted_key, "Idempotent", "Concurrent", "Persisted")
+    with running_backend(target, token, postgres=info, sensitive=secrets_to_hide) as port:
+        first = update(port, "Idempotent", first_key)
+        assert first[0] == 200 and first[1] == {"id": "10001", "username": "Idempotent"} and first[2] is None, first
+        after_first = revision()
+        replay = update(port, "Idempotent", first_key)
+        assert replay == (200, first[1], "true") and revision() == after_first, replay
+        conflict = update(port, "Changed", first_key)
+        assert conflict == (409, {"code": "conflict"}, None) and revision() == after_first, conflict
+
+        fresh = update(port, "Idempotent", "fresh-" + secrets.token_hex(8))
+        assert fresh[0] == 200 and fresh[2] is None and revision() == after_first + 1, fresh
+        missing = update(port, "Legacy")
+        assert missing == (400, {"code": "invalid_request"}, None), missing
+
+        before_concurrent = revision()
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            results = list(workers.map(lambda _: update(port, "Concurrent", concurrent_key), range(4)))
+        assert all(result[0] == 200 and result[1] == {"id": "10001", "username": "Concurrent"} for result in results), results
+        assert [result[2] for result in results].count(None) == 1, results
+        assert [result[2] for result in results].count("true") == 3, results
+        assert revision() == before_concurrent + 1
+
+        unsupported = request(port, "v1.user.get", {"id": "10001"}, "unsupported-" + secrets.token_hex(8))
+        assert unsupported == (400, {"code": "invalid_request"}, None), unsupported
+        invalid = update(port, "Invalid", "bad key")
+        assert invalid == (400, {"code": "invalid_request"}, None), invalid
+
+        failed = update(port, "reject_this", failure_key)
+        assert failed == (400, {"code": "invalid_request"}, None), failed
+        recovered = update(port, "Recovered", failure_key)
+        assert recovered[0] == 200 and recovered[1]["username"] == "Recovered" and recovered[2] is None, recovered
+
+        assert update(port, "Persisted", persisted_key)[0] == 200
+        sql("-c", "UPDATE kotandem.idempotency_keys SET expires_at = now() - interval '1 second' "
+                  f"WHERE idempotency_key = '{first_key}'")
+        expired = update(port, "Expired", first_key)
+        assert expired[0] == 200 and expired[1]["username"] == "Expired" and expired[2] is None, expired
+        assert update(port, "Expired", first_key) == (200, expired[1], "true")
+        assert sql("-Atc", f"SELECT count(*) FROM kotandem.idempotency_keys "
+                          f"WHERE idempotency_key = '{first_key}'").strip() == "1"
+
+    with running_backend(target, token, postgres=info, sensitive=secrets_to_hide) as port:
+        replayed = update(port, "Persisted", persisted_key)
+        assert replayed == (200, {"id": "10001", "username": "Persisted"}, "true"), replayed
+    print("Idempotency replay, conflict, concurrency, expiry, failure recovery and restart passed")
+
+
+@contextmanager
+def isolated_postgres():
+    pg = postgres_bin()
+    if not all((pg / tool).is_file() for tool in ("initdb", "pg_ctl", "psql")):
+        raise SystemExit("Set KOTANDEM_PG_BIN to a PostgreSQL bin directory with initdb, pg_ctl and psql")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PG", "KOTANDEM_POSTGRES"))}
+    env["LC_ALL"] = "C"
+    with tempfile.TemporaryDirectory(prefix="kotandem-", dir="/tmp") as temp:
+        data = Path(temp) / "data"
+        info = f"host={temp} port=5432 dbname=postgres user=kotandem_test"
+        ctl = [pg / "pg_ctl", "-D", data, "-w", "-s"]
+        subprocess.run([pg / "initdb", "-D", data, "-U", "kotandem_test", "-E", "UTF8",
+                        "--auth-local=trust", "--auth-host=reject", "--no-sync"],
+                       env=env, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([*ctl, "-l", Path(temp) / "log", "-o", f"-h '' -k {temp} -p 5432", "start"],
+                       env=env, check=True)
+        try:
+            def sql(*args, database=info):
+                return subprocess.check_output([pg / "psql", "-X", "-v", "ON_ERROR_STOP=1",
+                                                "-d", database, *args], env=env, text=True)
+            yield env, info, sql, Path(temp)
+        finally:
+            subprocess.run([*ctl, "-m", "fast", "stop"], env=env, check=True)
+
+
+def main(target, sync=False, redis=False):
+    with isolated_postgres() as (env, info, sql, directory):
+        if redis:
+            from test_redis import verify_driver, verify_shared
+            verify_driver(target)
+        sql("-c", "CREATE DATABASE migration_test")
+        isolated = info.replace("dbname=postgres", "dbname=migration_test")
+        verify_migrations(target, isolated, lambda *args: sql(*args, database=isolated), directory)
+        verify(target, env, info, sql)
+        if sync:
+            from test_sync import verify_cluster, verify_replay, verify_revocation, verify_reconnect
+            verify_replay(target, info, sql)
+        sql("-f", ROOT / "samples/backend/sql/005_user_update_partitions.sql")
+        sql("-f", ROOT / "samples/backend/sql/006_idempotency.sql")
+        sql("-f", ROOT / "samples/backend/sql/009_idempotency_tenant.sql")
+        sql("-f", ROOT / "samples/backend/sql/007_outbox.sql")
+        sql("-f", ROOT / "samples/backend/sql/008_outbox_leases.sql")
+        if sync:
+            verify_cluster(target, info, sql)
+            verify_reconnect(target)
+        verify_idempotency(target, info, sql)
+        verify_accounts(target, info, sql, verify_revocation if sync else None)
+        if redis:
+            verify_shared(target, info, sql)
+    print("PostgreSQL transactions, RPC and restart persistence passed:", target)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], sync=sys.argv[2:] == ["--sync"], redis=sys.argv[2:] == ["--redis"])

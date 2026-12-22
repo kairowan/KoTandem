@@ -1,0 +1,216 @@
+package io.kotandem.cli.project
+
+private const val TS_STANDARD_RESPONSE_CODEC = "io.kotandem.contract.response.StandardResponseCodec"
+
+/** 为生成的 TypeScript 客户端追加 fetch/SSE 传输实现和路由元数据。 */
+internal fun appendTypeScriptFetchTransport(text: StringBuilder, manifest: ContractManifest) {
+    text.appendLine()
+    text.appendLine("/** Options for the generated fetch transport. */")
+    text.appendLine("export interface KotandemFetchTransportOptions {")
+    text.appendLine("    readonly baseUrl: string;")
+    text.appendLine("    readonly fetch?: typeof fetch;")
+    text.appendLine("    readonly token?: string | (() => string | null | undefined | Promise<string | null | undefined>);")
+    text.appendLine("    readonly routePrefix?: string;")
+    text.appendLine("    readonly headers?: Readonly<Record<string, string>>;")
+    text.appendLine("}")
+    text.appendLine()
+    text.appendLine("/** Stable HTTP/transport error emitted by the generated fetch transport. */")
+    text.appendLine("export class KotandemHttpError extends Error {")
+    text.appendLine("    readonly code: string;")
+    text.appendLine("    readonly status: number | null;")
+    text.appendLine("    readonly fields: ReadonlyArray<{ field: string; code: string }>;")
+    text.appendLine("    constructor(code: string, status: number | null = null, fields: ReadonlyArray<{ field: string; code: string }> = []) {")
+    text.appendLine("        super(code);")
+    text.appendLine("        this.name = \"KotandemHttpError\";")
+    text.appendLine("        this.code = code;")
+    text.appendLine("        this.status = status;")
+    text.appendLine("        this.fields = fields;")
+    text.appendLine("    }")
+    text.appendLine("}")
+    text.appendLine()
+    text.appendLine("interface KotandemRouteMetadata {")
+    text.appendLine("    readonly method: string;")
+    text.appendLine("    readonly path: string;")
+    text.appendLine("    readonly http: boolean;")
+    text.appendLine("    readonly wholeBody: boolean;")
+    text.appendLine("    readonly bodyField: string | null;")
+    text.appendLine("    readonly pathFields: ReadonlyArray<readonly [string, string]>;")
+    text.appendLine("    readonly queryFields: ReadonlyArray<readonly [string, string]>;")
+    text.appendLine("    readonly standardResponse: boolean;")
+    text.appendLine("    readonly streaming: boolean;")
+    text.appendLine("}")
+    text.appendLine()
+    text.appendLine("const kotandemRouteMetadata: Record<RpcRoute, KotandemRouteMetadata> = {")
+    for (method in manifest.apis.flatMap { it.methods }.sortedBy { it.route }) {
+        val binding = method.parameters.map { it to it.binding?.lowercase() }
+        val pathFields = binding.filter { it.second == "path" }.joinToString(", ") {
+            "[${tsStringLiteral(it.first.name)}, ${tsStringLiteral(it.first.externalName ?: it.first.name)}]"
+        }
+        val queryFields = binding.filter { it.second == "query" }.joinToString(", ") {
+            "[${tsStringLiteral(it.first.name)}, ${tsStringLiteral(it.first.externalName ?: it.first.name)}]"
+        }
+        val bodyField = binding.firstOrNull { it.second == "body" }?.first?.name
+        val path = when {
+            method.streaming -> "/events/${method.route}"
+            method.httpMethod != null -> method.httpPath ?: "/"
+            else -> "/rpc/${method.route}"
+        }
+        text.appendLine("    ${tsStringLiteral(method.route)}: {")
+        text.appendLine("        method: ${tsStringLiteral(if (method.streaming) "GET" else (method.httpMethod ?: "POST").lowercase())},")
+        text.appendLine("        path: ${tsStringLiteral(path)},")
+        text.appendLine("        http: ${method.httpMethod != null},")
+        text.appendLine("        wholeBody: ${method.httpMethod == null && !method.streaming},")
+        text.appendLine("        bodyField: ${bodyField?.let(::tsStringLiteral) ?: "null"},")
+        text.appendLine("        pathFields: [$pathFields],")
+        text.appendLine("        queryFields: [$queryFields],")
+        text.appendLine("        standardResponse: ${method.response == TS_STANDARD_RESPONSE_CODEC},")
+        text.appendLine("        streaming: ${method.streaming},")
+        text.appendLine("    },")
+    }
+    text.appendLine("};")
+    text.appendLine()
+    text.append(tsFetchRuntime())
+    text.appendLine()
+}
+
+private fun tsFetchRuntime(): String = """
+function kotandemJoinUrl(baseUrl: string, path: string): URL {
+    const base = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
+    return new URL(base + (path.startsWith("/") ? path : "/" + path));
+}
+
+function kotandemReadError(status: number, text: string): KotandemHttpError {
+    let body: unknown = null;
+    try { body = JSON.parse(text); } catch (_) { /* keep unknown_error */ }
+    if (body !== null && typeof body === "object") {
+        const value = body as { code?: unknown; message?: unknown; fields?: unknown };
+        const code = typeof value.code === "string" ? value.code :
+            (typeof value.message === "string" ? value.message : "unknown_error");
+        const fields = Array.isArray(value.fields) ? value.fields as Array<{ field: string; code: string }> : [];
+        return new KotandemHttpError(code, status, fields);
+    }
+    return new KotandemHttpError("unknown_error", status);
+}
+
+function kotandemPrepare(meta: KotandemRouteMetadata, request: unknown, baseUrl: string, routePrefix: string) {
+    const record = (request ?? {}) as Record<string, unknown>;
+    let path = meta.path;
+    for (const item of meta.pathFields) {
+        path = path.split("{" + item[1] + "}").join(encodeURIComponent(String(record[item[0]] ?? "")));
+    }
+    if (meta.http && routePrefix.length > 0) {
+        const prefix = routePrefix.endsWith("/") ? routePrefix.slice(0, -1) : routePrefix;
+        path = prefix + (path.startsWith("/") ? path : "/" + path);
+    }
+    const url = kotandemJoinUrl(baseUrl, path);
+    for (const item of meta.queryFields) {
+        const value = record[item[0]];
+        if (Array.isArray(value)) {
+            for (const entry of value) url.searchParams.append(item[1], String(entry));
+        } else if (value !== undefined && value !== null) {
+            url.searchParams.append(item[1], String(value));
+        }
+    }
+    let body: string | undefined;
+    if (meta.wholeBody) body = JSON.stringify(request);
+    else if (meta.bodyField !== null) body = JSON.stringify(record[meta.bodyField]);
+    return { url: url.toString(), body };
+}
+
+/** Create a fetch/SSE transport for the generated TypeScript client. */
+export function createKoTandemFetchTransport(options: KotandemFetchTransportOptions): KotandemTransport {
+    const fetchImpl: typeof fetch = options.fetch ?? fetch;
+    const prefix = options.routePrefix ?? "";
+    const tokenSource = options.token;
+    async function tokenValue(): Promise<string | null> {
+        if (typeof tokenSource === "function") return (await tokenSource()) ?? null;
+        return tokenSource ?? null;
+    }
+    return {
+        async call<Response>(route: RpcRoute, request: unknown, callOptions?: KotandemCallOptions): Promise<Response> {
+            const meta = kotandemRouteMetadata[route];
+            if (meta.streaming) throw new Error("Use stream() for streaming route " + route);
+            const prepared = kotandemPrepare(meta, request, options.baseUrl, prefix);
+            const headers: Record<string, string> = { ...(options.headers ?? {}) };
+            const token = await tokenValue();
+            if (token !== null) headers["Authorization"] = "Bearer " + token;
+            if (prepared.body !== undefined) headers["Content-Type"] = "application/json";
+            const response = await fetchImpl(prepared.url, {
+                method: meta.method.toUpperCase(),
+                headers,
+                body: prepared.body,
+                signal: callOptions?.signal,
+            });
+            const text = await response.text();
+            if (!response.ok) throw kotandemReadError(response.status, text);
+            let parsed: unknown;
+            try { parsed = text.trim().length === 0 ? null : JSON.parse(text); }
+            catch (_) { throw new KotandemHttpError("serialization_error", response.status); }
+            if (meta.standardResponse) {
+                const envelope = parsed as { code?: unknown; message?: unknown; data?: unknown; fields?: unknown } | null;
+                if (envelope !== null && typeof envelope === "object" && typeof envelope.code === "number") {
+                    if (envelope.code !== 0) {
+                        throw new KotandemHttpError(
+                            typeof envelope.message === "string" ? envelope.message : "unknown_error",
+                            response.status,
+                            Array.isArray(envelope.fields) ? envelope.fields as Array<{ field: string; code: string }> : [],
+                        );
+                    }
+                    return envelope.data as Response;
+                }
+            }
+            return parsed as Response;
+        },
+        stream<Element>(route: RpcRoute, request: unknown, callOptions?: KotandemCallOptions): AsyncIterable<Element> {
+            const meta = kotandemRouteMetadata[route];
+            if (!meta.streaming) throw new Error("Route " + route + " is not streaming");
+            return (async function* () {
+                const url = kotandemJoinUrl(options.baseUrl, "/events/" + encodeURIComponent(route));
+                url.searchParams.append("input", JSON.stringify(request));
+                const headers: Record<string, string> = { ...(options.headers ?? {}) };
+                const token = await tokenValue();
+                if (token !== null) headers["Authorization"] = "Bearer " + token;
+                headers["Accept"] = "text/event-stream";
+                const response = await fetchImpl(url.toString(), { method: "GET", headers, signal: callOptions?.signal });
+                if (!response.ok) throw kotandemReadError(response.status, await response.text());
+                if (response.body === null) throw new KotandemHttpError("serialization_error", response.status);
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = "";
+                while (true) {
+                    const chunk = await reader.read();
+                    if (chunk.done) break;
+                    buffer += decoder.decode(chunk.value, { stream: true });
+                    buffer = buffer.replace(/\r\n/g, "\n");
+                    let boundary = buffer.indexOf("\n\n");
+                    while (boundary >= 0) {
+                        const block = buffer.slice(0, boundary);
+                        buffer = buffer.slice(boundary + 2);
+                        let event = "message";
+                        const data: string[] = [];
+                        for (const row of block.split("\n")) {
+                            if (row.length === 0 || row.startsWith(":")) continue;
+                            const colon = row.indexOf(":");
+                            const name = colon < 0 ? row : row.slice(0, colon);
+                            let value = colon < 0 ? "" : row.slice(colon + 1);
+                            if (value.startsWith(" ")) value = value.slice(1);
+                            if (name === "event") event = value;
+                            else if (name === "data") data.push(value);
+                        }
+                        const payload = data.join("\n");
+                        if (event === "error") throw kotandemReadError(response.status, payload);
+                        if (event === "delivery" && payload.length > 0) {
+                            const frame = JSON.parse(payload) as { error?: string; revision?: number | null; value?: unknown };
+                            if (typeof frame.error === "string") throw new KotandemHttpError(frame.error, null);
+                            if (frame.revision !== null && frame.revision !== undefined && frame.value !== undefined) {
+                                yield frame.value as Element;
+                            }
+                        }
+                        boundary = buffer.indexOf("\n\n");
+                    }
+                }
+            })();
+        },
+    };
+}
+""".trimStart()

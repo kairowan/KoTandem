@@ -1,0 +1,4 @@
+interface:
+  display_name: "KoTandem 开发规范"
+  short_description: "按 KoTandem 分包、类描述和构建规范实现与审查代码"
+  default_prompt: "使用 $kotandem-development 完成当前 KoTandem 变更，并按影响范围验证。"

@@ -1,0 +1,325 @@
+"""Exercise the loopback server and typed client as two real Native processes."""
+import argparse
+from contextlib import contextmanager
+import http.client
+import json
+import os
+import re
+from pathlib import Path
+import secrets
+import select
+import signal
+import subprocess
+import tempfile
+import time
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def wait_for_port(server, log):
+    deadline = time.monotonic() + 20
+    with open(log, encoding="utf-8") as stream:
+        while time.monotonic() < deadline and server.poll() is None:
+            offset = stream.tell()
+            line = stream.readline()
+            if not line.endswith("\n"):
+                stream.seek(offset)
+            else:
+                # Ktor can write its own startup message before its newline on the same stream.
+                ready = re.search(r'"event":"server\.ready","port":([0-9]{1,5})[,}]', line)
+                if ready and 1 <= int(ready[1]) <= 65535:
+                    return int(ready[1])
+            time.sleep(0.05)
+    raise RuntimeError("Native server did not become ready")
+
+
+def exercise(port, client, token):
+    def rpc(method, body, status, error, auth=token, content="application/json", chunked=False):
+        headers = {"Content-Type": content}
+        if auth:
+            headers["Authorization"] = "Bearer " + auth
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+        try:
+            conn.request("POST", "/rpc/" + method, [body] if chunked else body, headers,
+                         encode_chunked=chunked)
+            response = conn.getresponse()
+            assert response.status == status, (method, status, response.status)
+            assert json.loads(response.read()) == {"code": error}
+        finally:
+            conn.close()
+
+    def call(*args, credential=token):
+        return subprocess.run([client, str(port), *args], env=process_env(credential),
+                              capture_output=True, timeout=15, text=True)
+
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+    try:
+        conn.request("GET", "/health")
+        response = conn.getresponse()
+        assert response.status == 200 and json.loads(response.read()) == {"status": "ok"}
+        conn.request("GET", "/ready")
+        response = conn.getresponse()
+        assert response.status == 200 and response.getheader("Cache-Control") == "no-store"
+        assert json.loads(response.read()) == {"status": "ready"}
+    finally:
+        conn.close()
+    first = call()
+    assert first.returncode == 0 and json.loads(first.stdout) == {"id": "10001", "username": "Ada"}
+    denied = call(credential="invalid")
+    assert denied.returncode == 1 and denied.stdout.strip() == "unauthenticated"
+    rpc("v1.user.get", b'{}', 401, "unauthenticated", auth=None)
+    rpc("v1.user.get", b'{"id":"2"}', 403, "forbidden")
+    rpc("v1.user.unknown", b'{}', 404, "not_found")
+    rpc("v1.user.get", b'{}', 415, "unsupported_media_type", content="text/plain")
+    rpc("v1.user.get", b'{"id":"\xff"}', 400, "invalid_request")
+    rpc("v1.user.get", b'{', 400, "invalid_request")
+    rpc("v1.user.get", b'{}', 400, "invalid_request")
+    rpc("v1.user.update", b'{"id":"10001","request":{"username":"Eve","role":"admin"}}',
+        400, "invalid_request")
+    for chunked in (False, True):
+        rpc("v1.user.get", b' ' * 65537, 413, "payload_too_large", chunked=chunked)
+    assert json.loads(call().stdout)["username"] == "Ada"
+    denied = subprocess.run([client, "--watch", str(port), "1"], env=process_env("invalid"),
+                            capture_output=True, timeout=12, text=True)
+    assert denied.returncode == 1 and denied.stdout.strip() == "unauthenticated"
+    watcher = subprocess.Popen([client, "--watch", str(port), "3"], env=process_env(token),
+                               stdout=subprocess.PIPE, text=True)
+    try:
+        assert select.select([watcher.stdout], [], [], 12)[0], "Missing initial snapshot"
+        assert json.loads(watcher.stdout.readline()) == {"id": "10001", "username": "Ada"}
+        for name in ("KoTandem", "林音"):
+            result = call(name)
+            assert result.returncode == 0 and json.loads(result.stdout)["username"] == name
+        rest, _ = watcher.communicate(timeout=15)
+        assert watcher.returncode == 0
+        assert [json.loads(line)["username"] for line in rest.splitlines()] == ["KoTandem", "林音"]
+    finally:
+        if watcher.poll() is None:
+            watcher.kill()
+            watcher.wait()
+    result = call()
+    assert result.returncode == 0 and json.loads(result.stdout) == {"id": "10001", "username": "林音"}
+
+
+def process_env(token):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PG", "KOTANDEM_"))
+           or k in ("KOTANDEM_LIBPQ", "KOTANDEM_LIBCRYPTO")}
+    # Never inherit a developer's application-local.yaml, even when running from the SDK root.
+    env["KOTANDEM_CONFIG"] = str(ROOT / "tools/fixtures/server.yaml")
+    env["KOTANDEM_CLIENT_CONFIG"] = str(ROOT / "tools/fixtures/client.yaml")
+    if token is not None:
+        env["KOTANDEM_TOKEN"] = token
+    return env
+
+
+def binary(name, target, variant="debug"):
+    return ROOT / "samples" / name / "build/bin" / target / (variant + "Executable") / (name + ".kexe")
+
+
+@contextmanager
+def running_backend(target, token, variant="debug", postgres=None, sensitive=(), events=None, redis=None,
+                    settings=None, stop_signal=signal.SIGTERM, on_start=None):
+    """Start a backend, yield its port, and optionally pass the PID to ``on_start``."""
+    env = process_env(token)
+    if settings:
+        env.update(settings)
+    if redis is not None:
+        env["KOTANDEM_REDIS_SOCKET"], env["KOTANDEM_REDIS_NAMESPACE"] = redis
+    if token is None:
+        env["KOTANDEM_AUTH"] = "accounts"
+    if postgres is not None:
+        env["KOTANDEM_POSTGRES"] = postgres
+    with tempfile.NamedTemporaryFile() as log, tempfile.NamedTemporaryFile() as errors:
+        server = subprocess.Popen([binary("backend", target, variant), "0"], env=env,
+                                  stdout=log, stderr=errors)
+        try:
+            port = wait_for_port(server, log.name)
+            if on_start is not None:
+                on_start(server.pid)
+            yield port
+        finally:
+            server.send_signal(stop_signal)
+            try:
+                server.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+                raise
+            assert server.returncode == 0, ("Native shutdown failed", server.returncode)
+        output = Path(log.name).read_text() + Path(errors.name).read_text()
+        assert "rpc.completed" in output and (token is None or token not in output) and "林音" not in output
+        assert "reject_this" not in output and "O'Connor" not in output
+        assert not postgres or postgres not in output
+        assert all(value not in output for value in sensitive)
+        if events is not None:
+            for line in Path(log.name).read_text().splitlines():
+                index = line.find('{"timestamp":')
+                if index >= 0:
+                    event = json.loads(line[index:])
+                    assert event["level"] in {"INFO", "WARN", "ERROR"}
+                    assert event["dropped_total"] == event["write_failures_total"] == 0, (event["event"], event["dropped_total"], event["write_failures_total"])
+                    events.append(event)
+
+
+def verify_drain(target, variant, token):
+    """Complete an already accepted request during the Native signal shutdown grace period."""
+    with tempfile.NamedTemporaryFile() as log:
+        server = subprocess.Popen([binary("backend", target, variant), "0"], env=process_env(token),
+                                  stdout=log, stderr=log)
+        try:
+            port = wait_for_port(server, log.name)
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                body = b'{"id":"10001"}'
+                conn.putrequest("POST", "/rpc/v1.user.get")
+                conn.putheader("Authorization", "Bearer " + token)
+                conn.putheader("Content-Type", "application/json")
+                conn.putheader("Content-Length", str(len(body)))
+                conn.endheaders(body[:-1])
+                time.sleep(0.2)
+                server.terminate()
+                time.sleep(0.1)
+                conn.send(body[-1:])
+                response = conn.getresponse()
+                assert response.status == 200 and json.loads(response.read())["id"] == "10001"
+            finally:
+                conn.close()
+            assert server.wait(timeout=8) == 0
+            assert b"rpc.completed" in Path(log.name).read_bytes()
+        finally:
+            if server.poll() is None:
+                server.kill()
+                server.wait()
+    print("Native SIGTERM drained an in-flight RPC and flushed its completion event")
+
+
+def verify_memory_idempotency(port, token):
+    key = "smoke-" + secrets.token_hex(8)
+    body = json.dumps({"id": "10001", "request": {"username": "林音"}}).encode()
+
+    def request(method, payload, idempotency_key=None):
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
+        if idempotency_key is not None:
+            headers["Idempotency-Key"] = idempotency_key
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+        try:
+            conn.request("POST", "/rpc/" + method, payload, headers)
+            response = conn.getresponse()
+            return response.status, json.loads(response.read()), response.getheader("Idempotent-Replayed")
+        finally:
+            conn.close()
+
+    first = request("v1.user.update", body, key)
+    assert first == (200, {"id": "10001", "username": "林音"}, None), first
+    replay = request("v1.user.update", body, key)
+    assert replay == (200, first[1], "true"), replay
+    conflict = request("v1.user.update", json.dumps({
+        "id": "10001", "request": {"username": "Different"},
+    }).encode(), key)
+    assert conflict == (409, {"code": "conflict"}, None), conflict
+    assert request("v1.user.get", b'{"id":"10001"}', key)[0] == 400
+    assert request("v1.user.update", body, "bad key")[0] == 400
+    assert request("v1.user.get", b'{"id":"10001"}')[0] == 200
+    print("Memory idempotency replay, conflict and header validation passed")
+
+
+def verify_configuration(target, variant, token):
+    server = binary("backend", target, variant)
+
+    def check(env, *args, expected=0):
+        result = subprocess.run([server, "--check-config", *args], env=env,
+                                capture_output=True, text=True, timeout=5)
+        assert result.returncode == expected
+        assert all(marker not in result.stdout + result.stderr for marker in (token, "private-marker"))
+        return json.loads(result.stdout)
+
+    demo = dict(process_env(token), KOTANDEM_PORT="8001", KOTANDEM_ENV="test", KOTANDEM_TEST_PORT="8002")
+    settings = check(demo)
+    assert settings["port"] == 8002 and settings["modules"] == ["profiles", "updates", "idempotency"]
+    assert check(demo, "0")["port"] == 0
+    assert check(demo, "private-marker", expected=2) == {"event": "config.invalid", "key": "PORT"}
+    production = dict(process_env(None), KOTANDEM_ENV="production", KOTANDEM_POSTGRES="private-marker",
+                      KOTANDEM_REDIS_SOCKET="/private-marker", KOTANDEM_REDIS_NAMESPACE="private-marker",
+                      KOTANDEM_LIBPQ="/missing", KOTANDEM_LIBCRYPTO="/missing")
+    settings = check(production)
+    assert settings["auth"] == "accounts" and settings["modules"] == [
+        "database", "idempotency", "stored-users", "updates", "redis", "profiles", "credential-limits", "authentication",
+    ]
+    assert settings["profile_cache"] is True
+    limits_only = check(dict(production, KOTANDEM_REDIS_PROFILE_CACHE="false"))
+    assert limits_only["profile_cache"] is False and "credential-limits" in limits_only["modules"]
+    invalid = check(dict(production, KOTANDEM_REDIS_PROFILE_CACHE="private-marker"), expected=2)
+    assert invalid["key"] == "REDIS_PROFILE_CACHE"
+    assert check(dict(production, KOTANDEM_TOKEN=token), expected=2)["key"] == "TOKEN"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "custom.yaml"
+        env = dict(process_env(token), KOTANDEM_CONFIG=str(path))
+        assert check(env, expected=2)["key"] == "CONFIG_FILE"
+        path.write_text("kotandem:\n  server:\n    port: 9011\n  redis:\n    profileCache: false\n")
+        assert check(dict(production, KOTANDEM_CONFIG=str(path)))["profile_cache"] is False
+        path.with_name("custom-development.yaml").write_text("kotandem:\n  logging:\n    capacity: 12\n")
+        path.with_name("custom-local.yaml").write_text("kotandem:\n  server:\n    port: 9012\n")
+        preview = check(env)
+        assert preview["port"] == 9012 and preview["log_capacity"] == 12
+        assert check(dict(env, KOTANDEM_PORT="9013"))["port"] == 9013
+        assert check(env, "9014")["port"] == 9014
+        path.write_text("kotandem:\n  datasource:\n    default:\n      pool:\n"
+                        "        idleTimeoutMillis: 125\n        maxLifetimeMillis: 500\n")
+        preview = check(env)
+        assert not preview["postgres"] and preview["pg_idle_timeout_ms"] == 125
+        assert preview["pg_max_lifetime_ms"] == 500
+        assert preview["pg_transaction_timeout_ms"] == 0
+        assert preview["pg_monitoring_enabled"] and preview["pg_slow_query_ms"] == 200
+        assert not preview["pg_log_statements"] and not preview["pg_trace_transactions"]
+        path.write_text("kotandem: {datasource: {default: {monitoring: {slowQueryMillis: 15, traceTransactions: true}}}}")
+        observed = check(dict(env, KOTANDEM_PG_LOG_STATEMENTS="true"))
+        assert observed["pg_log_statements"] and observed["pg_trace_transactions"] and observed["pg_slow_query_ms"] == 15
+        assert not observed["postgres"]
+        invalid = check(dict(env, KOTANDEM_PG_TRACE_TRANSACTIONS="private-marker"), expected=2)
+        assert invalid == {"event": "config.invalid", "key": "PG_TRACE_TRANSACTIONS"}
+        path.write_text("kotandem: {datasource: {default: {transaction: {timeoutMillis: 425}}}}")
+        assert check(env)["pg_transaction_timeout_ms"] == 425
+        assert check(dict(env, KOTANDEM_PG_TRANSACTION_TIMEOUT_MS="250"))["pg_transaction_timeout_ms"] == 250
+        invalid = check(dict(env, KOTANDEM_PG_TRANSACTION_TIMEOUT_MS="private-marker"), expected=2)
+        assert invalid == {"event": "config.invalid", "key": "PG_TRANSACTION_TIMEOUT_MS"}
+        assert check(dict(env, KOTANDEM_PG_MAX_LIFETIME_MS="0"))["pg_max_lifetime_ms"] == 0
+        invalid = check(dict(env, KOTANDEM_PG_IDLE_TIMEOUT_MS="private-marker"), expected=2)
+        assert invalid == {"event": "config.invalid", "key": "PG_IDLE_TIMEOUT_MS"}
+        path.write_text("kotandem:\n  auth:\n    token: private-marker\n")
+        assert check(env, expected=2)["key"] == "TOKEN"
+        path.write_text("kotandem:\n  server:\n    port: [private-marker\n")
+        assert check(env, expected=2)["key"] == "CONFIG_FORMAT"
+        assert check(production, "--config", str(ROOT / "tools/fixtures/server.yaml"))["auth"] == "accounts"
+    # Verify the selected limit reaches the real server, beyond the dry-run summary.
+    with running_backend(target, token, variant, settings={
+        "KOTANDEM_ENV": "test", "KOTANDEM_TEST_MAX_REQUEST_BYTES": "128",
+    }) as port:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+        try:
+            conn.request("POST", "/rpc/v1.user.get", b" " * 129,
+                         {"Content-Type": "application/json", "Authorization": "Bearer " + token})
+            result = conn.getresponse()
+            assert result.status == 413 and json.loads(result.read()) == {"code": "payload_too_large"}
+        finally:
+            conn.close()
+    print("Configuration precedence, redaction, module order and request limit passed")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("target", choices=["linuxX64", "linuxArm64", "macosArm64"])
+    parser.add_argument("variant", choices=["debug", "release"], default="debug", nargs="?")
+    args = parser.parse_args()
+    token = secrets.token_hex(32)
+    verify_configuration(args.target, args.variant, token)
+    verify_drain(args.target, args.variant, token)
+    with running_backend(args.target, token, args.variant, stop_signal=signal.SIGINT) as port:
+        exercise(port, binary("user-client", args.target, args.variant), token)
+        verify_memory_idempotency(port, token)
+    print("Native client/server checks passed:", args.target, args.variant)
+
+
+if __name__ == "__main__":
+    main()

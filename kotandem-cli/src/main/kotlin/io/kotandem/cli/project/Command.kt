@@ -1,0 +1,67 @@
+package io.kotandem.cli.project
+
+import java.nio.file.Path
+
+/** 已解析且尚未执行的 CLI 命令。 */
+internal sealed interface Command
+
+/** 打印根级使用说明。 */
+internal object HelpCommand : Command
+
+/** 在目标目录创建独立的 KoTandem Gradle 工程。 */
+internal data class InitCommand(val target: Path, val packageName: String?) : Command
+
+/** 在现有工程中生成共享契约、服务端实现桩和生成任务接线。 */
+internal data class FeatureCommand(val name: String) : Command
+
+/** 在现有持久化包中生成实体和仓储接口。 */
+internal data class RepositoryCommand(val name: String) : Command
+
+/** 为现有后端模块追加下一个事务版本脚本。 */
+internal data class MigrationCommand(val name: String) : Command
+
+/** 列出本地迁移清单；--connect 只报告数据源是否存在，不建立连接。 */
+internal data class MigrationStatusCommand(
+    val connect: Boolean = false,
+    val json: Boolean = false,
+) : Command
+
+/** 只读预览迁移脚本的事务包络、语句数量和破坏性操作。 */
+internal data class MigrationPreviewCommand(
+    val selector: String? = null,
+    val json: Boolean = false,
+    val sql: Boolean = false,
+) : Command
+
+/** 按路由或接口名预览 contract.json 的契约。 */
+internal data class InspectCommand(
+    val selector: String,
+    val json: Boolean = false,
+    val contract: String? = null,
+) : Command
+
+/** 从版本 1 契约清单生成或检查 OpenAPI 3.1 文档。 */
+internal data class OpenApiCommand(
+    val contract: String? = null,
+    val out: String? = null,
+    val check: Boolean = false,
+) : Command
+
+/** 从版本 1 契约清单生成与运行时无关的 TypeScript 或 Swift 客户端骨架。 */
+internal data class SdkCommand(
+    val language: String,
+    val out: String,
+    val contract: String? = null,
+    val check: Boolean = false,
+    val force: Boolean = false,
+) : Command
+
+/** 对当前工程执行离线诊断；--database 追加数据库配置与迁移预检。 */
+internal data class DoctorCommand(val database: Boolean = false) : Command
+
+/** 委托现有 Gradle 任务构建，默认使用 Gradle 持续构建。 */
+internal data class DevCommand(
+    val once: Boolean,
+    val target: String?,
+    val task: String,
+) : Command

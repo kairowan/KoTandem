@@ -1,0 +1,28 @@
+package = io.kotandem.server.transport.signals
+---
+#include <signal.h>
+#include <stddef.h>
+
+// Linux 会把退出信号送到正在等待协程的主线程。在信号上下文只写标志，不进入 Kotlin 运行时。
+static volatile sig_atomic_t requested;
+static void request_stop(int signo) { requested = 1; }
+static struct sigaction old_int, old_term;
+
+static inline int install_stop_signals(void) {
+    struct sigaction action = {0};
+    action.sa_handler = request_stop;
+    action.sa_flags = SA_RESTART;
+    sigemptyset(&action.sa_mask);
+    requested = 0;
+    if (sigaction(SIGINT, &action, &old_int) != 0) return -1;
+    if (sigaction(SIGTERM, &action, &old_term) == 0) return 0;
+    sigaction(SIGINT, &old_int, NULL);
+    return -1;
+}
+
+static inline int stop_requested(void) { return requested; }
+
+static inline void restore_stop_signals(void) {
+    sigaction(SIGINT, &old_int, NULL);
+    sigaction(SIGTERM, &old_term, NULL);
+}

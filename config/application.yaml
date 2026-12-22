@@ -1,0 +1,31 @@
+kotandem:
+  application:
+    environment: development
+  server:
+    host: 127.0.0.1
+    port: 8080
+    maxRequestBytes: 65536
+    concurrency:
+      maxRequests: 256
+      maxPendingRequests: 128
+      maxSubscriptions: 1000
+      maxSubscriptionsPerUser: 5
+    timeout:
+      requestMillis: 10000
+      queueMillis: 500
+  logging:
+    capacity: 256
+  datasource:
+    default:
+      monitoring:
+        enabled: true
+        slowQueryMillis: 200
+        logStatements: false
+        traceTransactions: false
+      transaction:
+        timeoutMillis: 0
+      pool:
+        maximumSize: 4
+        acquireTimeoutMillis: 5000
+        idleTimeoutMillis: 600000
+        maxLifetimeMillis: 1800000

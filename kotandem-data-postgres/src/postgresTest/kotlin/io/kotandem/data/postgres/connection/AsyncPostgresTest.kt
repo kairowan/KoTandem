@@ -1,0 +1,159 @@
+package io.kotandem.data.postgres.connection
+
+import io.kotandem.data.error.CommitResultUnknown
+import io.kotandem.data.error.ConstraintKind
+import io.kotandem.data.error.ConstraintViolation
+import io.kotandem.data.error.DeadlockDetected
+import io.kotandem.data.error.SerializationFailure
+import io.kotandem.data.error.TransactionTimeout
+import io.kotandem.data.pool.ConnectionPool
+import io.kotandem.data.statement.SqlParameter
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.toKString
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import platform.posix.getenv
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
+
+/**
+ * Project Name: KoTandem
+ * Class Name: AsyncPostgresTest
+ * Description: 在临时 PostgreSQL 验证非阻塞等待让出调度器、取消、SQLSTATE 分类与提交结果未知。
+ */
+@OptIn(ExperimentalForeignApi::class, ExperimentalCoroutinesApi::class)
+class AsyncPostgresTest {
+    private val info = checkNotNull(getenv("KOTANDEM_TEST_POSTGRES")?.toKString())
+
+    @Test
+    fun asyncQueriesYieldTheDispatcherAndReturnDetachedRows(): Unit = runBlocking {
+        val dispatcher = Dispatchers.Default.limitedParallelism(1)
+        val db = ConnectionPool(1, dispatcher) { openAsyncConnection(info) }
+        try {
+            val started = CompletableDeferred<Unit>()
+            val observed = CompletableDeferred<Unit>()
+            val observer = launch(dispatcher) {
+                started.await()
+                observed.complete(Unit)
+            }
+            val result = db.transaction {
+                started.complete(Unit)
+                query("SELECT pg_sleep(0.2)")
+                assertTrue(observed.isCompleted, "The dispatcher stayed blocked while waiting for PostgreSQL")
+                fetch(
+                    "SELECT $1::text AS label, $2::text AS optional, $3::int AS count",
+                    SqlParameter.text("O'Connor"), SqlParameter.text(null), SqlParameter.int(7),
+                )
+            }
+            observer.join()
+            // 另一条事务已复用连接；先前返回的结果仍只持有驱动边界复制的值。
+            db.transaction { query("SELECT 1") }
+            val row = result.one(listOf("label", "optional", "count")) {
+                Triple(text("label"), textOrNull("optional"), int("count"))
+            }
+            assertEquals(Triple("O'Connor", null, 7), row)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun cancelledQueryCancelsServerWorkAndReusesConnection(): Unit = runBlocking {
+        val db = postgresAsync(info, capacity = 1)
+        try {
+            val pid = db.transaction { query("SELECT pg_backend_pid()").single().single() }
+            val elapsed = TimeSource.Monotonic.markNow()
+            val cancelled = withTimeoutOrNull(250) {
+                db.transaction { query("SELECT pg_sleep(5)") }
+            }
+            assertNull(cancelled)
+            assertTrue(elapsed.elapsedNow() < 4.seconds, "PostgreSQL cancellation took too long")
+            db.transaction {
+                assertEquals(pid, query("SELECT pg_backend_pid()").single().single())
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun asyncErrorsFollowSqlStateClassification(): Unit = runBlocking {
+        val db = postgresAsync(info, capacity = 1)
+        try {
+            val unique = assertFailsWith<ConstraintViolation> { db.transaction { query(raise("23505")) } }
+            assertEquals(ConstraintKind.UNIQUE, unique.kind)
+            val check = assertFailsWith<ConstraintViolation> { db.transaction { query(raise("23514")) } }
+            assertEquals(ConstraintKind.CHECK, check.kind)
+            assertFailsWith<SerializationFailure> { db.transaction { query(raise("40001")) } }
+            assertFailsWith<DeadlockDetected> { db.transaction { query(raise("40P01")) } }
+            assertFailsWith<TransactionTimeout> { db.transaction { query(raise("57014")) } }
+            assertFailsWith<IllegalStateException> { db.transaction { query(raise("22012")) } }
+            db.transaction { assertEquals("1", query("SELECT 1").single().single()) }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun commitFailureIsCommitResultUnknownAndIsNotReplayed(): Unit = runBlocking {
+        val db = postgresAsync(info, capacity = 1)
+        try {
+            db.transaction {
+                query("CREATE TABLE kotandem.async_commit_test (id integer PRIMARY KEY)")
+                query(
+                    "CREATE FUNCTION kotandem.async_commit_reject() RETURNS trigger LANGUAGE plpgsql AS " +
+                        "\$\$ BEGIN RAISE EXCEPTION 'reject commit'; END \$\$",
+                )
+                query(
+                    "CREATE CONSTRAINT TRIGGER async_commit_reject AFTER INSERT ON kotandem.async_commit_test " +
+                        "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW " +
+                        "EXECUTE FUNCTION kotandem.async_commit_reject()",
+                )
+            }
+            val failure = assertFailsWith<CommitResultUnknown> {
+                db.transaction { query("INSERT INTO kotandem.async_commit_test VALUES (1)") }
+            }
+            assertTrue(failure.cause is IllegalStateException)
+            db.transaction {
+                assertEquals("0", query("SELECT count(*) FROM kotandem.async_commit_test").single().single())
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun explicitBlockingModeRemainsCompatible(): Unit = runBlocking {
+        val db = postgres(info, capacity = 1, nonBlocking = false)
+        try {
+            val row = db.transaction {
+                query(
+                    "SELECT $1::text AS value, $2::text AS optional, $3::int AS number",
+                    "blocking", null, "7",
+                ).single()
+            }
+            assertEquals(listOf("blocking", null, "7"), row)
+            assertFailsWith<IllegalArgumentException> {
+                db.transaction {
+                    query("SELECT 1")
+                    throw IllegalArgumentException("rollback")
+                }
+            }
+            db.transaction { assertEquals("1", query("SELECT 1").single().single()) }
+        } finally {
+            db.close()
+        }
+    }
+
+    private fun raise(code: String): String =
+        "DO \$\$ BEGIN RAISE EXCEPTION 'classified' USING ERRCODE = '$code'; END \$\$"
+}

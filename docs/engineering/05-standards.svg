@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 1200" width="1800" height="1200" xml:lang="zh-CN" role="img" aria-labelledby="t5 d5"><title id="t5">KoTandem · 类描述、分包与代码规范</title><desc id="d5">同一 .kt 文件中的多个相关顶层类型各用普通 KDoc 说明职责。其余具名类型保留三行格式。</desc>
+<rect x="0" y="0" width="1800" height="1200" rx="0" fill="#F5F8FC" stroke="none" stroke-width="1.6"/>
+<path fill="#6545DB" d="M60 32h11v15l16-15h15L82 52l20 20H86L71 57v15H60z"/><path fill="#00A68E" d="M90 52l12-12v24z"/>
+<text x="116" y="64" fill="#13213E" font-size="36" font-weight="750" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">KoTandem</text>
+<path d="M329 36 L329 69" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<text x="356" y="61" fill="#42536F" font-size="24" font-weight="550" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">Native Backend. Shared Kotlin. No JVM.</text>
+<text x="1740" y="61" fill="#6040CB" font-size="22" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="end" data-max="0">工程架构设计     /     STANDARDS     /     05</text>
+<text x="60" y="143" fill="#13213E" font-size="52" font-weight="750" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">类描述、分包与代码规范</text>
+<text x="60" y="191" fill="#42536F" font-size="26" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="1680">同一 .kt 文件中的多个相关顶层类型各用普通 KDoc 说明职责。其余具名类型保留三行格式。</text>
+<rect x="60" y="233" width="762" height="729" rx="14" fill="#FFFFFF" stroke="#CCD7E7" stroke-width="1.6"/>
+<path transform="translate(86 258) scale(1.4166666666666667)" d="M3 2h12l6 6v14H3z M15 2v6h6M7 12h10M7 16h7" stroke="#6040CB" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<text x="136" y="287" fill="#6040CB" font-size="29" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">代码评审规则</text>
+<path d="M85 313.0 L797 313.0" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<text x="86" y="374.4" fill="#13213E" font-size="24" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="710">三行格式与重命名</text>
+<text x="86" y="410.4" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="710">项目名固定为 KoTandem，类名逐字匹配声明。</text>
+<path d="M85 441.8 L797 441.8" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<text x="86" y="503.20000000000005" fill="#13213E" font-size="24" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="710">类描述</text>
+<text x="86" y="539.2" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="710">用一句话说明职责，按需补充生命周期与资源归属。</text>
+<path d="M85 570.6 L797 570.6" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<text x="86" y="632.0" fill="#13213E" font-size="24" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="710">模块与职责包</text>
+<text x="86" y="668.0" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="710">包名逐段匹配源码目录，测试镜像被测包。</text>
+<path d="M85 699.4000000000001 L797 699.4000000000001" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<text x="86" y="760.8000000000001" fill="#13213E" font-size="24" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="710">挂起函数与 Flow</text>
+<text x="86" y="796.8000000000001" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="710">说明取消、冷热流、重放、异常与终止条件。</text>
+<path d="M85 828.2 L797 828.2" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<text x="86" y="889.6" fill="#13213E" font-size="24" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="710">实现与生成文件</text>
+<text x="86" y="925.6" fill="#42536F" font-size="22" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="710">简化说明使用 ponytail:，生成文件从模板修复。</text>
+<rect x="852" y="233" width="888" height="729" rx="14" fill="#13213E" stroke="none" stroke-width="1.6"/>
+<text x="890" y="294" fill="#CBBFFF" font-size="28" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">示例   /   单个顶层接口</text>
+<text x="892" y="350" fill="#A7E5D7" font-size="23" font-weight="500" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="807">/**</text>
+<text x="892" y="393" fill="#A7E5D7" font-size="23" font-weight="500" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="807"> * Project Name: KoTandem</text>
+<text x="892" y="436" fill="#A7E5D7" font-size="23" font-weight="500" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="807"> * Class Name: UserFeed</text>
+<text x="892" y="479" fill="#A7E5D7" font-size="23" font-weight="500" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="807"> * Description: 按调用者权限订阅指定用户的公开资料。</text>
+<text x="892" y="522" fill="#A7E5D7" font-size="23" font-weight="500" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="807"> */</text>
+<text x="892" y="565" fill="#FFFFFF" font-size="23" font-weight="500" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="807">interface UserFeed {</text>
+<text x="892" y="608" fill="#A7E5D7" font-size="23" font-weight="500" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="807">    /**</text>
+<text x="892" y="651" fill="#A7E5D7" font-size="23" font-weight="500" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="807">     * 每次收集建立独立订阅，取消时释放资源。</text>
+<text x="892" y="694" fill="#A7E5D7" font-size="23" font-weight="500" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="807">     * @param id 不含空白的用户标识。</text>
+<text x="892" y="737" fill="#A7E5D7" font-size="23" font-weight="500" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="807">     * @return 按版本顺序发射的冷流。</text>
+<text x="892" y="780" fill="#A7E5D7" font-size="23" font-weight="500" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="807">     * @throws AccessDenied 收集时无读取权限。</text>
+<text x="892" y="823" fill="#A7E5D7" font-size="23" font-weight="500" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="807">     */</text>
+<text x="892" y="866" fill="#FFFFFF" font-size="23" font-weight="500" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="807">    fun observe(id: String): Flow&lt;UserDto&gt;</text>
+<text x="892" y="909" fill="#FFFFFF" font-size="23" font-weight="500" font-family="Menlo, Consolas, monospace" text-anchor="start" data-max="807">}</text>
+<rect x="60" y="1001" width="1680" height="83" rx="14" fill="#EFEAFF" stroke="none" stroke-width="1.6"/>
+<text x="85" y="1053" fill="#6040CB" font-size="24" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="250">编译前检查</text>
+<text x="358" y="1053" fill="#13213E" font-size="23" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="1350">checkStandards 校验类头、包路径和导入。评审时核对描述、实际职责、依赖方向和兼容性。</text>
+<path d="M60 1134 L1740 1134" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<text x="60" y="1176" fill="#42536F" font-size="21" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="1500">仓库规范见 docs/engineering/coding.md。Kotlin 默认公开时省略 public，保留必要的 internal、private 和 protected。</text>
+<text x="1740" y="1176" fill="#13213E" font-size="21" font-weight="700" font-family="Menlo, Consolas, monospace" text-anchor="end" data-max="0">05   /   06</text>
+</svg>

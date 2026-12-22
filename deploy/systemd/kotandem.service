@@ -1,0 +1,28 @@
+[Unit]
+Description=KoTandem backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=kotandem
+Group=kotandem
+WorkingDirectory=/opt/kotandem/current
+EnvironmentFile=/etc/kotandem/kotandem.env
+ExecStartPre=/opt/kotandem/current/bin/backend.kexe --check-config --config /etc/kotandem/application.yaml
+ExecStart=/opt/kotandem/current/bin/backend.kexe --config /etc/kotandem/application.yaml
+Restart=on-failure
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

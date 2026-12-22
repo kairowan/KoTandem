@@ -1,0 +1,2 @@
+-- name: useReadCommitted :exec
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED;

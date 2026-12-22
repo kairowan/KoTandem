@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 1200" width="1800" height="1200" xml:lang="zh-CN" role="img" aria-labelledby="t2 d2"><title id="t2">KoTandem · 两端如何共享一份契约</title><desc id="d2">沿箭头查看编译依赖。上半部展示应用如何共用业务接口，下半部展示框架如何共用协议与运行时基础。</desc>
+<rect x="0" y="0" width="1800" height="1200" rx="0" fill="#F5F8FC" stroke="none" stroke-width="1.6"/>
+<path fill="#6545DB" d="M60 32h11v15l16-15h15L82 52l20 20H86L71 57v15H60z"/><path fill="#00A68E" d="M90 52l12-12v24z"/>
+<text x="116" y="64" fill="#13213E" font-size="36" font-weight="750" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">KoTandem</text>
+<path d="M329 36 L329 69" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<text x="356" y="61" fill="#42536F" font-size="24" font-weight="550" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">Native Backend. Shared Kotlin. No JVM.</text>
+<text x="1740" y="61" fill="#6040CB" font-size="22" font-weight="650" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="end" data-max="0">目标架构设计     /     GRAPH     /     02</text>
+<text x="60" y="143" fill="#13213E" font-size="52" font-weight="750" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">两端如何共享一份契约</text>
+<text x="60" y="191" fill="#42536F" font-size="26" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="1680">沿箭头查看编译依赖。上半部展示应用如何共用业务接口，下半部展示框架如何共用协议与运行时基础。</text>
+<rect x="60" y="232" width="1680" height="371" rx="17" fill="#FFFFFF" stroke="#CCD7E7" stroke-width="1.6"/>
+<rect x="60" y="617" width="1680" height="493" rx="17" fill="#FFFFFF" stroke="#CCD7E7" stroke-width="1.6"/>
+<text x="90" y="276" fill="#42536F" font-size="24" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">应用代码</text>
+<text x="90" y="676" fill="#42536F" font-size="24" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">框架代码</text>
+<rect x="110" y="309" width="420" height="116" rx="13" fill="#E7F1FF" stroke="none" stroke-width="1.6"/>
+<text x="320" y="360" fill="#155AC4" font-size="27" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="390">客户端应用</text>
+<text x="320" y="399" fill="#42536F" font-size="21" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="385">调用 userApi.getUser(id)</text>
+<rect x="690" y="309" width="420" height="116" rx="13" fill="#EFEAFF" stroke="none" stroke-width="1.6"/>
+<text x="900" y="360" fill="#6040CB" font-size="27" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="390">业务契约  /  commonMain</text>
+<text x="900" y="399" fill="#42536F" font-size="21" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="385">UserApi  ·  UserDto  ·  公开错误</text>
+<rect x="1270" y="309" width="420" height="116" rx="13" fill="#DFF6EF" stroke="none" stroke-width="1.6"/>
+<text x="1480" y="360" fill="#007765" font-size="27" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="390">业务实现</text>
+<text x="1480" y="399" fill="#42536F" font-size="21" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="385">UserService 实现 UserApi</text>
+<rect x="1270" y="468" width="420" height="116" rx="13" fill="#DFF6EF" stroke="none" stroke-width="1.6"/>
+<text x="1480" y="519" fill="#007765" font-size="27" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="390">后端入口</text>
+<text x="1480" y="558" fill="#42536F" font-size="21" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="385">装配业务实现、路由和插件</text>
+<rect x="690" y="630" width="420" height="116" rx="13" fill="#EFEAFF" stroke="none" stroke-width="1.6"/>
+<text x="900" y="681" fill="#6040CB" font-size="27" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="390">kotandem-contract</text>
+<text x="900" y="720" fill="#42536F" font-size="21" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="385">定义序列化与校验约定</text>
+<rect x="110" y="790" width="420" height="116" rx="13" fill="#E7F1FF" stroke="none" stroke-width="1.6"/>
+<text x="320" y="841" fill="#155AC4" font-size="27" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="390">kotandem-client</text>
+<text x="320" y="880" fill="#42536F" font-size="21" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="385">客户端代理与网络适配</text>
+<rect x="690" y="790" width="420" height="116" rx="13" fill="#EFEAFF" stroke="none" stroke-width="1.6"/>
+<text x="900" y="841" fill="#6040CB" font-size="27" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="390">kotandem-rpc</text>
+<text x="900" y="880" fill="#42536F" font-size="21" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="385">调用、流与错误协议</text>
+<rect x="1270" y="790" width="420" height="116" rx="13" fill="#DFF6EF" stroke="none" stroke-width="1.6"/>
+<text x="1480" y="841" fill="#007765" font-size="27" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="390">kotandem-server</text>
+<text x="1480" y="880" fill="#42536F" font-size="21" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="385">静态路由与服务端插件接口</text>
+<rect x="690" y="972" width="420" height="116" rx="13" fill="#E6ECF6" stroke="none" stroke-width="1.6"/>
+<text x="900" y="1023" fill="#13213E" font-size="27" font-weight="700" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="390">kotandem-core</text>
+<text x="900" y="1062" fill="#42536F" font-size="21" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="385">配置、生命周期与协程作用域</text>
+<path d="M530 367 L689 367" fill="none" stroke="#155AC4" stroke-width="3" stroke-dasharray="none"/>
+<path d="M689 367 l-13 -7 l0 14 Z" fill="#155AC4"/>
+<path d="M1270 367 L1111 367" fill="none" stroke="#007765" stroke-width="3" stroke-dasharray="none"/>
+<path d="M1111 367 l13 7 l0 -14 Z" fill="#007765"/>
+<text x="610" y="348" fill="#155AC4" font-size="21" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="0">调用</text>
+<text x="1190" y="348" fill="#007765" font-size="21" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="middle" data-max="0">实现</text>
+<path d="M1480 468 L1480 426" fill="none" stroke="#007765" stroke-width="3" stroke-dasharray="none"/>
+<path d="M1480 426 l-7 13 l14 0 Z" fill="#007765"/>
+<path d="M320 425 L320 789" fill="none" stroke="#155AC4" stroke-width="3" stroke-dasharray="none"/>
+<path d="M320 789 l7 -13 l-14 0 Z" fill="#155AC4"/>
+<path d="M1480 584 L1480 789" fill="none" stroke="#007765" stroke-width="3" stroke-dasharray="none"/>
+<path d="M1480 789 l7 -13 l-14 0 Z" fill="#007765"/>
+<path d="M900 425 L900 629" fill="none" stroke="#6040CB" stroke-width="3" stroke-dasharray="none"/>
+<path d="M900 629 l7 -13 l-14 0 Z" fill="#6040CB"/>
+<text x="343" y="540" fill="#155AC4" font-size="22" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">引入客户端 SDK</text>
+<text x="923" y="540" fill="#6040CB" font-size="22" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">复用契约约定</text>
+<text x="1502" y="712" fill="#007765" font-size="22" font-weight="600" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="0">注册路由</text>
+<path d="M530 848 L689 848" fill="none" stroke="#155AC4" stroke-width="3" stroke-dasharray="none"/>
+<path d="M689 848 l-13 -7 l0 14 Z" fill="#155AC4"/>
+<path d="M1270 848 L1111 848" fill="none" stroke="#007765" stroke-width="3" stroke-dasharray="none"/>
+<path d="M1111 848 l13 7 l0 -14 Z" fill="#007765"/>
+<path d="M900 790 L900 747" fill="none" stroke="#6040CB" stroke-width="3" stroke-dasharray="none"/>
+<path d="M900 747 l-7 13 l14 0 Z" fill="#6040CB"/>
+<path d="M900 906 L900 971" fill="none" stroke="#6040CB" stroke-width="3" stroke-dasharray="none"/>
+<path d="M900 971 l7 -13 l-14 0 Z" fill="#6040CB"/>
+<path d="M320 906 L320 1030" fill="none" stroke="#155AC4" stroke-width="3" stroke-dasharray="none"/>
+<path d="M320 1030 L689 1030" fill="none" stroke="#155AC4" stroke-width="3" stroke-dasharray="none"/>
+<path d="M689 1030 l-13 -7 l0 14 Z" fill="#155AC4"/>
+<path d="M1480 906 L1480 1030" fill="none" stroke="#007765" stroke-width="3" stroke-dasharray="none"/>
+<path d="M1480 1030 L1111 1030" fill="none" stroke="#007765" stroke-width="3" stroke-dasharray="none"/>
+<path d="M1111 1030 l13 7 l0 -14 Z" fill="#007765"/>
+<path d="M60 1134 L1740 1134" fill="none" stroke="#CCD7E7" stroke-width="2" stroke-dasharray="none"/>
+<text x="60" y="1176" fill="#42536F" font-size="21" font-weight="500" font-family="Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" text-anchor="start" data-max="1500">此图聚焦契约与通信依赖。业务仓储和可选插件见下一页。两端各自编译生成的绑定代码，客户端无需引入服务端实现。</text>
+<text x="1740" y="1176" fill="#13213E" font-size="21" font-weight="700" font-family="Menlo, Consolas, monospace" text-anchor="end" data-max="0">02   /   08</text>
+</svg>

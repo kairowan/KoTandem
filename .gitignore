@@ -1,0 +1,11 @@
+.gradle/
+.kotlin/
+.idea/
+**/build/
+.DS_Store
+.env
+__pycache__/
+
+config/*-local.yaml
+config/*-local.yml
+config/*-local.json

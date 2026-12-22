@@ -26,6 +26,24 @@ interface SqlDialect {
     /** 返回当前语句的毫秒时间表达式；同一批 SQL 内保持同一时间基准。 */
     fun currentTimestampMillis(): String
 
+    /** 在 upsert 更新表达式中引用本次待插入的列值。 */
+    fun insertedValue(column: String): String = "EXCLUDED.$column"
+
+    /**
+     * 生成冲突处理子句。目标列和表达式均来自受控的列映射；[guard] 非空时只允许更新满足条件的行，
+     * 不能影响本次没有冲突的插入。参数和条件必须已经由调用方绑定或引用当前行。
+     */
+    fun upsertClause(
+        conflictColumns: List<String>,
+        assignments: List<Pair<String, String>>,
+        guard: String?,
+    ): String {
+        require(conflictColumns.isNotEmpty() && assignments.isNotEmpty()) { "Invalid upsert clause" }
+        return conflictColumns.joinToString(prefix = " ON CONFLICT (", postfix = ") DO UPDATE SET ") +
+            assignments.joinToString { (column, value) -> "$column = $value" } +
+            guard?.let { " WHERE $it" }.orEmpty()
+    }
+
     /** 返回使用已校验非负整数的分页子句。 */
     fun pagination(limit: Int, offset: Int): String {
         require(limit >= 0 && offset >= 0) { "Invalid pagination" }
@@ -64,6 +82,20 @@ object MySqlDialect : SqlDialect {
     override fun placeholder(index: Int): String = "?"
     override fun quoteIdentifier(name: String): String = "`${name.replace("`", "``")}`"
     override fun currentTimestampMillis(): String = "FLOOR(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000)"
+
+    override fun insertedValue(column: String): String = "VALUES($column)"
+
+    override fun upsertClause(
+        conflictColumns: List<String>,
+        assignments: List<Pair<String, String>>,
+        guard: String?,
+    ): String {
+        require(conflictColumns.isNotEmpty() && assignments.isNotEmpty()) { "Invalid upsert clause" }
+        val condition = guard ?: "TRUE"
+        return " ON DUPLICATE KEY UPDATE " + assignments.joinToString { (column, value) ->
+            "$column = IF($condition, $value, $column)"
+        }
+    }
 }
 
 /** SQLite 方言保留双引号引用与 RETURNING、保存点、upsert，通知由轮询实现。 */

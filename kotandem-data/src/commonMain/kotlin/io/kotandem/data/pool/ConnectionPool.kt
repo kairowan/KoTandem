@@ -6,6 +6,8 @@ import io.kotandem.core.logging.PoolChange
 import io.kotandem.core.logging.PoolWait
 import io.kotandem.core.logging.TransactionStatus
 import io.kotandem.core.context.requestContextOrNull
+import io.kotandem.data.dialect.PostgresDialect
+import io.kotandem.data.dialect.SqlDialect
 import io.kotandem.data.error.ConnectionAcquireTimeout
 import io.kotandem.data.error.AfterCommitFailed
 import io.kotandem.data.error.CommitResultUnknown
@@ -66,6 +68,7 @@ class ConnectionPool(
     private val clock: TimeSource = TimeSource.Monotonic,
     private val transactionTimeoutMillis: Long = 0,
     private val telemetry: SqlTelemetry? = null,
+    override val dialect: SqlDialect = PostgresDialect,
     private val connect: () -> SqlConnection,
 ) : Database {
     /** 保留将连接工厂作为第四个位置参数传入的调用方式。 */
@@ -362,6 +365,7 @@ class ConnectionPool(
                 // withTimeout 使用自己的子 Job；owner 必须取自真正执行块时的协程。
                 val current = TransactionSession(
                     connection, binding, currentCoroutineContext().job, isolation, ::checkDeadline, trace,
+                    dialect = dialect,
                 )
                 session = current
                 return current.run(block)

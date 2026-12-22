@@ -10,6 +10,7 @@ import io.kotandem.data.error.DatabaseUnavailable
 import io.kotandem.data.error.DeadlockDetected
 import io.kotandem.data.error.SerializationFailure
 import io.kotandem.data.error.TransactionTimeout
+import io.kotandem.data.dialect.PostgresDialect
 import io.kotandem.data.statement.SqlResult
 import io.kotandem.data.statement.SqlTelemetry
 import io.kotandem.data.transaction.Database
@@ -65,6 +66,7 @@ fun postgres(
     val pool = ConnectionPool(
         capacity, Dispatchers.IO, acquireTimeoutMillis, idleTimeoutMillis, maxLifetimeMillis,
         transactionTimeoutMillis = transactionTimeoutMillis, telemetry = telemetry,
+        dialect = PostgresDialect,
     ) {
         if (nonBlocking) openAsyncConnection(connectionInfo)
         else PostgresConnection(openConnection(connectionInfo))

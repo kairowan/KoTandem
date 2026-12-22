@@ -2,7 +2,11 @@
 
 ## 方言与能力
 
-[SqlDialect](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/dialect/SqlDialect.kt) 定义占位符、标识符引用、当前时间和分页的统一入口，并使用 `DatabaseCapabilities` 明确 `returning`、`savepoint`、`upsert`、通知和咨询锁能力。当前提供 `PostgresDialect`、`MySqlDialect`、`SqliteDialect` 三个描述对象；声明不支持的能力时，调用方不能把它当作可静默降级的语义。共享仓储的 SQL 生成尚未整体迁移到该接口——SQLite 复用双引号与 `$n` 名称占位符，MySQL 的生成策略仍未实现。
+[SqlDialect](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/dialect/SqlDialect.kt) 定义占位符、标识符引用、当前时间、分页、upsert 子句和冲突行值表达的统一入口，并使用 `DatabaseCapabilities` 明确 `returning`、`savepoint`、`upsert`、通知和咨询锁能力。当前提供 `PostgresDialect`、`MySqlDialect`、`SqliteDialect` 三个描述对象；声明不支持的能力时，调用方不能把它当作可静默降级的语义。
+
+`RepositoryContext.dialect` 暴露当前数据库方言，共享仓储、连接池事务会话、`QueryDiagnostics` 和按主键读取都按该方言生成 SQL。PostgreSQL 使用 `$n` 与双引号；SQLite 使用 `?`、双引号、`RETURNING` 和 `ON CONFLICT`；MySQL 使用 `?`、反引号、`FLOOR(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000)` 与原生 `ON DUPLICATE KEY UPDATE`。旧的自定义 `RepositoryContext` 未覆盖 dialect 时继续采用 PostgreSQL 兼容默认值。
+
+MySQL 不支持 `RETURNING`，所以仓储在 MySQL 上通过 `SqlSession.execute` 取得受影响行数并在同一事务内回读结果：单行新增按主键回读，单行更新按主键回读并仅在受影响时返回，单行删除先按主键锁定读取再删除。批量 upsert 在写入后用本次冲突键和逻辑删除条件统计仍存活的冲突行；这条路径要求冲突列包含在本次写入列中并在执行前显式拒绝不满足条件的调用。手工 SQL 中继续经过适配器原有 `RETURNING` 转写时仍属于兼容路径，不应作为跨数据库业务代码的稳定能力。
 
 ## SQLite 适配器
 
@@ -23,7 +27,7 @@ try {
 - 驱动在运行时用 `dlopen` 加载 SQLite 3；macOS 默认 `/usr/lib/libsqlite3.dylib`，Linux 默认 `libsqlite3.so.0`。可以用 `KOTANDEM_SQLITE` 指定可信的绝对路径。
 - 已在本机 macOS ARM64 上用内存库测试参数绑定、`RETURNING` 的插入/更新/删除、分页读取、回滚和托管时间字段。SQLite 的 `$n` 占位符按名称绑定，参数顺序不受 SQL 出现顺序影响。
 - 事务只接受 `DEFAULT` 或 `SERIALIZABLE`，其他隔离级别明确拒绝。保存点名称、提交与回滚沿用 `SqlConnection` 契约。
-- 共享仓储仍使用 PostgreSQL 生成的 `NOW_MILLIS` 表达式；SQLite 连接在驱动边界把它替换为等价的 SQLite 毫秒表达式。`xmin`、`LISTEN/NOTIFY`、`pg_advisory_xact_lock` 等直接写在应用 SQL 中的 PostgreSQL 专有语法不属于共享生成器能力，需要应用为使用的数据库提供各自 SQL。SQLite 已有迁移执行与目录校验；通知使用轮询来源。
+- 共享仓储按 `SqliteDialect` 生成时间、引用和占位符，不再在连接边界替换 PostgreSQL 时间表达式。`xmin`、`LISTEN/NOTIFY`、`pg_advisory_xact_lock` 等直接写在应用 SQL 中的 PostgreSQL 专有语法不属于共享生成器能力，需要应用为使用的数据库提供各自 SQL。SQLite 已有迁移执行与目录校验；通知使用轮询来源。
 - 连接调用是同步 SQLite C API，通过连接池的 `Dispatchers.IO` 执行；没有异步取消或流式结果接口。
 
 ## SQLite 迁移与目录校验
@@ -38,10 +42,12 @@ try {
 
 `kotandem-data-mysql` 的 `mysql(host, database, username, password, port = 3306, …)` 通过动态加载 libmysqlclient/libmariadb（`KOTANDEM_MYSQL` 可指定可信绝对路径）创建连接池。它没有使用服务端 `?` 预编译语句：连接开启 `ANSI_QUOTES` 后，用 `mysql_real_escape_string` 把 `SqlParameter` 转成按类型的安全字面量；`SqlParameter.type` 保留 TEXT/INT/LONG/BOOLEAN，`TypedSqlConnection` 让连接池在事务内把原始类型交给驱动。
 
-- 在连接层将 `INSERT … ON CONFLICT … DO UPDATE SET` 转成 `ON DUPLICATE KEY UPDATE`，并处理 `EXCLUDED` 与行上的逻辑删除条件；`RETURNING` 由连接层根据 INSERT/UPDATE/DELETE 执行前后的 SELECT 回读结果。单行 INSERT 依赖生成 SQL 把主键列为第一列；批量 INSERT 的计数来自 VALUES 元组数。使用任意手写 SQL 的 `RETURNING` 不保证被重写覆盖。
+- 共享仓储直接按 `MySqlDialect` 生成反引号标识符、`?` 参数、MySQL 时间表达式和 `ON DUPLICATE KEY UPDATE`：更新列使用 `VALUES(列)`，有逻辑删除条件时对每个赋值使用 `IF(当前行仍存活, 新值, 旧值)`，避免已删除行被复活。单行写入、批量写入、乐观锁更新和删除通过 `SqlSession.execute` 的受影响行数与事务内回读得到结果；不再需要在驱动层替换共享仓储的 PostgreSQL 时间表达式。
+- 连接仍保留对已有手写 `INSERT … ON CONFLICT`／`RETURNING` SQL 的兼容转写。该路径可能依赖 `VALUES` 元组计数，不能替代共享仓储按能力分支的写入语义；新增业务 SQL 应使用方言生成器或数据库原生语法。
 - UPDATE 回读会从 WHERE 中去掉本次 SET 修改的列（例如 `version`、`deleted`），用剩余稳定谓词查询；`CLIENT_FOUND_ROWS` 的受影响行数为零时返回空列元数据，避免把乐观锁失败或已删除行误报为成功。upsert 计数对冲突键回查仍存活的匹配行，逻辑删除保护的冲突不计数。
 - 事务使用 `START TRANSACTION`、`COMMIT`、`ROLLBACK` 和 `SAVEPOINT`，支持 READ COMMITTED、REPEATABLE READ、SERIALIZABLE；`MySqlDialect` 报 `supportsReturning=false`（回读是适配器模拟，不是数据库原生能力），`supportsAdvisoryLock=false`，通知仍不可用。
-- 已在真实本地 **MariaDB 13.1.2**（MySQL 协议、127.0.0.1）上验证：连接、ANSI_QUOTES、类型化参数、insert / findById / list / updateById / deleteById、insertAll / updateAll / upsertAll、事务回滚与托管时间字段。MySQL／MariaDB 的 `skip-name-resolve`、认证插件、时区和字符集仍会依部署而异，目标环境上线前需要复测。`KOTANDEM_MYSQL_TEST` 集合关闭时集成测试跳过；本功能集 Native 测试在设置测试环境变量后全部通过。
+- 已在真实本地 **MariaDB 13.1.2** 和 **Oracle MySQL 8.4.13**（127.0.0.1 临时实例）上验证：连接、ANSI_QUOTES、类型化参数、insert / findById / list / updateById / deleteById、insertAll / updateAll / upsertAll、乐观锁、逻辑删除、分页、嵌套保存点、事务回滚、托管时间字段、命名锁迁移与目录校验。MySQL 8.4 上发现目录查询的 `generated` 需要显式引用，已修改查询。
+- MySQL／MariaDB 的 `skip-name-resolve`、认证插件、时区和字符集仍会依部署而异；当前没有 Oracle MySQL 8.4 的持续集成任务，临时实例验收不等同于所有发行版的持续矩阵。`KOTANDEM_MYSQL_TEST` 集合关闭时集成测试跳过；本功能集 Native 测试在设置测试环境变量后全部通过。
 
 ### MySQL 迁移与目录校验
 
@@ -49,7 +55,7 @@ try {
 
 **MySQL 的 DDL 会隐式提交**，因此不能像 PostgreSQL 那样把 DDL、历史记录和最终结构校验放在同一个可回滚事务内。失败后未记录的版本可在修复脚本后重试，迁移脚本必须保持幂等；提交结果不确定时先核对历史和结构再决定如何继续。目录快照与校验只读 `information_schema`，映射 `CHAR`／`VARCHAR`／文本类型、`BOOLEAN`／`TINYINT(1)`、`INT` 与 `BIGINT`，允许额外列；缺失表、主键、类型、空值或生成列不符会失败。新增的 `MigrationAdapter` 统一入口（`dialect`、`status`、`migrate`）已由 `PostgresMigrationAdapter`、`MysqlMigrationAdapter` 与 `SqliteMigrationAdapter` 实现。
 
-`MysqlMigrationTest` 需要显式设置 `KOTANDEM_MYSQL_TEST`（及主机／端口／数据库／凭据环境）才能在真实 MariaDB 上运行；本次已在本地 MariaDB 上通过空库迁移、再次执行、历史冲突、命名锁、目录快照、结构校验与错误映射测试。没有为本轮安装 Oracle MySQL 发行版；已用 MariaDB 兼容协议验收，Oracle MySQL 版本上的差异仍需在目标环境确认。
+`MysqlMigrationTest` 需要显式设置 `KOTANDEM_MYSQL_TEST`（及主机／端口／数据库／凭据环境）才能在真实 MySQL/MariaDB 上运行；已在本地 MariaDB 13.1.2 和临时 Oracle MySQL 8.4.13 上通过空库迁移、再次执行、历史冲突、命名锁、目录快照、结构校验与错误映射测试。Oracle MySQL 8.4 的差异已修复，但目标发行版、认证插件和持续集成矩阵仍需各自部署复测。
 
 ## 多数据源选择与变更唤醒
 
@@ -57,6 +63,10 @@ try {
 - `DataSourceRegistry.healthChecks(prefix)` 为每个登记数据源生成独立 readiness 健康检查，在主库执行 `SELECT 1`；失败只返回 DOWN，不回传驱动异常文本。
 - [ChangeFeed](../../kotandem-core/src/commonMain/kotlin/io/kotandem/core/change/ChangeFeed.kt) 统一数据库通知与轮询：`PollingChangeFeed` 按固定间隔发送全量唤醒，`PostgresChangeFeed` 包装 LISTEN/NOTIFY 分区通知。`ChangeSignal.listen(feed)` 负责连接在首次就绪和重连时补读、分区唤醒映射；应用仍负责取消与重连循环。MySQL 没有原生通知，使用轮询来源。
 
+## 共享兼容性套件
+
+[RepositoryCompatibilitySuite](../../kotandem-test/src/commonMain/kotlin/io/kotandem/test/database/RepositoryCompatibility.kt) 接受任意 `Database` 与隔离表前缀（PostgreSQL 可指定 `public` 等待建 schema），创建 `<prefix>_items` 与 `<prefix>_versioned` 两张临时表并在结束时删除。套件验证 insert / findById、insertAll / updateAll / findByIds、list / page / cursorBy、updateById、乐观锁、upsertAll、逻辑删除、事务回滚、保存点回滚和 REQUIRED 加入现有事务。它不替代各数据库的迁移、目录、通知和流式测试；各适配器的集成测试直接调用同一套件并断言检查清单，避免三个实现各自漂移。
+
 ## 尚未完成
 
-[DataSourceRouting 与 DataSourceRegistry](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/transaction/DataSourceRouting.kt) 提供具名主库/只读副本的显式选择和关闭生命周期；`@DataSource` 只选择入口，不解析 SQL、不做跨库事务。示例后端的 PostgreSQL PL/pgSQL、触发器和部分索引脚本尚未移植为 MySQL 版本；方言独立 SQL 生成、统一数据库兼容性套件与示例后端切换数据库也尚未完成。
+[DataSourceRouting 与 DataSourceRegistry](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/transaction/DataSourceRouting.kt) 提供具名主库/只读副本的显式选择和关闭生命周期；`@DataSource` 只选择入口，不解析 SQL、不做跨库事务。示例后端的 PostgreSQL PL/pgSQL、触发器、分区和部分索引脚本尚未移植为 MySQL/SQLite 版本，示例后端通过配置切换三个数据库与完整业务运行仍未完成。多数据源的跨库边界、读写固定和错误语义仍需补齐。

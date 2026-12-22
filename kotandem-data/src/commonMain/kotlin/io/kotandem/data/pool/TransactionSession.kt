@@ -2,6 +2,7 @@ package io.kotandem.data.pool
 
 import io.kotandem.core.logging.DatabaseOutcome
 import io.kotandem.core.logging.TransactionStatus
+import io.kotandem.data.dialect.SqlDialect
 import io.kotandem.data.statement.SqlParameter
 import io.kotandem.data.statement.SqlResult
 import io.kotandem.data.statement.TransactionTrace
@@ -39,6 +40,7 @@ internal class TransactionSession(
     val isolation: Isolation,
     private val checkDeadline: () -> Unit,
     val trace: TransactionTrace?,
+    override val dialect: SqlDialect,
     private val depth: Int = 0,
 ) : SqlSession {
     private var rollbackOnly = false
@@ -79,7 +81,7 @@ internal class TransactionSession(
     suspend fun <T> nested(block: suspend SqlSession.() -> T): T {
         val driver = connection as? SavepointConnection ?: error("Savepoints unavailable")
         val level = depth + 1
-        val child = TransactionSession(driver, binding, owner, isolation, checkDeadline, trace, level)
+        val child = TransactionSession(driver, binding, owner, isolation, checkDeadline, trace, dialect, level)
         val start = trace?.clock?.markNow()
         var status = TransactionStatus.SAVEPOINT_FAILED
         var outcome = DatabaseOutcome.SUCCESS
@@ -160,6 +162,18 @@ internal class TransactionSession(
         }
         if (trace == null) return connection.awaitFetch(sql, values)
         return trace.telemetry.measure(trace.clock, sql, values.size, trace, depth) { connection.awaitFetch(sql, values) }
+    }
+
+    override suspend fun execute(sql: String, vararg parameters: SqlParameter): Int {
+        checkOwner()
+        val values = parameters.map { it.encoded }
+        val typed = connection as? TypedSqlConnection
+            ?: throw UnsupportedOperationException("Statement execution unavailable")
+        val typedParameters = parameters.toList()
+        if (trace == null) return typed.executeTyped(sql, typedParameters)
+        return trace.telemetry.measure(trace.clock, sql, values.size, trace, depth) {
+            typed.executeTyped(sql, typedParameters)
+        }
     }
 
     override suspend fun afterCommit(action: suspend () -> Unit) {

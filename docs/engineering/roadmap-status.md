@@ -14,9 +14,10 @@
 - **未完成**：完整 i18n 错误文案、带契约参数的长期应用 DSL、参数转换器全集、自动为 `BusinessError` 生成类型化客户端错误、WebSocket Swift SDK。
 
 ## 第三阶段：数据库
-- 已实现 PostgreSQL、MySQL、SQLite 方言/适配器能力、迁移以及 schema 校验；MySQL 只在本地 MariaDB 13.1.2 验证。
+- 共享仓储、查询构建器与连接池事务会话已按 `RepositoryContext.dialect` 生成 SQL；PostgreSQL 保留 `$n`/`RETURNING`，SQLite 使用 `?`/`RETURNING`/`ON CONFLICT`，MySQL 使用 `?`/反引号/原生 `ON DUPLICATE KEY UPDATE`，无 `RETURNING` 时在事务内按受影响行数回读。SQLite 与 MySQL 驱动不再替换共享仓储的 PostgreSQL 时间表达式。
+- 新增 `kotandem-test` 的 `RepositoryCompatibilitySuite` 共享三库兼容性检查（CRUD、批量、upsert、分页、乐观锁、逻辑删除、回滚、保存点和 REQUIRED 事务），并已在 SQLite、PostgreSQL 17、Oracle MySQL 8.4.13 临时实例通过；MySQL 目录查询已修复 8.4 保留字 `generated`。
 - `@DataSource` 路由、轮转副本、数据源健康检查与路由关闭已落地；样例后端尚未完整跑 MySQL/SQLite。
-- **未完成**：完整方言独立 SQL 生成与共享数据库兼容性套件、`@DataSource` 跨库事务语义、Oracle MySQL 目标环境验证。
+- **未完成**：示例后端通过配置完整切换三个数据库、`@DataSource` 跨库事务边界与读写固定语义、CI 中的三库持续矩阵。此前 MariaDB 13.1.2 验收继续保留；Oracle MySQL 8.4.13 是一次性隔离实例验收，不是持续矩阵。
 
 ## 第四阶段：生产能力
 - OTLP JSON HTTP 传输、一次性快照导出和可取消周期导出已提供，但未接入服务入口，也没有批处理/重试。

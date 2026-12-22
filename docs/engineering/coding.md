@@ -50,7 +50,7 @@ interface UserRepository {
 | kotandem-data | data | annotation、repository、schema、statement、transaction、pool、error、outbox、dialect、stream | 数据访问端口、稳定异常分类、事务发件箱、方言描述和流式结果，不暴露驱动类型 |
 | kotandem-data-postgres | data.postgres | connection、query、mapping、schema、outbox | 具体驱动、独占监听连接、行映射、目录校验、迁移事务与发件箱适配器 |
 | kotandem-data-sqlite | data.sqlite | connection | 动态加载 SQLite 3 的连接池适配器；不提供迁移、目录校验或通知 |
-| kotandem-data-mysql | data.mysql | connection、schema | 动态加载 MySQL/MariaDB 客户端并转写 SQL 的连接适配器；提供命名锁迁移与目录校验，通知未实现、真实 MySQL 尚未验收 |
+| kotandem-data-mysql | data.mysql | connection、schema | 动态加载 MySQL/MariaDB 客户端并按其方言生成 SQL 的连接适配器；提供命名锁迁移与目录校验，通知未实现，真实 MySQL/MariaDB 验收见数据库文档 |
 | kotandem-cache、kotandem-cache-redis | cache、cache.redis | policy、store、codec | store 放存储端口与对应适配器，policy 放固定窗口策略与计数接口 |
 | kotandem-auth | auth | authentication、authorization、principal | 身份和资源授权，私钥不进入契约 |
 | kotandem-sync | sync | subscription、delivery | 协议帧、游标恢复、重试和去重。身份复核在服务端，资源授权在业务层 |

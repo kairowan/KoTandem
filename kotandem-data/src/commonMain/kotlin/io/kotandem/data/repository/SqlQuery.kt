@@ -1,5 +1,6 @@
 package io.kotandem.data.repository
 
+import io.kotandem.data.dialect.SqlDialect
 import io.kotandem.data.statement.SqlParameter
 import io.kotandem.data.statement.SqlResult
 import io.kotandem.data.statement.SqlRow
@@ -14,8 +15,10 @@ internal class QuerySource private constructor(
     val from: String,
     val fields: Map<Column<*>, String>,
     val bindings: List<SqlParameter>,
+    private val dialect: SqlDialect,
 ) {
-    constructor(table: SqlTable<*, *>) : this(listOf(table), table.sql, table.fieldSql, emptyList())
+    constructor(table: SqlTable<*, *>, dialect: SqlDialect) :
+        this(listOf(table), table.sql(dialect), table.fieldSql(dialect), emptyList(), dialect)
 
     val keys = tables.map { it.id }
     val active = tables.first().managed.active(fields)
@@ -26,7 +29,7 @@ internal class QuerySource private constructor(
             name to if (tables.size == 1) name else "${alias(index)}$i"
         }.toMap()
     }
-    val projection = if (tables.size == 1) tables.first().projection else tables.flatMapIndexed { i, table ->
+    val projection = if (tables.size == 1) tables.first().projection(dialect) else tables.flatMapIndexed { i, table ->
         table.fields.map { "${fields.getValue(it)} AS ${aliases[i].getValue(it.name)}" }
     }.joinToString()
 
@@ -48,13 +51,13 @@ internal class QuerySource private constructor(
         val first = tables.size == 1
         val existing = if (first) fields.mapValues { "l.${it.value}" } else fields
         val alias = alias(tables.size)
-        val columns = existing + table.fields.associateWith { "$alias.${it.sql}" }
-        val match = Conditions(columns, bindings.size).apply(on)
+        val columns = existing + table.fields.associateWith { "$alias.${it.sql(dialect)}" }
+        val match = Conditions(columns, bindings.size, dialect).apply(on)
         val kind = if (outer) "LEFT" else "INNER"
         val sql = (if (first) "$from l" else from) +
-            " $kind JOIN ${table.sql} $alias ON ${columns.getValue(local)} = ${columns.getValue(foreign)}" +
+            " $kind JOIN ${table.sql(dialect)} $alias ON ${columns.getValue(local)} = ${columns.getValue(foreign)}" +
             listOfNotNull(table.managed.active(columns), match.predicate().ifEmpty { null }).joinToString("") { " AND $it" }
-        return QuerySource(tables + table, sql, columns, bindings + match.parameters)
+        return QuerySource(tables + table, sql, columns, bindings + match.parameters, dialect)
     }
 }
 
@@ -67,6 +70,8 @@ open class ResultQuery<T> internal constructor(
     private val aggregates: Map<Aggregate<*>, String>,
     private val decode: (SqlResult) -> List<T>,
 ) {
+    private val dialect: SqlDialect get() = session.dialect
+
     /** 获取 1 至 1000 条记录，偏移量从零开始。 */
     suspend fun list(limit: Int = 50, offset: Long = 0, filter: Selection.() -> Unit = {}): List<T> {
         require(limit in 1..1000 && offset >= 0)
@@ -104,23 +109,23 @@ open class ResultQuery<T> internal constructor(
         require(size in 1..1000) { "Invalid cursor page size" }
         require(groups == null) { "Cursor pagination requires an ungrouped query" }
         require(key in source.fields) { "Column outside query" }
-        val selection = Selection(source.fields, source.bindings.size, aggregates).apply(filter)
+        val selection = Selection(source.fields, source.bindings.size, aggregates, dialect).apply(filter)
         val cursor = after?.let { key.encode(it) }
         val suffix = selection.cursorSuffix(source.active, key, descending, cursor)
         val params = source.bindings + selection.parameters
         require(params.size <= 65533) { "Too many query parameters" }
-        val sql = "SELECT $projection FROM ${source.from}$suffix LIMIT \$${params.size + 1}"
+        val sql = "SELECT $projection FROM ${source.from}$suffix LIMIT ${dialect.placeholder(params.size + 1)}"
         val rows = decode(session.fetch(sql, *params.toTypedArray(), SqlParameter.int(size + 1)))
         if (rows.size <= size) return CursorPage(rows, null, false)
         return CursorPage(rows.take(size), keyOf(rows[size - 1]), true)
     }
 
     private suspend fun read(limit: Int, offset: Long, filter: Selection.() -> Unit): List<T> {
-        val selection = Selection(source.fields, source.bindings.size, aggregates).apply(filter)
+        val selection = Selection(source.fields, source.bindings.size, aggregates, dialect).apply(filter)
         val params = source.bindings + selection.parameters
         require(params.size <= 65533) { "Too many query parameters" }
         val sql = "SELECT $projection FROM ${source.from}" + selection.suffix(source.keys, groups, source.active) +
-            " LIMIT \$${params.size + 1} OFFSET \$${params.size + 2}"
+            " LIMIT ${dialect.placeholder(params.size + 1)} OFFSET ${dialect.placeholder(params.size + 2)}"
         return decode(session.fetch(sql, *params.toTypedArray(), SqlParameter.int(limit), SqlParameter.long(offset)))
     }
 }

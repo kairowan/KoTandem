@@ -1,6 +1,7 @@
 package io.kotandem.data.repository
 
 import io.kotandem.core.logging.SqlOperation
+import io.kotandem.data.dialect.SqlDialect
 import io.kotandem.data.statement.SqlParameter
 import io.kotandem.data.statement.SqlResult
 import io.kotandem.data.transaction.SqlSession
@@ -51,6 +52,8 @@ private const val DEFAULT_N_PLUS_ONE_THRESHOLD = 5L
  * 实例绑定该会话，不能跨事务或跨协程共享。每次调用 fetch 或 query 在交给底层驱动前计数。
  */
 class QueryDiagnostics(private val session: SqlSession) : SqlSession {
+    override val dialect: SqlDialect get() = session.dialect
+
     private val counts = mutableMapOf<QueryPattern, Long>()
 
     /** 返回当前累计结果；之后的查询不会修改已经返回的快照。 */
@@ -70,6 +73,12 @@ class QueryDiagnostics(private val session: SqlSession) : SqlSession {
     override suspend fun query(sql: String, vararg parameters: String?): List<List<String?>> {
         record(sql)
         return session.query(sql, *parameters)
+    }
+
+    /** 计数后转发无行集写入。 */
+    override suspend fun execute(sql: String, vararg parameters: SqlParameter): Int {
+        record(sql)
+        return session.execute(sql, *parameters)
     }
 
     override suspend fun afterCommit(action: suspend () -> Unit): Unit = session.afterCommit(action)

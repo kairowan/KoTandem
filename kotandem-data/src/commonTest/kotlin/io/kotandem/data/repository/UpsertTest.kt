@@ -141,7 +141,7 @@ class UpsertTest {
             """INSERT INTO "notes" ("id", "label", "removed", "updated_at") VALUES ($1, $2, FALSE, """ +
                 """floor(extract(epoch from statement_timestamp()) * 1000)::bigint) ON CONFLICT ("id") DO UPDATE """ +
                 """SET "label" = EXCLUDED."label", "updated_at" = floor(extract(epoch from statement_timestamp()) """ +
-                """* 1000)::bigint WHERE "removed" = FALSE RETURNING 1 AS upserted""",
+                """* 1000)::bigint WHERE "notes"."removed" = FALSE RETURNING 1 AS upserted""",
             sql,
         )
         assertEquals(listOf("7", "v"), params)

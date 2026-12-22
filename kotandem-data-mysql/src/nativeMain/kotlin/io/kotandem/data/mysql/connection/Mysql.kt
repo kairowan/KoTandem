@@ -52,8 +52,6 @@ private const val MYSQL_FOREIGN_KEY_CHILD = 1452
 private const val MYSQL_NOT_NULL = 1048
 private const val MYSQL_CHECK = 3819
 
-private const val POSTGRES_NOW_MILLIS = "floor(extract(epoch from statement_timestamp()) * 1000)::bigint"
-
 /** 按 libmysqlclient/libmariadb 的 C ABI 动态加载连接所需符号，不依赖 JVM 或 JDBC。 */
 private class MysqlLibrary {
     private val handle = run {
@@ -485,6 +483,7 @@ private fun renderSql(connection: COpaquePointer, sql: String, parameters: List<
     val output = StringBuilder(sql.length + parameters.size * 8)
     var quote: Char? = null
     var index = 0
+    var next = 0
     while (index < sql.length) {
         val current = sql[index]
         if (quote != null) {
@@ -511,22 +510,19 @@ private fun renderSql(connection: COpaquePointer, sql: String, parameters: List<
             index += 1
             continue
         }
+        if (current == '?') {
+            require(next < parameters.size) { "Too many MySQL parameter markers" }
+            output.append(renderParameter(connection, parameters[next++]))
+            index += 1
+            continue
+        }
         if (current == '$' && index + 1 < sql.length && sql[index + 1] in '1'..'9') {
             var end = index + 1
             while (end < sql.length && sql[end] in '0'..'9') end += 1
             val position = sql.substring(index + 1, end).toIntOrNull()
                 ?: throw IllegalArgumentException("Invalid MySQL parameter index")
             require(position in 1..parameters.size) { "Invalid MySQL parameter index" }
-            val parameter = parameters[position - 1]
-            val value = parameter.encoded
-            output.append(if (value == null) "NULL" else when (parameter.type) {
-                SqlParameterType.TEXT -> escapeLiteral(connection, value)
-                SqlParameterType.INT, SqlParameterType.LONG -> {
-                    val number = value.toLongOrNull() ?: throw IllegalArgumentException("Invalid numeric SQL parameter")
-                    number.toString()
-                }
-                SqlParameterType.BOOLEAN -> if (value == "true") "1" else "0"
-            })
+            output.append(renderParameter(connection, parameters[position - 1]))
             index = end
             continue
         }
@@ -534,6 +530,18 @@ private fun renderSql(connection: COpaquePointer, sql: String, parameters: List<
         index += 1
     }
     return output.toString()
+}
+
+private fun renderParameter(connection: COpaquePointer, parameter: SqlParameter): String {
+    val value = parameter.encoded
+    return if (value == null) "NULL" else when (parameter.type) {
+        SqlParameterType.TEXT -> escapeLiteral(connection, value)
+        SqlParameterType.INT, SqlParameterType.LONG -> {
+            val number = value.toLongOrNull() ?: throw IllegalArgumentException("Invalid numeric SQL parameter")
+            number.toString()
+        }
+        SqlParameterType.BOOLEAN -> if (value == "true") "1" else "0"
+    }
 }
 
 /** 一条独占 MySQL 连接；连接池保证同一时刻只有一个协程使用它。 */
@@ -580,10 +588,17 @@ private class MySqlConnection(
     override fun queryTyped(sql: String, parameters: List<SqlParameter>): List<List<String?>> =
         fetchTyped(sql, parameters).values
 
+    override fun executeTyped(sql: String, parameters: List<SqlParameter>): Int {
+        val current = connection()
+        val text = renderSql(current, requireSqlText(sql, "SQL"), parameters)
+        require(findKeyword(text, "RETURNING") < 0) { "MySQL execute cannot return rows" }
+        simpleQuery(current, translateUpsert(text))
+        return mysqlLibrary.affectedRows(current).toInt()
+    }
+
     override fun fetchTyped(sql: String, parameters: List<SqlParameter>): SqlResult {
         val current = connection()
         val text = renderSql(current, requireSqlText(sql, "SQL"), parameters)
-            .replace(POSTGRES_NOW_MILLIS, MySqlDialect.currentTimestampMillis())
         val returning = findKeyword(text, "RETURNING")
         if (returning < 0) return simpleQuery(current, translateUpsert(text))
         val base = text.substring(0, returning).trimEnd()
@@ -705,5 +720,6 @@ fun mysql(
         maxLifetimeMillis,
         transactionTimeoutMillis = transactionTimeoutMillis,
         telemetry = telemetry,
+        dialect = MySqlDialect,
     ) { MySqlConnection(host, port, database, username, password) }
 }

@@ -37,7 +37,7 @@ class UserRecordsTest {
                 override fun query(sql: String, parameters: List<String?>): List<List<String?>> = error("Expected fetch")
                 override fun fetch(sql: String, parameters: List<String?>): SqlResult {
                     events.add(sql.substringBefore(' '))
-                    val name = parameters.getOrNull(1) ?: "Ada"
+                    val name = if (sql.startsWith("UPDATE")) parameters[0] else "Ada"
                     return SqlResult(listOf("id", "username", "avatar"), listOf(listOf("u", name, null)))
                 }
             }
@@ -62,7 +62,7 @@ class UserRecordsTest {
         val session = object : SqlSession {
             override suspend fun fetch(sql: String, vararg parameters: SqlParameter): SqlResult {
                 calls.add(sql to parameters.map { it.encoded })
-                val name = parameters.getOrNull(1)?.encoded ?: "Ada"
+                val name = if (sql.startsWith("UPDATE")) parameters[0].encoded else "Ada"
                 return SqlResult(listOf("avatar", "username", "id"), listOf(listOf(null, name, "u")))
             }
 
@@ -92,8 +92,8 @@ class UserRecordsTest {
         }
         assertEquals(2, transactions)
         assertEquals(3, calls.size)
-        assertEquals("""UPDATE "kotandem"."users" SET "username" = $2 WHERE "id" = $1 RETURNING "id", "username", "avatar"""",
+        assertEquals("""UPDATE "kotandem"."users" SET "username" = $1 WHERE "id" = $2 RETURNING "id", "username", "avatar"""",
             calls.last().first)
-        assertEquals(listOf("u", input), calls.last().second)
+        assertEquals(listOf(input, "u"), calls.last().second)
     }
 }

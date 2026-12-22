@@ -1,5 +1,6 @@
 package io.kotandem.data.repository
 
+import io.kotandem.data.dialect.SqlDialect
 import io.kotandem.data.statement.SqlParameter
 
 /** 避免嵌套条件块意外向外层查询添加条件。 */
@@ -11,6 +12,7 @@ annotation class QueryDsl
 open class Conditions internal constructor(
     private val fields: Map<Column<*>, String>,
     private val offset: Int = 0,
+    private val dialect: SqlDialect,
 ) {
     private val terms = mutableListOf<String>()
     internal val parameters = mutableListOf<SqlParameter>()
@@ -21,7 +23,7 @@ open class Conditions internal constructor(
 
     internal fun bind(parameter: SqlParameter): String {
         parameters.add(parameter)
-        return "\$${offset + parameters.size}"
+        return dialect.placeholder(offset + parameters.size)
     }
 
     private fun <T> condition(column: Column<in T>, operator: String, value: T) {
@@ -91,7 +93,7 @@ open class Conditions internal constructor(
     fun or(block: Conditions.() -> Unit): Unit = group(" OR ", block)
 
     private fun group(operator: String, block: Conditions.() -> Unit) {
-        val nested = Conditions(fields, offset + parameters.size).apply(block)
+        val nested = Conditions(fields, offset + parameters.size, dialect).apply(block)
         require(nested.terms.isNotEmpty()) { "Empty condition group" }
         terms.add(nested.terms.joinToString(operator, "(", ")"))
         parameters.addAll(nested.parameters)
@@ -103,7 +105,8 @@ class Selection internal constructor(
     fields: Map<Column<*>, String>,
     offset: Int,
     private val aggregates: Map<Aggregate<*>, String>,
-) : Conditions(fields, offset) {
+    dialect: SqlDialect,
+) : Conditions(fields, offset, dialect) {
     private val order = linkedMapOf<Expression<*>, String>()
 
     /** 按当前查询内的列排序，不允许重复指定同一列。 */

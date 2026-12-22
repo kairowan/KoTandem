@@ -2,6 +2,9 @@ plugins { alias(libs.plugins.multiplatform) }
 
 kotlin {
     sourceSets.commonMain.dependencies { api(project(":kotandem-data")) }
+    sourceSets.matching { it.name == "nativeTest" }.configureEach {
+        dependencies { implementation(project(":kotandem-test")) }
+    }
 }
 
 // 真实数据库测试只由隔离的临时实例驱动，不读取开发机的默认数据库。

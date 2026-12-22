@@ -25,7 +25,7 @@ private const val COLUMNS = """
     SELECT COLUMN_NAME AS name, DATA_TYPE AS type, COLUMN_TYPE AS database_type,
            (IS_NULLABLE = 'YES') AS nullable, (COLUMN_KEY = 'PRI') AS primary_key,
            (EXTRA LIKE '%VIRTUAL GENERATED%' OR EXTRA LIKE '%STORED GENERATED%'
-            OR EXTRA LIKE '%auto_increment%') AS generated
+            OR EXTRA LIKE '%auto_increment%') AS `generated`
     FROM information_schema.columns
     WHERE table_schema = ${'$'}1 AND table_name = ${'$'}2
     ORDER BY ORDINAL_POSITION

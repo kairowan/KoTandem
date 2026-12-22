@@ -6,6 +6,7 @@ import io.kotandem.data.error.ConstraintKind
 import io.kotandem.data.error.ConstraintViolation
 import io.kotandem.data.error.DatabaseUnavailable
 import io.kotandem.data.error.SerializationFailure
+import io.kotandem.data.dialect.SqliteDialect
 import io.kotandem.data.pool.ConnectionPool
 import io.kotandem.data.statement.SqlResult
 import io.kotandem.data.statement.SqlTelemetry
@@ -250,5 +251,6 @@ fun sqlite(
         maxLifetimeMillis,
         transactionTimeoutMillis = transactionTimeoutMillis,
         telemetry = telemetry,
+        dialect = SqliteDialect,
     ) { SqliteConnection(databasePath) }
 }

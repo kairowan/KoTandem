@@ -175,8 +175,8 @@ class SqlQueryTest {
         val rows = listOf(1L to "O'Connor", 2L to null)
         assertEquals(1, records.updateAll(rows, { it.first }) { set(label, it.second) })
         val (sql, params) = calls.single()
-        assertContains(sql, """CASE "id" WHEN $1 THEN $2 WHEN $3 THEN $4 ELSE "label" END WHERE "id" IN ($1, $3)""")
-        assertEquals(listOf("1", "O'Connor", "2", null), params)
+        assertContains(sql, """CASE "id" WHEN $1 THEN $2 WHEN $3 THEN $4 ELSE "label" END WHERE "id" IN ($5, $6)""")
+        assertEquals(listOf("1", "O'Connor", "2", null, "1", "2"), params)
     }
 
     @Test

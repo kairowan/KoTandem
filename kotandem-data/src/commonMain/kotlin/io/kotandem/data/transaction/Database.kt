@@ -1,5 +1,7 @@
 package io.kotandem.data.transaction
 
+import io.kotandem.data.dialect.PostgresDialect
+import io.kotandem.data.dialect.SqlDialect
 import io.kotandem.data.statement.SqlParameter
 import io.kotandem.data.statement.SqlResult
 import io.kotandem.data.statement.SqlRow
@@ -7,6 +9,9 @@ import kotlinx.coroutines.flow.Flow
 
 /** 生成仓储的执行上下文。内置连接池优先加入当前事务，独立主键查询可使用单语句事务。 */
 interface RepositoryContext {
+    /** 当前数据库使用的方言；旧的自定义上下文默认保持 PostgreSQL 兼容行为。 */
+    val dialect: SqlDialect get() = PostgresDialect
+
     /** 在当前作用域内执行查询，禁止将借出的会话保存到外部。 */
     suspend fun <T> withSession(block: suspend SqlSession.() -> T): T
 
@@ -95,6 +100,13 @@ interface SqlSession : RepositoryContext {
     suspend fun query(sql: String, vararg parameters: String?): List<List<String?>>
 
     /**
+     * 在不返回行的写入语句上取得实际受影响的行数，不能与带 `RETURNING` 的查询混用。
+     * 没有该能力的旧会话明确拒绝，避免把空结果误当成零行更新。
+     */
+    suspend fun execute(sql: String, vararg parameters: SqlParameter): Int =
+        throw UnsupportedOperationException("Statement execution unavailable")
+
+    /**
      * 登记仅在当前物理事务确认提交成功后执行一次的异步动作。
      * 回滚、提交失败则丢弃；回调运行时事务已结束，失败不能回滚或自动重放写入。
      */
@@ -138,6 +150,10 @@ interface TypedSqlConnection : SqlConnection {
 
     /** 执行具名查询并把原始类型参数交给驱动。 */
     fun fetchTyped(sql: String, parameters: List<SqlParameter>): SqlResult
+
+    /** 执行带原始类型参数的写入语句并返回实际受影响的行数。 */
+    fun executeTyped(sql: String, parameters: List<SqlParameter>): Int =
+        throw UnsupportedOperationException("Statement execution unavailable")
 }
 
 /** 允许连接池按嵌套深度操作保存点，驱动负责生成固定格式的名称。 */

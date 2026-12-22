@@ -6,7 +6,7 @@
 
 **当前状态**　根工程是开发快照，支持 HTTP + JSON 单次 RPC 和 WebSocket 订阅。示例可以查询、更新和订阅本人资料。构建时从共享 Kotlin 接口生成请求封装、调用定义、客户端代理和服务端绑定，序列化器由编译器生成。用户资料可以存入 PostgreSQL，也可以使用默认内存仓储。账号模式支持注册、登录、会话轮换、注销和管理员撤销。已在同机两个 Native 服务进程间验证 PostgreSQL 提交通知、订阅补读以及可选的 Redis 资料缓存与共享限流。写调用支持可选的幂等键，数据库调用可按配置输出脱敏的慢查询和连接池指标。仓库的 CI 工作流会在 Linux x64 与 macOS ARM64 上自动执行验收；`v*` 标签会为 Linux x64、Linux ARM64 与 macOS ARM64 构建带清单和校验和的原生发布包。仓库提供部署示例，实际生产上线仍需按目标环境验收。框架模块和 `kotandem-bom` 可发布 Maven 构件到本地或可配置仓库，但未配置签名与中央仓库发布，见 [Maven 构件与 BOM](docs/release/README.md)。
 
-第八至十三阶段加入了资源作用域、熔断／舱壁／重试预算／限流端口、健康探针与 `/health/*`、`TypedQuery`、`DataLoader`、`upsertAll`、SQLite 与 MySQL 适配器、声明式运行期（含 `@Scheduled` 生成注册器）、文件传输及 CBOR／gzip／批量／SSE 协议扩展、离线缓存与写队列、OTLP JSON／Prometheus 导出、可手动调用的配置重载、Cron／JobLock／JobStore 端口，以及 OpenAPI／SDK 等 CLI 工具。服务端已接入受保护指标出口，样例已注册 PostgreSQL 健康探针；配置重载与 OTLP 传输尚未接入服务入口（OTLP 有可选 HTTP 传输模块），调度器仍是单进程内存实现，MySQL 只在本地 MariaDB 13.1.2 上验收过。详见[框架通用能力](docs/engineering/framework-capabilities.md)。
+第八至十三阶段加入了资源作用域、熔断／舱壁／重试预算／限流端口、健康探针与 `/health/*`、`TypedQuery`、`DataLoader`、`upsertAll`、SQLite 与 MySQL 适配器、声明式运行期（含 `@Scheduled` 生成注册器）、文件传输及 CBOR／gzip／批量／SSE 协议扩展、离线缓存与写队列、OTLP JSON／Prometheus 导出、可手动调用的配置重载、Cron／JobLock／JobStore 端口，以及 OpenAPI／SDK 等 CLI 工具。服务端已接入受保护指标出口，样例已注册 PostgreSQL 健康探针；配置重载与 OTLP 传输尚未接入服务入口（OTLP 有可选 HTTP 传输模块），调度器仍是单进程内存实现。共享仓储已按会话方言生成 SQL，三库共享兼容性套件在 SQLite、PostgreSQL 17、MariaDB 13.1.2 和 Oracle MySQL 8.4.13 临时实例通过。详见[框架通用能力](docs/engineering/framework-capabilities.md)。
 
 [目标架构](docs/architecture/README.md) · [工程设计](docs/engineering/README.md) · [框架通用能力（第四至十三阶段）](docs/engineering/framework-capabilities.md) · [编码规范](docs/engineering/coding.md) · [构建脚本](build.sh)
 
@@ -881,7 +881,7 @@ KoTandemClient.create(endpoint) {
 
 幂等存储保存业务原始 JSON，重放时按本次请求重新生成 `requestId` 和时间；拦截器仍看到原始响应体。响应格式只作用于单次调用，WebSocket 订阅帧保持原协议。`Bindings.group` 内还支持 `authenticate()`、`requireRole`、`requirePermission`、`middleware`、进程内固定窗口 `rateLimit` 和运行时 `responseFormat`；多层的角色与权限要求同时成立，认证组拒绝匿名方法，块退出后恢复外层配置。完整规则、边界和示例见[路由分组与响应格式](docs/engineering/routing-and-responses.md)。
 
-[数据库方言与适配器](docs/engineering/database-adapters.md)提供 `sqlite(path, …)` 和 `mysql(host, database, username, …)` 原生连接池。SQLite 已验证参数绑定、`RETURNING`、回滚和托管时间字段，并提供 `migrateSqlite`、目录快照和结构校验；通知使用轮询来源。MySQL 通过动态加载 libmysqlclient/libmariadb 将 RETURNING/upsert 转成回读与 `ON DUPLICATE KEY UPDATE`，已在本地 MariaDB 13.1.2 的真实 TCP 服务上通过 CRUD、批量写入、upsert、回滚与时间字段测试；`MysqlMigrationAdapter` 提供命名锁迁移、`information_schema` 目录校验和快照，MySQL DDL 隐式提交的边界见文档。统一的 `MigrationAdapter` 入口已由 PostgreSQL、MySQL 与 SQLite 实现。
+[数据库方言与适配器](docs/engineering/database-adapters.md)提供 `sqlite(path, …)` 和 `mysql(host, database, username, …)` 原生连接池。共享仓储、查询构建器和连接池事务会话按当前 `SqlDialect` 生成引用、占位符、时间表达式和冲突子句：PostgreSQL 保留 `$n`/`RETURNING`，SQLite 使用 `?`/`RETURNING`/`ON CONFLICT`，MySQL 使用 `?`/反引号/原生 `ON DUPLICATE KEY UPDATE`；MySQL 无 RETURNING 时通过受影响行数和同事务回读得到写入结果。`kotandem-test` 的 `RepositoryCompatibilitySuite` 以同一套临时表断言覆盖 CRUD、批量、upsert、分页、乐观锁、逻辑删除、回滚和保存点，已在 SQLite、PostgreSQL 17、MariaDB 13.1.2 与 Oracle MySQL 8.4.13 临时实例通过。`MysqlMigrationAdapter` 提供命名锁迁移、`information_schema` 目录校验和快照，MySQL DDL 隐式提交的边界见文档。统一的 `MigrationAdapter` 入口已由 PostgreSQL、MySQL 与 SQLite 实现。
 
 仓储生成器支持接口或方法级 `@DataSource("name")`，生成的仓储改为注入 `DataSourceRegistry`，读取走副本路由、写入走主库。核心 `ChangeFeed` 抽象统一 `PollingChangeFeed` 和 `PostgresChangeFeed` 的通知/轮询唤醒，`ChangeSignal.listen(feed)` 连接订阅补读与分区通知。
 
@@ -1095,8 +1095,8 @@ val client = KoTandemClient.create(endpoint) {
 | [kotandem-data](kotandem-data) | 事务、连接池、类型化仓储、`TypedQuery`、`DataLoader`、批量／upsert、流式结果、发件箱与方言 |
 | [kotandem-data-postgres](kotandem-data-postgres) | 原生 PostgreSQL 适配器、实体校验、显式版本迁移、COPY、执行计划与发件箱，启用时动态加载 libpq |
 | [kotandem-data-sqlite](kotandem-data-sqlite) | 动态加载 SQLite 3 的连接池适配器、IMMEDIATE 写事务迁移与目录校验 |
-| [kotandem-data-mysql](kotandem-data-mysql) | 动态加载 MySQL/MariaDB 客户端并转写 SQL 的连接池、命名锁迁移与目录校验适配器；已在本地 MariaDB 13.1.2 验收，Oracle MySQL 未验证 |
-| [kotandem-test](kotandem-test) | 进程内测试服务助手：随机回环端口启动与自动关闭、测试身份及测试客户端工厂 |
+| [kotandem-data-mysql](kotandem-data-mysql) | 动态加载 MySQL/MariaDB 客户端、原生冲突更新与按能力回读的连接池、命名锁迁移与目录校验适配器；已通过 MariaDB 13.1.2 与 Oracle MySQL 8.4.13 临时实例验收 |
+| [kotandem-test](kotandem-test) | 进程内测试服务助手与共享数据库兼容性套件：随机回环端口启动、测试身份、测试客户端工厂，以及三库 Repository CRUD／批量／事务回归 |
 | [kotandem-declarative](kotandem-declarative) | 声明式包装类运行期：授权、限流、缓存与提交后失效、事务和审计 |
 | [kotandem-scheduler](kotandem-scheduler) | 单进程协程调度、Cron 表达式、JobLock／JobStore，JSON 文件 JobStore 与恢复助手 |
 | [kotandem-file](kotandem-file) | 文件元数据、存储端口与内存／本地实现、Range、进度和续传模型 |

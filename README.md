@@ -2,13 +2,42 @@
 
 **Native Backend. Shared Kotlin. No JVM.**
 
-用一份 Kotlin 契约定义接口、请求和响应。客户端用挂起函数调用服务端，用 Flow 收集变更。服务端负责身份验证、资源授权与写入校验。两个示例进程都编译为原生可执行文件，运行时无需 JVM。
+用一份 Kotlin 共享契约定义接口、请求、响应与校验规则：客户端以挂起函数调用服务端、用 `Flow` 收集实时变更，服务端直接编译为无 JVM 依赖的 Kotlin/Native 原生可执行程序，并在信任边界独立完成身份认证、资源授权、幂等与持久化。
 
-**当前状态**　根工程是开发快照，支持 HTTP + JSON 单次 RPC 和 WebSocket 订阅。示例可以查询、更新和订阅本人资料。构建时从共享 Kotlin 接口生成请求封装、调用定义、客户端代理和服务端绑定，序列化器由编译器生成。示例后端支持 PostgreSQL、MySQL 和 SQLite，未配置数据源时演示模式使用内存仓储。账号模式支持注册、登录、会话轮换、注销和管理员撤销。已在同机两个 Native 服务进程间验证 PostgreSQL 提交通知、订阅补读以及可选的 Redis 资料缓存与共享限流。写调用支持可选的幂等键，数据库调用可按配置输出脱敏的慢查询和连接池指标。仓库的 CI 工作流会在 Linux x64 与 macOS ARM64 上自动执行验收；`v*` 标签会为 Linux x64、Linux ARM64 与 macOS ARM64 构建带清单和校验和的原生发布包。仓库提供部署示例，实际生产上线仍需按目标环境验收。框架模块和 `kotandem-bom` 可发布 Maven 构件到本地或可配置仓库，但未配置签名与中央仓库发布，见 [Maven 构件与 BOM](docs/release/README.md)。
+## 核心能力速览
 
-第八至十三阶段加入了资源作用域、熔断／舱壁／重试预算／限流端口、健康探针与 `/health/*`、`TypedQuery`、`DataLoader`、`upsertAll`、SQLite 与 MySQL 适配器、声明式运行期（含 `@Scheduled` 生成注册器）、文件传输及 CBOR／gzip／批量／SSE 协议扩展、离线缓存与写队列、OTLP JSON／Prometheus 导出、配置手动重载与可选轮询、Cron／JobLock／JobStore 端口，以及 OpenAPI／SDK 等 CLI 工具。服务端已接入受保护指标出口，样例已注册 PostgreSQL 健康探针；样例入口已可通过 `monitoring.otlp.*` 配置启用增量 OTLP 批导出，正式应用入口已暴露带提交前应用回调与显式间隔轮询的配置重载 API，调度器仍是单进程内存实现。共享仓储已按会话方言生成 SQL，三库共享兼容性套件在 SQLite、PostgreSQL 17、MariaDB 13.1.2 和 Oracle MySQL 8.4.13 临时实例通过。详见[框架通用能力](docs/engineering/framework-capabilities.md)。
+| 领域 | 当前已实现能力 |
+|---|---|
+| **共享契约与协议** | `@RpcMethod` 与 HTTP `@Get`/`@Post` + `@Group` 路由、双端一致响应编解码、无反射参数校验、业务错误 `BusinessError`、源码级与运行时契约兼容检查、CBOR／gzip（JVM）／批量 `/rpc/batch`／SSE `/events/*` |
+| **原生后端运行时** | Ktor CIO 原生引擎（`macosArm64` / `linuxX64` / `linuxArm64`）、`kotandemApplication` 启动与预检、编译期静态模块装配、资源作用域、韧性策略、`/health/*` 探针、配置与连接池轮询热重载、优雅停机 |
+| **持久化与缓存** | PostgreSQL（异步 `libpq`、流式查询、COPY、LISTEN/NOTIFY、Outbox/Inbox 归档）、SQLite 3、MySQL/MariaDB 适配器、类型化仓储与 `TypedQuery`/`DataLoader`/`@DataSource` 路由、原生 Redis 缓存／共享限流／跨实例失效 |
+| **多端与离线同步** | KMP 客户端（JVM / Android / iOS / Native / JS）、单订阅与多路复用 WebSocket、离线缓存策略、有序写队列、游标增量同步、Apple Keychain / Linux Secret Service / 可选 Android Room & Keystore 适配 |
+| **可观测性与工程工具** | 结构化 JSON 日志、Prometheus 与 OTLP/HTTP 增量批导出、文件审计与单进程调度器；[KoTandem CLI](kotandem-cli/README.md)（`minimal` / `backend` / `kmp-mobile` 项目脚手架、HTTP/RPC/仓储/迁移生成、OpenAPI 3.1、TS/Swift SDK、离线诊断）与只读[本地开发控制台](tools/dev_console.py) |
 
-[目标架构](docs/architecture/README.md) · [工程设计](docs/engineering/README.md) · [框架通用能力（第四至十三阶段）](docs/engineering/framework-capabilities.md) · [编码规范](docs/engineering/coding.md) · [构建脚本](build.sh)
+> **当前状态与边界**　本仓库为持续演进的开发快照。Linux x64 与 macOS ARM64 已接入 CI 自动回归（含三库后端、同步、Redis、故障注入、脚手架与调试发布包），`v*` 标签会构建 Linux x64 / Linux ARM64 / macOS ARM64 原生发布包，框架模块与 `kotandem-bom` 支持本地/暂存 Maven 发布（未配置 GPG 签名与 Maven Central）。真实生产上线仍需目标环境验收、24 小时压测与移动端真机验证，完整进展见 [路线图实现状态](docs/engineering/roadmap-status.md)。
+
+## 文档导航
+
+| 主题 | 入口 |
+|---|---|
+| **总览与架构** | [文档中心](docs/README.md) · [目标架构图册](docs/architecture/README.md) · [工程架构与分层规范](docs/engineering/README.md) · [强制代码与分包规范](docs/engineering/coding.md) |
+| **核心专题** | [框架通用能力](docs/engineering/framework-capabilities.md) · [路由分组与响应格式](docs/engineering/routing-and-responses.md) · [数据库方言与适配器](docs/engineering/database-adapters.md) · [声明式业务开发](docs/engineering/declarative.md) · [离线业务与运维](docs/engineering/offline-operations.md) |
+| **工具与示例** | [KoTandem CLI 手册](kotandem-cli/README.md) · [Gradle 插件](kotandem-gradle-plugin/README.md) · [接入示例导览](samples/README.md) · [独立工程示例](examples/engineering/README.md) · [测试助手](docs/engineering/testing.md) |
+| **发布与运维** | [原生发布包与部署](deploy/README.md) · [Maven 构件与 BOM](docs/release/README.md) · [路线图实现状态](docs/engineering/roadmap-status.md) |
+
+<details>
+<summary>本页目录（点击展开）</summary>
+
+- [先跑一次完整调用](#先跑一次完整调用)
+- [创建自己的项目](#创建自己的项目)（[命令行诊断与契约预览](#命令行诊断与契约预览) · [OpenAPI 与轻量 SDK 生成](#openapi-与轻量-sdk-生成)）
+- [环境配置与启动预检](#环境配置与启动预检)
+- [手动调用](#手动调用) · [订阅用户资料](#订阅用户资料) · [离线资料与写队列](#离线资料与写队列)
+- [日志与监控](#日志与监控) · [PostgreSQL 持久化](#postgresql-持久化) · [Redis 缓存与共享限流](#redis-缓存与共享限流) · [账号登录与会话](#账号登录与会话)
+- [只维护一份 RPC 接口](#只维护一份-rpc-接口) · [HTTP 路由分组与响应格式](#http-路由分组与响应格式) · [编译期模块装配](#编译期模块装配) · [HTTP 协议扩展](#http-协议扩展cborgzip批量与-sse) · [写接口幂等](#写接口幂等)
+- [客户端引擎与连接复用](#客户端引擎与连接复用)
+- [模块与依赖](#模块与依赖) · [构建与验收](#构建与验收) · [发布与部署](#发布与部署)
+
+</details>
 
 ## 先跑一次完整调用
 
@@ -23,7 +52,7 @@
 
 ## 创建自己的项目
 
-在 SDK 根目录使用 [KoTandem CLI](kotandem-cli) 创建项目。默认命令会在仓库旁边生成一个独立的最小 Gradle 工程（`minimal` 预设），包含共享接口 `contract`、原生服务端 `server` 和原生客户端 `client`；也可以通过 `--preset`、`--client`、`--db`、`--offline`、`--sdk-mode` 生成 KMP 移动端共享库（JVM + iOS + XCFramework + 可选离线缓存）以及 SQLite／PostgreSQL／MySQL 后台模板：
+在 SDK 根目录使用 [KoTandem CLI](kotandem-cli/README.md) 创建项目。默认命令会在仓库旁边生成一个独立的最小 Gradle 工程（`minimal` 预设），包含共享接口 `contract`、原生服务端 `server` 和原生客户端 `client`；也可以通过 `--preset`、`--client`、`--db`、`--offline`、`--sdk-mode` 生成 KMP 移动端共享库（JVM + iOS + XCFramework + 可选离线缓存）以及 SQLite／PostgreSQL／MySQL 后台模板（完整参数与预设说明见 [kotandem-cli/README.md](kotandem-cli/README.md)）：
 
 ```sh
 ./kotandem init ../hello-world --package dev.example.hello
@@ -105,7 +134,7 @@ unset KOTANDEM_TOKEN
 
 ## 环境配置与启动预检
 
-服务端默认读取工作目录中的 [config/application.yaml](config/application.yaml)，客户端只读取 [config/client.yaml](config/client.yaml)。改动配置后重启即可。框架提供手动调用的 `ReloadableConfiguration`（带版本快照与变更通知），但当前服务端入口尚未接入，也没有文件监视器；更新快照不会重建现有连接或服务。框架提供 `kotandemApplication` 入口，新项目的[服务端模板](kotandem-cli/src/main/resources/templates/server.kt.tpl)只需声明模块、认证和路由。入口还可调用一次 `server { host = "0.0.0.0"; port = 8080; maxRequestBytes = 131072; … }`，用与配置加载相同的校验调整监听与额度设置，然后在启动时覆盖原配置值。
+服务端默认读取工作目录中的 [config/application.yaml](config/application.yaml)，客户端只读取 [config/client.yaml](config/client.yaml)。框架提供 `kotandemApplication` 入口与 `ReloadableConfiguration`（带版本快照、提交前应用回调与可选轮询，样例后端支持 OTLP 端点及[数据库连接池参数热重载](docs/engineering/offline-operations.md#7-连接池重载)；监听端口、数据库驱动与连接身份等静态项变更仍需重启）。新项目的[服务端模板](kotandem-cli/src/main/resources/templates/server.kt.tpl)只需声明模块、认证和路由，入口还可调用一次 `server { host = "0.0.0.0"; port = 8080; maxRequestBytes = 131072; … }`，用与配置加载相同的校验调整监听与额度设置，然后在启动时覆盖原配置值。
 
 ```kotlin
 fun main(args: Array<String>) = kotandemApplication(args) {
@@ -1151,34 +1180,34 @@ val client = KoTandemClient.create(endpoint) {
 
 | 模块 | 职责 |
 |---|---|
-| [kotandem-core](kotandem-core) | 环境配置、类型化模块装配、请求身份、运行时事件、插件生命周期、资源作用域、健康探针与韧性端口 |
+| [kotandem-core](kotandem-core/README.md) | 环境配置、类型化模块装配、请求身份、运行时事件、插件生命周期、资源作用域、健康探针与韧性端口 |
 | [kotandem-config](kotandem-config) | 配置文件、环境覆盖、数据库与缓存配置校验，以及配置快照重载与可选轮询 |
-| [kotandem-monitoring](kotandem-monitoring) | 服务端可选插件，负责结构化日志、有界队列、运行计数、OTLP JSON 与 Prometheus 导出 |
+| [kotandem-monitoring](kotandem-monitoring/README.md) | 服务端可选插件，负责结构化日志、有界队列、运行计数、OTLP JSON 与 Prometheus 导出 |
 | [kotandem-monitoring-otlp](kotandem-monitoring-otlp) | 可选的 Ktor OTLP/HTTP JSON 传输、增量批导出器（有界队列、重试、关闭排空）与快照导出助手 |
-| [kotandem-audit](kotandem-audit) | 审计事件端口；按白名单 JSON Lines 追加到本地文件 |
-| [kotandem-contract](kotandem-contract) | 类型化调用定义、JSON 兼容策略、公开错误、HTTP 路由、响应编解码、映射与声明式注解 |
+| [kotandem-audit](kotandem-audit) | 审计事件端口；按白名单 JSON Lines 追加到本地文件（见 [audit-storage.md](docs/engineering/audit-storage.md)） |
+| [kotandem-contract](kotandem-contract/README.md) | 类型化调用定义、JSON 兼容策略、公开错误、HTTP 路由、响应编解码、映射与声明式注解 |
 | [kotandem-rpc](kotandem-rpc) | 通用客户端接口、路由绑定、请求分派、拦截器 `RpcResponse`、`traceparent` 与协议辅助类型 |
 | [kotandem-sync](kotandem-sync) | 共享订阅协议、游标恢复、增量去重和重试 |
-| [kotandem-server](kotandem-server) | Ktor CIO 服务引擎、HTTP 与 WebSocket 边界、幂等请求入口、健康／指标／文件端点、服务生命周期 |
-| [kotandem-client](kotandem-client) | Ktor 客户端、平台引擎选择、凭证、超时与响应解码、文件传输与插件 |
+| [kotandem-server](kotandem-server/README.md) | Ktor CIO 服务引擎、HTTP 与 WebSocket 边界、幂等请求入口、健康／指标／文件端点、服务生命周期 |
+| [kotandem-client](kotandem-client/README.md) | Ktor 客户端、平台引擎选择、凭证、超时与响应解码、文件传输与插件 |
 | [kotandem-auth](kotandem-auth) | 凭证校验、角色检查、令牌签发和会话生命周期 |
 | [kotandem-cache](kotandem-cache) | 缓存端口、固定窗口策略、进程内计数 |
 | [kotandem-cache-redis](kotandem-cache-redis) | 原生 Redis 二进制缓存、共享窗口计数和跨实例失效通知通道 |
-| [kotandem-data](kotandem-data) | 事务、连接池、类型化仓储、`TypedQuery`、`DataLoader`、批量／upsert、流式结果、发件箱与方言 |
-| [kotandem-data-postgres](kotandem-data-postgres) | 原生 PostgreSQL 适配器、实体校验、显式版本迁移、COPY、执行计划与发件箱，启用时动态加载 libpq |
+| [kotandem-data](kotandem-data/README.md) | 事务、连接池、类型化仓储、`TypedQuery`、`DataLoader`、批量／upsert、流式结果、发件箱与方言 |
+| [kotandem-data-postgres](kotandem-data-postgres) | 原生 PostgreSQL 适配器、实体校验、显式版本迁移、COPY、执行计划与发件箱/收件箱归档，启用时动态加载 `libpq` |
 | [kotandem-data-sqlite](kotandem-data-sqlite) | 动态加载 SQLite 3 的连接池适配器、IMMEDIATE 写事务迁移与目录校验 |
-| [kotandem-data-mysql](kotandem-data-mysql) | 动态加载 MySQL/MariaDB 客户端、原生冲突更新与按能力回读的连接池、命名锁迁移与目录校验适配器；已通过 MariaDB 13.1.2 与 Oracle MySQL 8.4.13 临时实例验收 |
-| [kotandem-test](kotandem-test) | 进程内测试服务助手与共享数据库兼容性套件：随机回环端口启动、测试身份、测试客户端工厂，以及三库 Repository CRUD／批量／事务回归 |
-| [kotandem-declarative](kotandem-declarative) | 声明式包装类运行期：授权、限流、缓存与提交后失效、事务和审计 |
+| [kotandem-data-mysql](kotandem-data-mysql) | 动态加载 MySQL/MariaDB 客户端、原生冲突更新与按能力回读的连接池、命名锁迁移与目录校验适配器 |
+| [kotandem-test](kotandem-test) | 进程内测试服务助手、SSE/WebSocket 断言与三库 Repository 兼容性套件（见 [testing.md](docs/engineering/testing.md)） |
+| [kotandem-declarative](kotandem-declarative) | 声明式包装类运行期：授权、限流、缓存与提交后失效、事务和审计（见 [declarative.md](docs/engineering/declarative.md)） |
 | [kotandem-scheduler](kotandem-scheduler) | 单进程协程调度、Cron 表达式、JobLock／JobStore，JSON 文件 JobStore 与恢复助手 |
-| [kotandem-file](kotandem-file) | 文件元数据、存储端口与内存／本地实现、Range、进度和续传模型 |
-| [kotandem-offline](kotandem-offline) | 客户端离线缓存策略、写队列、游标与增量同步 |
-| [kotandem-offline-room](kotandem-offline-room) | 可选 Android Room 事务存储和 Keystore 凭证适配，使用 `-PkoAndroid=true` 启用 |
-| [kotandem-bom](kotandem-bom) | Java Platform 约束 BOM，统一根构建实际包含的框架模块版本 |
-| [kotandem-codegen](kotandem-codegen) | 生成 RPC、实体映射、仓储实现、迁移清单、类型化 SQL、声明式／调度注册器及静态模块装配代码 |
-| [kotandem-gradle-plugin](kotandem-gradle-plugin) | 注册生成任务，连接 KMP 源集与生成文件 |
-| [kotandem-cli](kotandem-cli) | 初始化应用工程，提供 Wrapper、构建脚本、规范检查和原生示例 |
-| [samples](samples) | user-contract、user-service、backend、user-client 四个接入模块 |
+| [kotandem-file](kotandem-file/README.md) | 文件元数据、存储端口与内存／本地实现、Range、进度和续传模型 |
+| [kotandem-offline](kotandem-offline/README.md) | 客户端离线缓存策略、写队列、游标、增量同步与 Apple/Linux 安全凭证适配 |
+| [kotandem-offline-room](kotandem-offline-room/README.md) | 可选 Android Room 事务存储和 Keystore 凭证适配，使用 `-PkoAndroid=true` 启用 |
+| [kotandem-bom](kotandem-bom) | Java Platform 约束 BOM，统一根构建实际包含的框架模块版本（见 [release/README.md](docs/release/README.md)） |
+| [kotandem-codegen](kotandem-codegen/README.md) | 生成 RPC/HTTP、实体映射、仓储实现、迁移清单、类型化 SQL、声明式／调度注册器及静态模块装配代码 |
+| [kotandem-gradle-plugin](kotandem-gradle-plugin/README.md) | 注册生成任务，连接 KMP 源集与生成文件 |
+| [kotandem-cli](kotandem-cli/README.md) | 项目初始化（`minimal` / `backend` / `kmp-mobile`、SQLite/PG/MySQL、Maven/BOM）、业务/仓储/迁移生成、OpenAPI、TS/Swift SDK 与离线诊断 |
+| [samples](samples/README.md) | `user-contract`、`user-service`、`backend`、`user-client` 与可选 `android-client` 五个接入模块 |
 
 应用依赖框架，框架不反向依赖用户业务。旧的 [examples/engineering](examples/engineering/README.md) 仍作为独立工程演示构建期生成与插件机制。
 
@@ -1224,12 +1253,16 @@ python3 tools/test_release.py macosArm64 release
 | 工具 | 覆盖 |
 |---|---|
 | [`tools/test_standards.py`](tools/test_standards.py) | 在隔离夹具上回归 KDoc、导入和包路径规则 |
-| [`tools/test_cli.py`](tools/test_cli.py) | 临时工程的 init/generate、doctor、migration、inspect、openapi、sdk 和退出码 |
+| [`tools/test_cli.py`](tools/test_cli.py) | 临时工程的 `init`（含 `kmp-mobile`/`backend`/`maven`/`--dry-run`/`--json`）、`generate`（含 `--http`）、`doctor --json`、`migration`、`inspect`、`openapi`、`sdk` 与退出码 |
+| [`tools/test_sdk_websocket.py`](tools/test_sdk_websocket.py) | 生成的 TypeScript 与 Swift 客户端对真实服务的单订阅 WebSocket 快照与增量回环测试 |
 | [`tools/test_native.py`](tools/test_native.py) | 两个真实 Native 进程的 RPC、订阅、权限和停机 |
 | [`tools/test_faults.py`](tools/test_faults.py) | 截断请求、过载、错误关联头、请求超时和重启恢复 |
 | [`tools/test_backend_databases.py`](tools/test_backend_databases.py) | 临时 SQLite 和 MySQL 8.4 的后端迁移、资料、轮询订阅、账号与事务幂等测试 |
 | [`tools/test_postgres.py`](tools/test_postgres.py)、[`tools/test_auth.py`](tools/test_auth.py)、[`tools/test_sync.py`](tools/test_sync.py) | 临时 PostgreSQL 的迁移／结构、账号、并发和订阅；由 `./build.sh postgres`／`sync` 编排 |
 | [`tools/test_redis.py`](tools/test_redis.py) | 由 `./build.sh redis` 启动的临时 PostgreSQL 与 Redis，覆盖缓存、限流与故障降级 |
+| [`tools/test_keychain.py`](tools/test_keychain.py)、[`tools/test_android_profiles.py`](tools/test_android_profiles.py) | macOS 临时钥匙串离线登录与 Android 模拟器 Room/Keystore 联调验证 |
+| [`tools/test_collector.py`](tools/test_collector.py) | 本地 OTLP Collector 接收端追踪 ID、RPC 名与凭证脱敏验收 |
+| [`tools/dev_console.py`](tools/dev_console.py)、[`tools/test_dev_console.py`](tools/test_dev_console.py) | 本地只读开发控制台（服务、契约、事件与离线队列摘要）及其回归测试 |
 | [`tools/test_scaffold.py`](tools/test_scaffold.py) | 独立模板工程的规范检查、增量构建和原生调用 |
 | [`tools/test_soak.py`](tools/test_soak.py) | 有界读写负载、延迟／错误分位数、进程资源采样；24 小时才构成长稳门槛 |
 | [`tools/test_release.py`](tools/test_release.py) | 归档摘要、清单结构，以及匹配宿主上的启动、健康检查和退出 |

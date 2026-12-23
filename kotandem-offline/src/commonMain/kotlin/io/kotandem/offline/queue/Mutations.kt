@@ -32,6 +32,8 @@ data class OfflineMutation(
     val attempts: Int = 0,
     val state: MutationState = MutationState.PENDING,
     val sequence: Long = 0,
+    val firstAttemptAt: Long? = null,
+    val expectedVersion: Long? = null,
 ) {
     init {
         require(id.isNotBlank() && account.isNotBlank() && operation.isNotBlank()) { "Invalid offline mutation" }
@@ -82,3 +84,6 @@ enum class ConflictResolution {
     /** 放弃本地写入：移除 mutation，不采用也不重试；调用方按业务决定如何处理缓存。 */
     DISCARD,
 }
+
+/** 新写入超出该账号允许的记录数或 UTF-8 载荷总量，已有记录保持不变。 */
+class QueueCapacityExceeded : IllegalStateException("Offline queue full")

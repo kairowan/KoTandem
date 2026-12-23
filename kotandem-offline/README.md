@@ -1,6 +1,6 @@
 # kotandem-offline
 
-第十二阶段的 KMP 客户端离线能力。全部生产代码位于 `commonMain`，不导入 `java.*`、`javax.*`、`android.*`
+第十二阶段的 KMP 客户端离线能力。通用逻辑位于 `commonMain`，平台文件读写通过 `expect/actual` 提供。通用逻辑不导入 `java.*`、`javax.*`、`android.*`
 或平台包；没有引入 serialization 编译器插件。模块依赖 `kotandem-sync` 的 `Change<T>`、协程、JSON 树和
 Okio。接入口应在应用层选择 `LocalStore`、凭证存储和时钟实现，并在登录/登出或账号切换时按账户隔离数据。
 
@@ -8,7 +8,7 @@ Okio。接入口应在应用层选择 `LocalStore`、凭证存储和时钟实现
 
 | 包 | 职责 |
 |---|---|
-| `io.kotandem.offline.store` | `LocalStore`、`InMemoryLocalStore`、`JsonFileLocalStore`、`SecureCredentialStore` 与内存凭证实现 |
+| `io.kotandem.offline.store` | `LocalStore`、`InMemoryLocalStore`、`JsonFileLocalStore`、`SecureCredentialStore`、事务端口、内存、Apple Keychain 和 Linux Secret Service 实现 |
 | `io.kotandem.offline.cache` | `FetchPolicy`、`OfflineCodec`、`OfflineRepository`、缓存条目和 `OptimisticHandle` |
 | `io.kotandem.offline.queue` | `OfflineMutation`、`MutationResult`、`ConflictResolution` 与持久化 `OfflineWriteQueue` |
 | `io.kotandem.offline.sync` | `OfflineCursorStore` 与按版本应用的 `OfflineSync` |
@@ -17,16 +17,17 @@ Okio。接入口应在应用层选择 `LocalStore`、凭证存储和时钟实现
 
 - `LocalStore` 是按命名空间隔离的字符串/字节 KV 端口，提供 `getString`/`putString`、`getBytes`/`putBytes`、
   `list(namespace, prefix)` 和 `delete`。命名空间和键不能为空白；`list` 返回按字典序升序的键。字符串键与字节键
-  不会互相冒充；字节输入和输出在边界复制。端口声明挂起方法，当前两个实现都用互斥锁串行化实例内并发访问。
+  不会互相冒充；字节输入和输出在边界复制。端口声明挂起方法，内存和 JSON 实现用互斥锁串行化实例内并发访问。
 - `InMemoryLocalStore` 只用于测试或显式选择非持久化会话，不保证跨进程、跨实例共享。
 - `JsonFileLocalStore(path)` 用 Okio `FileSystem.SYSTEM` 把全部命名空间写入一个带格式版本的 JSON 文件，每次修改
   先写同目录的 `.tmp` 文件再原子移动。它不依赖 JVM API，可供桌面和 Native 使用；浏览器等没有文件系统的平台
   不应在运行时构造它。互斥锁只覆盖同一实例：不支持多个进程同时写同一文件，也没有文件锁。文件内容为明文，
   不能保存凭证。实例首次访问时读取文件，损坏或格式不匹配会抛异常而不是悄悄清空数据。
 - `SecureCredentialStore` 是独立于普通 `LocalStore` 的凭证端口，提供 `get`/`put`/`remove`。
-  `InMemorySecureCredentialStore` 是唯一已实现版本，仅用于测试：它明文保存在进程内、重启丢失，**不是安全存储**。
-  Android Keystore、iOS Keychain、桌面钥匙串、Web 安全存储以及 Android/iOS/Desktop 的数据库型 `LocalStore`
-  适配器均未在本模块实现或验证，需要由后续平台适配器提供并分别做真机/平台验收。
+  macOS ARM64 的 `MacKeychainCredentialStore(service, keychainPath = null)` 按服务和账号隔离凭证。默认使用当前用户的默认钥匙串，可指定已有钥匙串的绝对路径。系统拒绝访问时操作失败。见[账号客户端示例](../README.md#macos-钥匙串与离线登录)。
+  `InMemorySecureCredentialStore` 仅用于测试，明文保存在进程内，重启丢失。
+  iOS 提供 `IosKeychainCredentialStore`，Linux 桌面提供 `LinuxSecretStore`。Android 使用可选的 [Room 与 Keystore 适配器](../kotandem-offline-room)。Web 需由宿主提供。
+- `TransactionalLocalStore` 支持在共享实例内事务提交缓存和游标，见[接入与验收](../docs/engineering/offline-operations.md)。
 
 应用层用账户派生独立命名空间：缓存为 `offline.cache:<account>`，写队列为 `offline.queue:<account>`，
 游标为 `offline.cursor:<account>`。命名空间作为完整字符串使用，不按分隔符解析，所以账户或键里含冒号也不会
@@ -73,7 +74,7 @@ JSON 包装中保存 `writtenAt`、`version`、可选 `ttlMillis` 和 `payload`�
 
 `OfflineWriteQueue(store, clock, idGenerator)` 在账户命名空间中保存 `OfflineMutation`。记录包含随机 `id`、
 `account`、`operation`、调用方原文 `payload`、原始 `idempotencyKey`、`createdAt`、`attempts`、`state` 和
-账户内递增 `sequence`。
+账户内递增 `sequence`。可选 `expectedVersion` 用于服务端版本检查。首次尝试前写入 `firstAttemptAt`。默认每账户最多 1024 项且载荷合计不超过 8 MiB，先去重再校验容量，超限抛出 `QueueCapacityExceeded`。
 
 - `enqueue(account, operation, payload, idempotencyKey)` 在提交前持久化并直接保留调用方密钥。同一账户、操作和
   幂等键已有记录时返回原始记录，不覆盖 payload、幂等键或 attempts，也不会创建重复项。空账户、操作或幂等键
@@ -84,6 +85,8 @@ JSON 包装中保存 `writtenAt`、`version`、可选 `ttlMillis` 和 `payload`�
   `attempts + 1` 且状态为 PENDING 的记录落盘。`submit` 返回结果后：Applied 删除记录，Conflict 保存为
   CONFLICT，Retryable 保存为 RETRY，Rejected 保存为 REJECTED。同一轮每个快照项最多提交一次；已知结果后的
   状态持久化使用不可取消上下文完成。
+- `flushInOrder(account, submit)` 适合连续修改同一对象。首个非 Applied 结果持久化后立即停止，已有 CONFLICT
+  或 REJECTED 记录也会阻止后续项越过它。无依赖的写入仍可使用上面的 `flush`。
 - `submit` 抛出取消或普通异常时，当前记录保持 PENDING 且 attempts 已递增，本轮不继续后续项；再次 `flush`
   会使用原幂等键重试。`retry(account, id)` 把 RETRY、CONFLICT 或 REJECTED 恢复为 PENDING（幂等键、payload、
   attempts 和 sequence 不变）；已 PENDING 或不存在返回 `false`。`discard(account, id)` 永久删除任意状态记录。
@@ -110,23 +113,26 @@ JSON 包装中保存 `writtenAt`、`version`、可选 `ttlMillis` 和 `payload`�
 - 非快照必须从已有游标继续：`revision <= cursor` 的重复/过期项被忽略；没有游标抛 `OfflineSyncException`；
   `revision != cursor + 1` 抛 `OfflineSyncGapException`（不推进游标、不写缓存、不跳过缺口）。
 - 每项先比较缓存条目版本：缓存版本不低于传入 revision 时保留较新缓存值，只推进游标；否则写穿缓存后保存游标。
-  每条变更在缓存写完成后才保存游标。整批变更不是事务，后续变更失败时此前已保存的进度保留；重放靠游标和版本
+  共享同一事务存储时，缓存和游标一起提交。其他存储先写缓存再保存游标。整批变更不是事务，后续变更失败时此前已保存的进度保留；重放靠游标和版本
   保持幂等。负 revision 被拒绝。
 - 同一实例内按账户和订阅串行应用，避免并发消费推进同一游标。跨实例同时消费同一订阅需要上层分区或租约；
   `LocalStore` 不提供跨进程事务或 CAS。
+
+[桌面客户端的资料示例](../README.md#离线资料与写队列)将 `OfflineRepository`、`flushInOrder` 和
+`OfflineSync` 接入实际 RPC 和单订阅 WebSocket。重新连接前比对缓存版本与持久化游标，普通 RPC 不推测服务端版本。
 
 ## 验证范围
 
 本次实测环境为 macOS ARM64 + JVM 17。已执行：
 
-- `./gradlew -PkoTarget=jvm checkStandards :kotandem-offline:jvmTest`：规范检查通过；5 个测试类、31 个用例
+- `./gradlew -PkoTarget=jvm checkStandards :kotandem-offline:jvmTest`：规范检查通过；单元测试
   通过，覆盖所有策略与回退、编码、TTL/版本、账户/键/策略隔离、并发写、存储重启、队列持久化/取消/重试/
   幂等键/冲突、乐观提交与回滚、游标和增量去重。
 - `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./gradlew -PkoTarget=macosArm64 :kotandem-offline:macosArm64Test`：
-  5 个测试类、31 个用例全部通过，验证 Okio Native 文件存储与 commonTest。
+  原生测试通过，覆盖 commonTest、Okio Native 文件和临时钥匙串的读写、覆盖、隔离与移除。
 - `./gradlew -PkoTarget=js :kotandem-offline:compileKotlinJs :kotandem-offline:compileTestKotlinJs`：main 与
   commonTest 均通过编译；JS 运行时没有可用的文件系统实现。
 
-未验证范围：iOS 真机、Android、浏览器运行时、真实生产服务端与数据库适配器、平台安全存储、跨进程同时访问
+Android API 35 模拟器已验证 Room 和 Keystore。仍需验证 iOS 真机、Android 真机、Linux Secret Service、浏览器运行时、生产服务端、跨进程同时访问
 `JsonFileLocalStore`、后台调度和省电生命周期。JS 编译只证明 commonMain 在该目标可编译，浏览器没有可用的
 `FileSystem.SYSTEM` 持久文件存储。未进行多实例同时写同一游标、同一缓存键的分布式一致性验收。

@@ -25,6 +25,31 @@ class BackendConfigTest {
     }
 
     @Test
+    fun driverSelectionIsOfflineAndRejectsMixedConnectionFields() {
+        val sqlite = arrayOf("PG_DRIVER" to "sqlite", "PG_DATABASE" to "/private-marker/local.db")
+        val embedded = load("TOKEN" to token, *sqlite)
+        assertEquals(BackendDriver.SQLITE, embedded.database.driver)
+        assertEquals(1, embedded.database.pool.poolSize)
+        assertFalse("private-marker" in embedded.summary(emptyList()))
+        assertFailsWith<InvalidSetting> { load("TOKEN" to token, *sqlite, "PG_HOST" to "localhost") }
+        assertFailsWith<InvalidSetting> { load("TOKEN" to token, *sqlite, "POSTGRES" to "private-marker") }
+        assertFailsWith<InvalidSetting> { load("TOKEN" to token, *sqlite, "PG_DATABASE" to ":memory:") }
+        val mysql = arrayOf(
+            "ENV" to "production", "PG_DRIVER" to "mysql", "PG_DATABASE" to "sample_db",
+            "PG_HOST" to "127.0.0.1", "PG_USERNAME" to "private-marker", "PG_PASSWORD" to "private-marker",
+        )
+        val remote = load(*mysql)
+        assertTrue(remote.accounts)
+        assertEquals(BackendDriver.MYSQL, remote.database.driver)
+        assertEquals(3306, remote.database.port)
+        assertFalse("private-marker" in remote.summary(emptyList()))
+        assertFailsWith<InvalidSetting> { load(*mysql, "PG_PORT" to "0") }
+        assertFailsWith<InvalidSetting> { load(*mysql, "PG_DATABASE" to "bad.name") }
+        assertFailsWith<InvalidSetting> { load(*mysql, "PG_USERNAME" to "") }
+        assertFailsWith<InvalidSetting> { load(*mysql, "PG_DRIVER" to "unknown") }
+    }
+
+    @Test
     fun otlpIsDisabledByDefaultAndDoesNotLeakEndpointIntoSummary() {
         assertNull(load("TOKEN" to token).otlp)
         val config = load("TOKEN" to token, "OTLP_ENDPOINT" to "http://127.0.0.1:4318")
@@ -32,6 +57,24 @@ class BackendConfigTest {
         val summary = config.summary(emptyList())
         assertTrue(""""otlp":true""" in summary)
         assertFalse("127.0.0.1" in summary)
+    }
+
+    @Test
+    fun reloadAcceptsOnlyValidatedOtlpEndpointChanges() {
+        val common = mapOf("TOKEN" to token, "OTLP_RELOAD_INTERVAL_MS" to "100")
+        val config = load(*common.toList().toTypedArray(), "OTLP_ENDPOINT" to "http://localhost:4318")
+        fun next(endpoint: String, vararg overrides: Pair<String, String>): Configuration {
+            val settings = common + ("OTLP_ENDPOINT" to endpoint) + overrides
+            return Configuration { settings[it.removePrefix("KOTANDEM_")] }
+        }
+        val endpoint = "https://collector.local:4318"
+        assertEquals(endpoint, config.reloadedEndpoint(next(endpoint)))
+        for (bad in listOf("http://", "http://host:0", "https://private@host", "http://host:65536")) {
+            assertEquals("OTLP_ENDPOINT", assertFailsWith<InvalidSetting> { config.reloadedEndpoint(next(bad)) }.key)
+        }
+        val mixed = next(endpoint, "PG_POOL_SIZE" to "8")
+        assertEquals("CONFIG_RESTART_REQUIRED", assertFailsWith<InvalidSetting> { config.reloadedEndpoint(mixed) }.key)
+        assertFailsWith<InvalidSetting> { load("TOKEN" to token, "OTLP_RELOAD_INTERVAL_MS" to "100") }
     }
 
     @Test
@@ -54,6 +97,18 @@ class BackendConfigTest {
         val config = load(*settings)
         assertTrue(config.accounts)
         assertTrue(config.profileCache)
+        assertNull(config.profileInvalidationTopic)
+        val enabled = "REDIS_PROFILE_INVALIDATION" to "true"
+        val active = load(*settings, enabled, "REDIS_DATABASE" to "2")
+        assertEquals("profile.invalidate.private.2", active.profileInvalidationTopic)
+        assertFalse("private" in active.summary(emptyList()))
+        assertFailsWith<InvalidSetting> { load(*settings, enabled, "REDIS_PROFILE_CACHE" to "false") }
+        assertFailsWith<InvalidSetting> { load(*settings, "REDIS_PROFILE_INVALIDATION" to "private") }
+        assertFailsWith<InvalidSetting> { load("TOKEN" to token, enabled) }
+        assertFailsWith<InvalidSetting> {
+            load("TOKEN" to token, enabled, "PG_DRIVER" to "sqlite", "PG_DATABASE" to "demo.db",
+                "REDIS_SOCKET" to "/private.sock", "REDIS_NAMESPACE" to "private")
+        }
         val limitsOnly = load(*settings, "REDIS_PROFILE_CACHE" to "false")
         assertFalse(limitsOnly.profileCache)
         assertTrue(limitsOnly.redis != null)

@@ -2,12 +2,13 @@ package io.kotandem.app.backend.config
 
 import io.kotandem.config.cache.RedisSettings
 import io.kotandem.config.cache.redisFields
-import io.kotandem.config.database.PostgresSettings
 import io.kotandem.config.database.postgresFields
 import io.kotandem.config.monitoring.OtlpSettings
 import io.kotandem.config.monitoring.otlpFields
 import io.kotandem.config.source.ServerSettings
 import io.kotandem.config.source.demoToken
+import io.kotandem.config.source.serverFields
+import io.kotandem.config.source.validHost
 import io.kotandem.core.config.Configuration
 import io.kotandem.core.config.InvalidSetting
 import kotlinx.serialization.json.JsonArray
@@ -16,9 +17,12 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 internal val backendFields = postgresFields + redisFields + otlpFields + mapOf(
+    "datasource.default.pool.reloadIntervalMillis" to "POOL_RELOAD_INTERVAL_MS",
+    "monitoring.otlp.reloadIntervalMillis" to "OTLP_RELOAD_INTERVAL_MS",
     "logging.capacity" to "LOG_CAPACITY",
     "auth.mode" to "AUTH",
     "redis.profileCache" to "REDIS_PROFILE_CACHE",
+    "redis.profileInvalidation" to "REDIS_PROFILE_INVALIDATION",
 )
 
 /**
@@ -26,17 +30,28 @@ internal val backendFields = postgresFields + redisFields + otlpFields + mapOf(
  * Class Name: BackendConfig
  * Description: 在创建资源前冻结后端配置并校验认证、数据库与缓存组合，禁止输出凭证。
  */
-internal class BackendConfig(source: Configuration, val server: ServerSettings) {
+internal class BackendConfig(private val source: Configuration, val server: ServerSettings) {
     val environment = source.environment
     val port = server.port
-    val datasource = PostgresSettings(source)
-    val postgres = datasource.connection
+    val database = BackendDatabase(source)
+    private val datasource = database.pool
+    val postgres = database.postgres
     val redis = RedisSettings.from(source)
     val otlp = OtlpSettings.from(source)
+    val reloadIntervalMillis = source.integer("OTLP_RELOAD_INTERVAL_MS", 0..3_600_000, 0)
+    val poolReloadMillis = source.integer("POOL_RELOAD_INTERVAL_MS", 0..3_600_000, 0)
     val profileCache = when (source["REDIS_PROFILE_CACHE"]) {
         null, "true" -> redis != null
         "false" -> false
         else -> throw InvalidSetting("REDIS_PROFILE_CACHE")
+    }
+    val profileInvalidationTopic = when (source["REDIS_PROFILE_INVALIDATION"]) {
+        null, "false" -> null
+        "true" -> {
+            if (!profileCache || redis == null || postgres == null) throw InvalidSetting("REDIS_PROFILE_INVALIDATION")
+            "profile.invalidate.${redis.namespace}.${redis.database}"
+        }
+        else -> throw InvalidSetting("REDIS_PROFILE_INVALIDATION")
     }
     val logCapacity = source.integer("LOG_CAPACITY", 1..65536, 256)
     private val mode = source["AUTH"] ?: if (environment == "production") "accounts" else "demo"
@@ -45,9 +60,40 @@ internal class BackendConfig(source: Configuration, val server: ServerSettings) 
     val token = if (accounts) null else source.demoToken(server)
 
     init {
+        if (poolReloadMillis > 0 && (database.driver == BackendDriver.MEMORY ||
+                reloadIntervalMillis != 0 && reloadIntervalMillis != poolReloadMillis)
+        ) throw InvalidSetting("POOL_RELOAD_INTERVAL_MS")
+        if (reloadIntervalMillis > 0) {
+            val endpoint = otlp?.endpoint ?: throw InvalidSetting("OTLP_ENDPOINT")
+            val authority = endpoint.substringAfter("://").removeSuffix("/")
+            val port = authority.substringAfter(':', "80")
+            if (!validHost(authority.substringBefore(':')) || !port.matches(Regex("[0-9]{1,5}")) ||
+                port.toInt() !in 1..65535) throw InvalidSetting("OTLP_ENDPOINT")
+        }
         if (mode !in setOf("accounts", "demo")) throw InvalidSetting("AUTH")
         if (accounts && source["TOKEN"] != null) throw InvalidSetting("TOKEN")
-        if ((accounts || redis != null) && postgres == null) throw InvalidSetting("POSTGRES")
+        if ((accounts || redis != null) && database.driver == BackendDriver.MEMORY) throw InvalidSetting("POSTGRES")
+    }
+
+    /** 每次只替换一个资源，禁止半应用含多种变化的配置。 */
+    fun reloadPool(next: Configuration): BackendConfig? {
+        if (poolReloadMillis == 0) return null
+        val allowed = setOf(
+            "PG_POOL_SIZE", "PG_ACQUIRE_TIMEOUT_MS", "PG_IDLE_TIMEOUT_MS",
+            "PG_MAX_LIFETIME_MS", "PG_TRANSACTION_TIMEOUT_MS",
+        )
+        val changed = (serverFields.values + backendFields.values).filter { source[it] != next[it] }
+        if (changed.none { it in allowed } && reloadIntervalMillis > 0) return null
+        if (next.environment != environment || changed.any { it !in allowed }) throw InvalidSetting("CONFIG_RESTART_REQUIRED")
+        return BackendConfig(next, server)
+    }
+
+    /** 热更新仅接受 OTLP 目标变化，静态设置与环境必须和启动时一致。 */
+    fun reloadedEndpoint(next: Configuration): String {
+        if (next.environment != environment ||
+            (serverFields.values + backendFields.values).any { it != "OTLP_ENDPOINT" && source[it] != next[it] }
+        ) throw InvalidSetting("CONFIG_RESTART_REQUIRED")
+        return BackendConfig(next, server).otlp?.endpoint ?: throw InvalidSetting("OTLP_ENDPOINT")
     }
 
     /** 只展示静态检查通过的非敏感字段，不连接数据库或加载驱动。 */
@@ -56,10 +102,13 @@ internal class BackendConfig(source: Configuration, val server: ServerSettings) 
         put("environment", environment)
         put("port", port)
         put("auth", mode)
+        put("driver", database.driver.name.lowercase())
         put("postgres", postgres != null)
         put("redis", redis != null)
         put("otlp", otlp != null)
+        put("otlp_reload_interval_ms", reloadIntervalMillis)
         put("profile_cache", profileCache)
+        put("profile_invalidation", profileInvalidationTopic != null)
         put("max_request_bytes", server.maxRequestBytes)
         put("max_requests", server.maxRequests)
         put("max_pending_requests", server.maxPendingRequests)

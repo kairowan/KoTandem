@@ -3,6 +3,7 @@ package io.kotandem.feature.user.service.usecase
 import io.kotandem.contract.error.RpcError
 import io.kotandem.contract.error.RpcFailure
 import io.kotandem.feature.user.contract.api.UserApi
+import io.kotandem.feature.user.contract.dto.ProfileSnapshot
 import io.kotandem.feature.user.contract.dto.UserDto
 import io.kotandem.feature.user.contract.request.UpdateUserRequest
 import io.kotandem.feature.user.service.repository.UserRepository
@@ -32,12 +33,24 @@ class UserService(private val subject: String, private val users: UserRepository
         return users.find(id) ?: throw RpcFailure(RpcError.NOT_FOUND)
     }
 
-    override suspend fun updateUser(id: String, request: UpdateUserRequest): UserDto {
+    override suspend fun snapshotUser(id: String): ProfileSnapshot {
+        val snapshot = nextUser(id, null) ?: throw RpcFailure(RpcError.NOT_FOUND)
+        return ProfileSnapshot(snapshot.value, snapshot.revision)
+    }
+
+    override suspend fun updateUser(id: String, request: UpdateUserRequest): UserDto =
+        rename(id, request, null)
+
+    override suspend fun updateVersioned(id: String, request: UpdateUserRequest, expectedVersion: Long): UserDto =
+        rename(id, request, expectedVersion)
+
+    private suspend fun rename(id: String, request: UpdateUserRequest, expectedVersion: Long?): UserDto {
         authorize(id)
         val username = request.username
         if (username.length !in 1..40 || username != username.trim() || username.any { it.isISOControl() }) {
             throw RpcFailure(RpcError.INVALID_REQUEST)
         }
-        return users.rename(id, username) ?: throw RpcFailure(RpcError.NOT_FOUND)
+        if ((expectedVersion ?: 0) < 0) throw RpcFailure(RpcError.INVALID_REQUEST)
+        return users.rename(id, username, expectedVersion) ?: throw RpcFailure(RpcError.NOT_FOUND)
     }
 }

@@ -7,6 +7,8 @@ kotandem:
     mode: accounts
   datasource:
     default:
+      # MySQL 使用 mysql、实际库名和端口（通常为 3306）。
+      # SQLite 使用 sqlite，database 填本地文件路径，移除 host、port、username 和 password。
       driver: postgresql
       host: 127.0.0.1
       port: 5432
@@ -29,6 +31,8 @@ kotandem:
     enabled: false
     # 启用 Redis 后，可设为 false 只共享账号限流。
     profileCache: true
+    # 仅 PostgreSQL 共享资料缓存，先应用至 010_inbox.sql。
+    profileInvalidation: false
     transport: tcp
     host: 127.0.0.1
     port: 6379

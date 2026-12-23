@@ -1,6 +1,7 @@
 package io.kotandem.offline.cache
 
 import io.kotandem.offline.store.LocalStore
+import io.kotandem.offline.store.TransactionalLocalStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -246,23 +247,27 @@ class OfflineRepository<T>(
         true
     }
 
-    internal suspend fun writeIfVersionOlder(
+    /** 先获取仓储锁，再进入存储事务，与普通读写保持相同的锁顺序。 */
+    internal suspend fun commitChange(
         account: String,
         key: String,
         value: T,
         version: Long,
-    ): Boolean {
-        requireCacheIdentity(account, key)
-        require(version >= 0) { "Invalid cache version" }
-        return mutex.withLock {
+        snapshot: Boolean,
+        cursorStore: LocalStore,
+        saveCursor: suspend () -> Unit,
+    ) = mutex.withLock {
+        suspend fun commit() {
             val namespace = cacheNamespace(account)
-            val current = store.getString(namespace, key)?.let { decodeValidLocked(account, key, it) }
-            if (current != null && current.version >= version) return@withLock false
-            val entry = OfflineCacheEntry(value, clock(), version, defaultTtlMillis)
-            val raw = encodeCacheEntry(entry, codec)
-            store.putString(namespace, key, raw)
-            true
+            val current = if (snapshot) null else store.getString(namespace, key)?.let { decodeValidLocked(account, key, it) }
+            if (current == null || current.version < version) {
+                val entry = OfflineCacheEntry(value, clock(), version, defaultTtlMillis)
+                store.putString(namespace, key, encodeCacheEntry(entry, codec))
+            }
+            saveCursor()
         }
+        if (store is TransactionalLocalStore && store === cursorStore) store.transaction { commit() }
+        else commit()
     }
 
     private suspend fun fetchAndStore(account: String, key: String, fetch: suspend () -> T?): T? {

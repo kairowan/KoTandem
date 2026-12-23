@@ -145,12 +145,13 @@ def verify_shared(target, info, sql):
             assert response.status == expected, (method, response.status, expected)
             result = json.loads(response.read())
             if expected != 200:
-                assert result == {"code": {401: "unauthenticated", 403: "forbidden", 429: "rate_limited",
+                assert result == {"code": {400: "invalid_request", 401: "unauthenticated", 403: "forbidden", 429: "rate_limited",
                                            503: "service_unavailable"}[expected]}
             return result
         finally:
             conn.close()
 
+    verify_profile_invalidation(target, info, sql, rpc)
     with isolated_redis() as (path, command, server):
         hidden.append(path)
         options = dict(postgres=info, redis=(path, "shared"), sensitive=hidden)
@@ -211,3 +212,101 @@ def verify_shared(target, info, sql):
     assert any(e["cache_failures_total"] >= 2 for e in logs[1])
     assert any(e["cache_misses_total"] >= 1 for e in logs[0])
     print("Shared cache, committed version lookup, cross-instance limits and Redis outage passed")
+
+
+def verify_profile_invalidation(target, info, sql, rpc):
+    """Exercise rollback, delayed DEL, two competing relays and a replay after restart."""
+    token = secrets.token_hex(32)
+    user = {"id": "10001"}
+    body = dict(user, request={"username": "relay-private"})
+    idempotency = secrets.token_hex(16)
+    topic = "profile.invalidate.relay.0"
+    pending = f"FROM kotandem.outbox_messages WHERE topic = '{topic}'"
+    receipts = f"FROM kotandem.inbox_messages WHERE consumer = '{topic}'"
+
+    def scalar(query):
+        return sql("-Atc", query).strip()
+
+    def wait_for(query, value):
+        until = time.monotonic() + 8
+        while scalar(query) != value:
+            assert time.monotonic() < until, "Profile relay did not reach expected state"
+            time.sleep(0.05)
+
+    with isolated_redis() as (path, command, _):
+        options = dict(postgres=info, redis=(path, "relay"), sensitive=[path, idempotency, "relay-private"],
+                       settings={"KOTANDEM_REDIS_PROFILE_INVALIDATION": "true"})
+        with running_backend(target, token, **options) as left, running_backend(target, token, **options) as right:
+            before = rpc(right, "user.get", user, token)
+            old = command("KEYS", "kotandem:relay:v1:cache:profile:*")
+            assert old and command("EXISTS", old) == "1"
+            # Reject enqueue after UPDATE. Business data, revision and the idempotency record must all roll back.
+            sql("-c", f"ALTER TABLE kotandem.outbox_messages ADD CONSTRAINT reject_enqueue CHECK (topic <> '{topic}')")
+            rpc(left, "user.update", body, token, 400, idempotency)
+            assert rpc(right, "user.get", user, token) == before
+            assert command("KEYS", "kotandem:relay:v1:cache:profile:*") == old
+            assert scalar("SELECT count(*) " + pending) == "0"
+            sql("-c", "ALTER TABLE kotandem.outbox_messages DROP CONSTRAINT reject_enqueue")
+            sql("-c", "INSERT INTO kotandem.outbox_messages (id, topic, payload) "
+                      "VALUES ('foreign', 'profile.invalidate.other.0', 'private')")
+            # Only DEL fails. The peer must read the new version while the old key is still present.
+            assert command("ACL", "SETUSER", "default", "-del") == "OK"
+            updated = rpc(left, "user.update", body, token, 200, idempotency)
+            assert updated["username"] == "relay-private"
+            assert rpc(right, "user.update", body, token, 200, idempotency) == updated
+            assert rpc(right, "user.get", user, token) == updated
+            wait_for("SELECT count(*) " + pending + " AND attempts > 0", "1")
+            assert scalar("SELECT payload " + pending) == old.split(":cache:", 1)[1]
+            assert scalar("SELECT count(*) " + receipts) == "0"
+            assert command("EXISTS", old) == "1"
+            assert command("ACL", "SETUSER", "default", "+del") == "OK"
+            wait_for("SELECT count(*) " + pending, "0")
+            assert scalar("SELECT count(*) " + receipts) == "1"
+            assert command("EXISTS", old) == "0"
+            current = command("KEYS", "kotandem:relay:v1:cache:profile:*")
+            assert json.loads(command("GET", current)) == updated
+            assert scalar("SELECT version FROM kotandem.outbox_messages WHERE id = 'foreign'") == "0"
+        # Simulate a lost acknowledgement. A second DEL would remove this late, stale cache fill.
+        command("SET", old, "late-fill", "EX", "30")
+        sql("-c", f"INSERT INTO kotandem.outbox_messages (id, topic, payload) "
+                  f"SELECT message_id, consumer, '{old.split(':cache:', 1)[1]}' " + receipts)
+        with running_backend(target, token, **options) as restarted, running_backend(target, token, **options) as peer:
+            wait_for("SELECT count(*) " + pending, "0")
+            assert command("GET", old) == "late-fill"
+            assert rpc(restarted, "user.get", user, token) == updated
+
+            def redis_gets():
+                stats = command("INFO", "commandstats").splitlines()
+                return int(next(line for line in stats if line.startswith("cmdstat_get:")).split("=")[1].split(",")[0])
+
+            def read_both():
+                for port in (restarted, peer):
+                    assert rpc(port, "user.get", user, token) == updated
+
+            read_both()
+            hits = redis_gets()
+            read_both()
+            assert redis_gets() == hits
+            channel = "kotandem:relay:v1:invalidate"
+            deadline = time.monotonic() + 4
+            while command("PUBSUB", "NUMSUB", channel).splitlines()[-1] != "2":
+                assert time.monotonic() < deadline, "Both instances must subscribe"
+                time.sleep(0.05)
+            # Expire the current key without changing the DB version so both L1 evictions are observable.
+            assert command("ACL", "SETUSER", "default", "-publish") == "OK"
+            sql("-c", "INSERT INTO kotandem.outbox_messages (id, topic, payload) "
+                      f"SELECT 'flush', '{topic}', 'profile:' || id || ':' || revision || ':' || xmin::text "
+                      "FROM kotandem.users WHERE id='10001'")
+            wait_for("SELECT count(*) " + pending + " AND attempts > 0", "1")
+            assert command("EXISTS", current) == "0"
+            read_both()
+            assert redis_gets() == hits
+            assert command("ACL", "SETUSER", "default", "+publish") == "OK"
+            wait_for("SELECT count(*) " + pending, "0")
+            deadline = time.monotonic() + 3
+            while redis_gets() < hits + 2:
+                assert time.monotonic() < deadline, "Invalidation must reach both local caches"
+                read_both()
+                time.sleep(0.05)
+            assert scalar("SELECT count(*) " + receipts) == "2"
+    print("Profile rollback, DEL and PUBLISH retry, persistent inbox replay and both local evictions passed")

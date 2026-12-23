@@ -24,8 +24,10 @@ internal fun encodeMutation(mutation: OfflineMutation): String = buildJsonObject
     put("payload", mutation.payload)
     put("idempotencyKey", mutation.idempotencyKey)
     put("createdAt", mutation.createdAt)
+    mutation.firstAttemptAt?.let { put("firstAttemptAt", it) }
     put("attempts", mutation.attempts)
     put("state", mutation.state.name)
+    mutation.expectedVersion?.let { put("expectedVersion", it) }
     put("sequence", mutation.sequence)
 }.toString()
 
@@ -46,7 +48,13 @@ internal fun decodeMutation(raw: String): OfflineMutation {
         idempotencyKey = root.requireString("idempotencyKey"),
         createdAt = root.requireLong("createdAt"),
         attempts = attempts.toInt(),
+        firstAttemptAt = when {
+            "firstAttemptAt" in root -> root.requireLong("firstAttemptAt")
+            attempts > 0 -> root.requireLong("createdAt") // 旧记录没有首次提交时间，保守处理。
+            else -> null
+        },
         state = state,
+        expectedVersion = if ("expectedVersion" in root) root.requireLong("expectedVersion") else null,
         sequence = root.requireLong("sequence"),
     )
 }

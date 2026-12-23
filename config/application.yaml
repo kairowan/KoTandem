@@ -20,6 +20,8 @@ kotandem:
   #   otlp:
   #     endpoint: http://127.0.0.1:4318
   #     intervalMillis: 15000
+  #     # 设为正整数时按毫秒轮询，仅允许切换 endpoint。默认 0 表示关闭。
+  #     reloadIntervalMillis: 0
   #     queueCapacity: 8
   #     maxAttempts: 3
   #     retryBackoffMillis: 250
@@ -35,6 +37,8 @@ kotandem:
       transaction:
         timeoutMillis: 0
       pool:
+        # 持久化模式可单独启用池参数轮询。与 OTLP 同时启用时，两处间隔需一致。
+        # reloadIntervalMillis: 1000
         maximumSize: 4
         acquireTimeoutMillis: 5000
         idleTimeoutMillis: 600000

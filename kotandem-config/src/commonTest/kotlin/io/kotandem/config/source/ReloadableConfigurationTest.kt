@@ -18,6 +18,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 /**
@@ -213,6 +215,59 @@ class ReloadableConfigurationTest {
     }
 
     @Test
+    fun pollingReloadsOnIntervalContinuesAfterFailureAndStopsWhenCancelled() = runTest {
+        val files = mutableMapOf("app.yaml" to validYaml(8101))
+        val reloadable = reloadable(files)
+        val seen = mutableListOf<Long>()
+        val failures = mutableListOf<String>()
+        val job = reloadable.startPolling(
+            backgroundScope, intervalMillis = 100, onFailure = { failures += it.key },
+        ) { seen += it.revision }
+        runCurrent()
+        assertTrue(seen.isEmpty())
+        assertEquals(1, reloadable.snapshot.revision)
+
+        files["app.yaml"] = validYaml(8102)
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(2, reloadable.snapshot.revision)
+        assertEquals(listOf(2L), seen)
+
+        files["app.yaml"] = "kotandem: {server: {port: not-a-number}}"
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(listOf("PORT"), failures)
+        assertEquals(2, reloadable.snapshot.revision)
+
+        files["app.yaml"] = validYaml(8103)
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(3, reloadable.snapshot.revision)
+        assertEquals(listOf(2L, 3L), seen)
+
+        job.cancelAndJoin()
+        files["app.yaml"] = validYaml(8104)
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(3, reloadable.snapshot.revision)
+    }
+
+    @Test
+    fun pollingOnlyReportsDeclaredFieldsAndKnownFailureCodes() = runTest {
+        val files = mutableMapOf("app.yaml" to validYaml(8101))
+        val source = reloadable(files)
+        val failures = mutableListOf<String>()
+        val job = source.startPolling(backgroundScope, 100, onFailure = { failures += it.key }) {
+            throw InvalidSetting("PRIVATE_TOKEN_VALUE")
+        }
+        files["app.yaml"] = validYaml(8102)
+        advanceTimeBy(201)
+        job.cancelAndJoin()
+        assertEquals(listOf("CONFIG"), failures)
+        assertEquals(1, source.snapshot.revision)
+    }
+
+    @Test
     fun environmentProfilesAreReevaluatedWithoutMutatingExistingSettings() = runTest {
         val files = mutableMapOf(
             "app.yaml" to "kotandem: {application: {environment: development}, server: {port: 8101}}",
@@ -261,6 +316,10 @@ class ReloadableConfigurationTest {
         )
         assertEquals(1, reloadable.snapshot.revision)
         assertTrue(reloadable.snapshot.values.isEmpty())
+        files["config/application.yaml"] = validYaml(8101)
+        assertTrue(reloadable.tryReload { error("Not applied") } is ConfigurationReloadResult.Failed)
+        files.clear()
+        assertEquals(ConfigurationReloadResult.Unchanged(1), reloadable.tryReload())
         files["config/application.yaml"] = validYaml(8101)
         assertTrue(reloadable.tryReload() is ConfigurationReloadResult.Updated)
         assertEquals(2, reloadable.snapshot.revision)

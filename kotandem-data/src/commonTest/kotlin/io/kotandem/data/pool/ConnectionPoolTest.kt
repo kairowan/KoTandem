@@ -60,6 +60,28 @@ class ConnectionPoolTest {
     }
 
     @Test
+    fun reloadPinsNestedTransactionsAndClosesRejectedCandidate() = runTest {
+        fun pool() = ConnectionPool(1, StandardTestDispatcher(testScheduler)) { open() }
+        val initial = pool()
+        val database = ReloadableDatabase(initial) { error("Unexpected cleanup failure") }
+        assertFailsWith<IllegalArgumentException> { database.replace(initial) {} }
+        database.transaction {
+            val outer = this
+            database.replace(pool()) { it.transaction { query("probe") } }
+            database.transaction { assertSame(outer, this) }
+            assertEquals(0, events.count { it == "close" })
+        }
+        assertEquals(1, events.count { it == "close" })
+        assertFailsWith<IllegalStateException> {
+            database.replace(pool()) { it.transaction { query("probe") }; error("schema") }
+        }
+        assertEquals(2, events.count { it == "close" })
+        database.transaction { query("still active") }
+        database.close()
+        assertEquals(3, events.count { it == "close" })
+    }
+
+    @Test
     fun transactionSessionsExpireAndIdleConnectionClosesOnce() = runTest {
         val pool = ConnectionPool(1, StandardTestDispatcher(testScheduler)) { open() }
         val escaped = pool.transaction { this }

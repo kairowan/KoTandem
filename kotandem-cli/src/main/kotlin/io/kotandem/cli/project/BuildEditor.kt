@@ -10,12 +10,21 @@ internal fun kotandemBlock(text: String): Pair<Int, Int> {
     return open to matchingDelimiter(text, open)
 }
 
-/** 找到为指定模块登记的 assembly(...) 块；未找到时返回 null。 */
+/** 找到为指定模块登记的 assembly(...) 块；支持 project(":module") 与 findProject(":module") 绑定变量。 */
 internal fun assemblyBlock(text: String, module: String): Pair<Int, Int>? {
-    val pattern = Regex("\\bassembly\\s*\\(\\s*project\\s*\\(\\s*\":?${Regex.escape(module)}\"\\s*\\)")
-    val match = pattern.find(text) ?: return null
+    val direct = Regex("\\bassembly\\s*\\(\\s*project\\s*\\(\\s*\":?${Regex.escape(module)}\"\\s*\\)")
+    val indirect = Regex("\\bassembly\\s*\\(\\s*${Regex.escape(module)}\\s*,")
+    val match = direct.find(text) ?: indirect.find(text) ?: return null
     val open = text.indexOf('{', match.range.last + 1)
     if (open < 0) throw CliRuntimeException("Cannot find the assembly block for :$module")
+    return open to matchingDelimiter(text, open)
+}
+
+/** 找到根构建中针对指定模块的 findProject(":module")?.let { ... } 块；未找到返回 null。 */
+internal fun findServerLetBlock(text: String, module: String): Pair<Int, Int>? {
+    val pattern = Regex("\\bfindProject\\s*\\(\\s*\":${Regex.escape(module)}\"\\s*\\)\\s*\\?\\.let\\s*\\{")
+    val match = pattern.find(text) ?: return null
+    val open = text.indexOf('{', match.range.first)
     return open to matchingDelimiter(text, open)
 }
 
@@ -66,9 +75,12 @@ internal fun dataRegistrations(text: String, kind: String): List<Pair<String?, S
         val call = text.substring(open + 1, close)
         val literals = Regex("\"([^\"\\n]+)\"").findAll(call).map { it.groupValues[1] }.toList()
         val packageName = literals.lastOrNull { validPackage(it) } ?: continue
-        val module = literals.firstOrNull { it.startsWith(":") && it.drop(1).matches(Regex("[A-Za-z0-9_-]+")) }
+        val literalModule = literals.firstOrNull { it.startsWith(":") && it.drop(1).matches(Regex("[A-Za-z0-9_-]+")) }
             ?.drop(1)
-        result.add(module to packageName)
+        val variableModule = if (literalModule == null) {
+            Regex("^\\s*([a-z][a-z0-9_-]*)\\s*,").find(call)?.groupValues?.get(1)
+        } else null
+        result.add((literalModule ?: variableModule) to packageName)
     }
     return result
 }
@@ -90,4 +102,19 @@ internal fun insertDataDependency(text: String, module: String, version: String)
     val line = "${indent}if (role == \"$module\") implementation(\"io.kotandem:kotandem-data:$version\")"
     val end = anchor.range.last + 1
     return text.substring(0, end) + "\n" + line + text.substring(end)
+}
+
+/** 在分模块构建脚本的 commonMain 依赖块中加入 kotandem-data，已有依赖时由调用方跳过。 */
+internal fun insertModuleDataDependency(text: String, version: String): String {
+    val anchors = Regex("(?m)^([ \\t]*)implementation\\(libs\\.coroutines\\)[ \\t]*$").findAll(text).toList()
+    if (anchors.size != 1) {
+        throw CliRuntimeException(
+            "Cannot locate commonMain dependency line in module build; add io.kotandem:kotandem-data:$version manually"
+        )
+    }
+    val anchor = anchors.single()
+    val indent = anchor.groupValues[1]
+    val notation = if ("kotandem-bom" in text) "\"io.kotandem:kotandem-data\"" else "\"io.kotandem:kotandem-data:$version\""
+    val line = "${indent}implementation($notation)\n"
+    return text.substring(0, anchor.range.first) + line + text.substring(anchor.range.first)
 }

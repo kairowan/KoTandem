@@ -42,17 +42,18 @@ def verify_migrations(target, info, sql, directory):
         assert result.returncode == code, (result.stdout, result.stderr)
         return json.loads(result.stdout)
 
-    assert run("--migration-status") == {"event": "migration.status", "version": 0, "applied": 0, "pending": 9}
+    assert run("--migration-status") == {"event": "migration.status", "version": 0, "applied": 0, "pending": 11}
     assert sql("-Atc", "SELECT to_regnamespace('kotandem') IS NULL").strip() == "t"
     with ThreadPoolExecutor(2) as workers:
         results = list(workers.map(run, ["--migrate", "--migrate"]))
-    assert sorted(item["applied"] for item in results) == [0, 9]
-    assert all(item["event"] == "migration.complete" and item["version"] == 9 for item in results)
+    assert sorted(item["applied"] for item in results) == [0, 11]
+    assert all(item["event"] == "migration.complete" and item["version"] == 11 for item in results)
     assert run("--migration-status")["pending"] == 0
     sql("-c", "UPDATE kotandem.users SET username = 'Preserved' WHERE id = '10001'")
     assert run("--migrate")["applied"] == 0
     assert sql("-Atc", "SELECT username FROM kotandem.user_updates").strip() == "Preserved"
-    assert sql("-Atc", "SELECT count(*) FROM kotandem.kotandem_migrations").strip() == "9"
+    assert sql("-Atc", "SELECT count(*) FROM kotandem.kotandem_migrations").strip() == "11"
+    assert sql("-Atc", "SELECT count(*) FROM kotandem.inbox_messages").strip() == "0"
     assert sql("-Atc", "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'kotandem' "
                        "AND table_name = 'outbox_messages' AND column_name IN ('lease_id', 'version')").strip() == "2"
     sql("-c", "ALTER TABLE kotandem.users ALTER COLUMN username DROP NOT NULL")
@@ -100,6 +101,20 @@ def verify(target, env, info, sql):
     assert metrics[-1]["pool_retired_total"] >= 1 and metrics[-1]["pool_opened_total"] >= 2
     assert metrics[-1]["sql_total"] > metrics[0]["sql_total"] > 0
     sql("-f", ROOT / "samples/backend/sql/003_user_updates.sql")
+    sql("-f", ROOT / "samples/backend/sql/007_outbox.sql")
+    sql("-f", ROOT / "samples/backend/sql/008_outbox_leases.sql")
+    # Enabling the relay on an old schema must fail before opening the HTTP port or touching Redis.
+    partial = subprocess.run(
+        [binary("backend", target), "0"],
+        env=dict(process_env(token), KOTANDEM_POSTGRES=info, KOTANDEM_REDIS_SOCKET="/missing",
+                 KOTANDEM_REDIS_NAMESPACE="test", KOTANDEM_REDIS_PROFILE_INVALIDATION="true"),
+        text=True, capture_output=True, timeout=8,
+    )
+    assert partial.returncode == 2 and "server.ready" not in partial.stdout
+    assert '"key":"REDIS_PROFILE_INVALIDATION"' in partial.stdout
+    assert all(value not in partial.stdout + partial.stderr for value in (token, info, "/missing"))
+    sql("-f", ROOT / "samples/backend/sql/010_inbox.sql")
+    sql("-f", ROOT / "samples/backend/sql/011_message_archive.sql")
     tests = ROOT / "kotandem-data-postgres/build/integration/bin" / target / "debugTest/test.kexe"
     result = subprocess.run([tests], env=dict(env, KOTANDEM_TEST_POSTGRES=info),
                             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=35)
@@ -258,8 +273,6 @@ def main(target, sync=False, redis=False):
         sql("-f", ROOT / "samples/backend/sql/005_user_update_partitions.sql")
         sql("-f", ROOT / "samples/backend/sql/006_idempotency.sql")
         sql("-f", ROOT / "samples/backend/sql/009_idempotency_tenant.sql")
-        sql("-f", ROOT / "samples/backend/sql/007_outbox.sql")
-        sql("-f", ROOT / "samples/backend/sql/008_outbox_leases.sql")
         if sync:
             verify_cluster(target, info, sql)
             verify_reconnect(target)

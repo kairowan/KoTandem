@@ -1,6 +1,8 @@
 package io.kotandem.feature.user.service.repository
 
 import io.kotandem.feature.user.contract.dto.UserDto
+import io.kotandem.contract.error.RpcError
+import io.kotandem.contract.error.RpcFailure
 import io.kotandem.sync.subscription.Change
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -14,7 +16,12 @@ interface UserRepository {
     suspend fun next(id: String, after: Long?): Change<UserDto>?
 
     /** 在同一临界区内改名并取得更新结果。 */
-    suspend fun rename(id: String, username: String): UserDto?
+    suspend fun rename(id: String, username: String, expectedVersion: Long? = null): UserDto?
+}
+
+/** 必须在持有写锁期间比较预期版本。旧客户端省略版本时沿用原行为。 */
+fun checkProfileVersion(expected: Long?, current: Long) {
+    if (expected != null && expected != current) throw RpcFailure(RpcError.CONFLICT)
 }
 
 /** 在应用生命周期内保存用户快照，以互斥锁隔离并发读写。 */
@@ -38,9 +45,10 @@ class InMemoryUsers(initial: List<UserDto>) : UserRepository {
         latest.copy(snapshot = true)
     }
 
-    override suspend fun rename(id: String, username: String): UserDto? = mutex.withLock {
+    override suspend fun rename(id: String, username: String, expectedVersion: Long?): UserDto? = mutex.withLock {
         val history = users[id] ?: return@withLock null
         val current = history.last()
+        checkProfileVersion(expectedVersion, current.revision)
         val updated = current.value.copy(username = username)
         history.addLast(Change(current.revision + 1, updated))
         if (history.size > 128) history.removeFirst()

@@ -10,6 +10,8 @@ import okio.FileSystem
 import okio.Path
 import okio.buffer
 
+internal expect fun localFileSystem(): FileSystem
+
 /**
  * Project Name: KoTandem
  * Class Name: FileAuditSink
@@ -21,7 +23,7 @@ import okio.buffer
  */
 class FileAuditSink(
     private val path: Path,
-    private val fileSystem: FileSystem = FileSystem.SYSTEM,
+    private val fileSystem: FileSystem = localFileSystem(),
     private val maxFileBytes: Long? = null,
 ) : AuditSink {
     private val mutex = Mutex()

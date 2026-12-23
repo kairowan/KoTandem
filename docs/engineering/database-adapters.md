@@ -47,7 +47,7 @@ try {
 - UPDATE 回读会从 WHERE 中去掉本次 SET 修改的列（例如 `version`、`deleted`），用剩余稳定谓词查询；`CLIENT_FOUND_ROWS` 的受影响行数为零时返回空列元数据，避免把乐观锁失败或已删除行误报为成功。upsert 计数对冲突键回查仍存活的匹配行，逻辑删除保护的冲突不计数。
 - 事务使用 `START TRANSACTION`、`COMMIT`、`ROLLBACK` 和 `SAVEPOINT`，支持 READ COMMITTED、REPEATABLE READ、SERIALIZABLE；`MySqlDialect` 报 `supportsReturning=false`（回读是适配器模拟，不是数据库原生能力），`supportsAdvisoryLock=false`，通知仍不可用。
 - 已在真实本地 **MariaDB 13.1.2** 和 **Oracle MySQL 8.4.13**（127.0.0.1 临时实例）上验证：连接、ANSI_QUOTES、类型化参数、insert / findById / list / updateById / deleteById、insertAll / updateAll / upsertAll、乐观锁、逻辑删除、分页、嵌套保存点、事务回滚、托管时间字段、命名锁迁移与目录校验。MySQL 8.4 上发现目录查询的 `generated` 需要显式引用，已修改查询。
-- MySQL／MariaDB 的 `skip-name-resolve`、认证插件、时区和字符集仍会依部署而异；当前没有 Oracle MySQL 8.4 的持续集成任务，临时实例验收不等同于所有发行版的持续矩阵。`KOTANDEM_MYSQL_TEST` 集合关闭时集成测试跳过；本功能集 Native 测试在设置测试环境变量后全部通过。
+- MySQL／MariaDB 的 `skip-name-resolve`、认证插件、时区和字符集仍会依部署而异；CI 已配置 macOS 上的 MySQL 8.4 示例后端检查。驱动专项测试仍需独立设置环境。`KOTANDEM_MYSQL_TEST` 集合关闭时集成测试跳过；本功能集 Native 测试在设置测试环境变量后全部通过。
 
 ### MySQL 迁移与目录校验
 
@@ -68,6 +68,66 @@ try {
 
 [RepositoryCompatibilitySuite](../../kotandem-test/src/commonMain/kotlin/io/kotandem/test/database/RepositoryCompatibility.kt) 接受任意 `Database` 与隔离表前缀（PostgreSQL 可指定 `public` 等待建 schema），创建 `<prefix>_items` 与 `<prefix>_versioned` 两张临时表并在结束时删除。套件验证 insert / findById、insertAll / updateAll / findByIds、list / page / cursorBy、updateById、乐观锁、upsertAll、逻辑删除、事务回滚、保存点回滚和 REQUIRED 加入现有事务。它不替代各数据库的迁移、目录、通知和流式测试；各适配器的集成测试直接调用同一套件并断言检查清单，避免三个实现各自漂移。
 
+## 示例后端切换数据库
+
+同一个 Native 可执行文件按 `kotandem.datasource.default.driver` 选择驱动。省略连接字段时演示模式沿用内存仓储。账号模式要求持久化数据源。请使用独立且受信任的数据库或文件，切换驱动不会复制旧数据。多实例部署时各实例应选择同一个数据源。切换数据库时也要更换缓存命名空间。
+
+| driver | 必需配置 | 迁移脚本 | 变更读取 |
+|---|---|---|---|
+| `postgresql` | 现有 libpq 连接串或分项连接配置 | [默认清单](../../samples/backend/sql) | 触发器和 LISTEN/NOTIFY，旧库按已有能力降级 |
+| `mysql` | host、database、username，按需设置 password 和 port（默认 3306） | [MySQL](../../samples/backend/sql/mysql/001_backend.sql) | 事务内写历史，按游标轮询 |
+| `sqlite` | database 为持久化文件路径，父目录必须存在 | [SQLite](../../samples/backend/sql/sqlite/001_backend.sql) | IMMEDIATE 事务写历史，按游标轮询 |
+
+SQLite 文件示例可保存为 `sqlite.yaml`。示例要求文件而非 `:memory:`，每条连接都在首次事务前启用并确认外键约束。连接池容量默认 1。不要同时配置网络字段或连接串。
+
+```yaml
+kotandem:
+  auth:
+    mode: accounts
+  datasource:
+    default:
+      driver: sqlite
+      database: ./sample.db
+```
+
+MySQL 示例可保存为 `mysql.yaml`。先在目标实例准备一个独立的空库，数据库名须匹配 `[a-z][a-z0-9_]{0,62}`。通过可信绝对路径 `KOTANDEM_MYSQL` 指定客户端库。密码使用环境变量占位符，避免将密码写入文件。MySQL DDL 隐式提交，未完成的建表步骤可以重跑。
+
+```yaml
+kotandem:
+  auth:
+    mode: accounts
+  datasource:
+    default:
+      driver: mysql
+      host: 127.0.0.1
+      port: 3306
+      database: sample_db
+      username: ${DB_USERNAME}
+      password: ${DB_PASSWORD}
+```
+
+从仓库根目录运行。把 `cfg` 改成所选配置文件，确保服务与迁移使用相同的工作目录、配置和环境。预检不打开数据库。SQLite 在首次实际连接时可以创建文件。建表仅由显式迁移命令执行。
+
+```sh
+./build.sh smoke
+server=./samples/backend/build/bin/macosArm64/debugExecutable/backend.kexe
+cfg=sqlite.yaml
+"$server" --check-config --config "$cfg"
+"$server" --migration-status --config "$cfg"
+"$server" --migrate --config "$cfg"
+"$server" --config "$cfg"
+```
+
+MySQL 与 SQLite 使用[共享命名 SQL](../../samples/backend/src/commonMain/sql/portable)。资料变更、最新 128 条历史和幂等结果共用写事务。MySQL 在幂等写入时锁定当前用户行，SQLite 依靠写事务串行化。订阅游标落后于保留窗口时返回当前快照。直接在数据库执行 UPDATE 不会自动写入这两个驱动的变更历史，业务更新必须经过仓储。两个驱动的迁移不包含 PostgreSQL 专用的通知和 Outbox。示例迁移保留演示用户 `10001`，账号注册不会授予管理员权限。
+
+本地验收使用[隔离测试脚本](../../tools/test_backend_databases.py)。先完成宿主的 `./build.sh smoke`，再按需执行以下命令。MySQL 测试需要包含服务端、命令行客户端和动态库的安装目录。脚本仅创建临时实例，连接随机回环端口，退出后释放。
+
+```sh
+./build.sh postgres
+python3 tools/test_backend_databases.py macosArm64
+python3 tools/test_backend_databases.py macosArm64 --mysql-home "$(brew --prefix mysql@8.4)"
+```
+
 ## 尚未完成
 
-[DataSourceRouting 与 DataSourceRegistry](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/transaction/DataSourceRouting.kt) 提供具名主库/只读副本的显式选择和关闭生命周期；`@DataSource` 只选择入口，不解析 SQL、不做跨库事务，也不提供分布式事务。显式跨数据源调用需要在活动事务之外打开新事务，并由业务接受其独立提交和失败边界。示例后端的 PostgreSQL PL/pgSQL、触发器、分区和部分索引脚本尚未移植为 MySQL/SQLite 版本，示例后端通过配置切换三个数据库与完整业务运行仍未完成。
+[DataSourceRouting 与 DataSourceRegistry](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/transaction/DataSourceRouting.kt) 提供具名主库/只读副本的显式选择和关闭生命周期；`@DataSource` 只选择入口，不解析 SQL、不做跨库事务，也不提供分布式事务。显式跨数据源调用需要在活动事务之外打开新事务，并由业务接受其独立提交和失败边界。示例后端每次选择一个驱动，跨库调用与补偿的业务示例尚未完成。

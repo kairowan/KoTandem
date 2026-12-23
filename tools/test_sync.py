@@ -1,8 +1,10 @@
 """WebSocket protocol checks for the isolated cluster started by test_postgres.py."""
 from contextlib import contextmanager
 import json
+from pathlib import Path
 import secrets
 import subprocess
+import tempfile
 from threading import Thread
 import time
 
@@ -77,6 +79,7 @@ def verify_replay(target, info, sql):
             assert reset["snapshot"] and reset["value"]["username"] == "latest"
             assert reset["revision"] == cursor + 134
     print("PostgreSQL subscription rollback, ACK, heartbeat, replay and snapshot reset passed")
+    verify_offline_profiles(target, info, sql)
 
 
 def verify_revocation(port, device, other, rpc):
@@ -235,3 +238,84 @@ def verify_cluster(target, info, sql):
         assert any(e["event"] == "sync.closed" and e["acknowledged"] == 5 for e in events)
     assert any(e["event"] == "sync.disconnected" for events in logs for e in events)
     print("Two Native servers, partition isolation, listener recovery and missing notification reconciliation passed")
+
+
+def verify_offline_profiles(target, info, sql):
+    """Restart the real client on every call and restart the backend on the same local endpoint."""
+    token = secrets.token_hex(32)
+    client = binary("user-client", target)
+    with tempfile.TemporaryDirectory() as directory:
+        state = Path(directory) / "offline.json"
+
+        def run(*args, expected=0, path=state, credential=token):
+            result = subprocess.run([client, "--offline", path, str(port), *args], env=process_env(credential),
+                                    text=True, capture_output=True, timeout=18)
+            assert credential not in result.stdout + result.stderr
+            assert result.returncode == expected, (args[0], result.returncode)
+            return result.stdout.strip()
+
+        def revision():
+            return int(sql("-Atc", "SELECT revision FROM kotandem.users WHERE id='10001'"))
+
+        with running_backend(target, token, postgres=info) as port:
+            sqlite = Path(directory) / "local.sqlite"
+            local = json.loads(run("watch", "1", path=sqlite))
+            assert json.loads(run("cached", path=sqlite)) == local
+            assert run("queue", "SQLite", path=sqlite) == "queued"
+            assert json.loads(run("flush", path=sqlite))["username"] == "SQLite"
+            initial = json.loads(run("get"))
+            assert json.loads(run("watch", "1")) == initial
+            sql("-c", "UPDATE kotandem.users SET username='offline-one' WHERE id='10001'; "
+                      "UPDATE kotandem.users SET username='offline-two' WHERE id='10001'")
+            assert json.loads(run("watch", "1"))["username"] == "offline-one"
+            assert json.loads(run("watch", "1"))["username"] == "offline-two"
+            sql("-c", "DO $$ BEGIN FOR i IN 1..130 LOOP "
+                      "UPDATE kotandem.users SET username='offline-reset' WHERE id='10001'; END LOOP; END $$")
+            assert json.loads(run("watch", "1"))["username"] == "offline-reset"
+            assert state.stat().st_mode & 0o077 == 0
+            assert token not in state.read_text()
+
+        assert json.loads(run("cached"))["username"] == "offline-reset"
+        assert json.loads(run("get"))["username"] == "offline-reset"
+        assert run("queue", "  ", expected=1) == "invalid_request"
+        import fcntl
+        with Path(str(state) + ".lock").open("a") as lock:
+            fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            assert run("queue", "competing", expected=1) == "offline_error"
+        assert run("queue", "queued-first") == "queued"
+        assert run("queue", "queued-last") == "queued"
+        assert json.loads(run("cached"))["username"] == "offline-reset"
+        assert run("flush", expected=1) in {"network_error", "connect_timeout", "socket_timeout", "request_timeout"}
+        pending = json.loads(run("status"))
+        assert [(item["attempts"], item["state"]) for item in pending] == [(1, "RETRY"), (0, "PENDING")]
+        assert "queued-first" not in run("status") and token not in state.read_text()
+        replay = Path(directory) / "replay.json"
+        replay.write_bytes(state.read_bytes())
+        with running_backend(target, token, postgres=info, listen_port=port):
+            before = revision()
+            assert json.loads(run("flush"))["username"] == "queued-last"
+            assert run("status") == "[]" and revision() == before + 2
+            # Lost acknowledgements must reuse the original keys and refresh from current server state.
+            sql("-c", "UPDATE kotandem.users SET username='newer' WHERE id='10001'")
+            assert json.loads(run("flush", path=replay))["username"] == "newer"
+            assert revision() == before + 3
+            assert run("queue", "device-a") == "queued"
+            sql("-c", "UPDATE kotandem.users SET username='device-b' WHERE id='10001'")
+            assert run("flush", expected=1) == "conflict"
+            head = json.loads(run("status"))[0]
+            latest = json.loads(run("latest"))
+            assert latest["user"]["username"] == "device-b" and head["state"] == "CONFLICT"
+            assert run("reapply", f"{head['id']}@{latest['revision']}") == "queued"
+            assert json.loads(run("flush"))["username"] == "device-a"
+            assert run("queue", "reject_this") == "queued"
+            assert run("flush", expected=1) == "invalid_request"
+            blocked = json.loads(run("status"))[0]
+            assert blocked["state"] == "REJECTED"
+            assert run("discard", blocked["id"]) == "discarded"
+            assert run("get", credential=secrets.token_hex(32), expected=1) == "unauthenticated"
+            assert run("cached", expected=1) == "not_found"
+            broken = Path(directory) / "broken.json"
+            broken.write_text("private-corrupt")
+            assert run("queue", "no-replacement", path=broken, expected=1) == "offline_error"
+            assert broken.read_text() == "private-corrupt"
+    print("Native offline cache, ordered replay, idempotency, cursor recovery and snapshot reset passed")

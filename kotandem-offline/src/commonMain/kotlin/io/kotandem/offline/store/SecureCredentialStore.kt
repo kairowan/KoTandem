@@ -5,8 +5,7 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * 按账户保存原始凭证的端口，不把凭证写入普通 LocalStore、日志或错误消息。
- * 平台安全存储适配器（Android Keystore、iOS Keychain、桌面和 Web 安全存储）仍待接入，
- * 当前只能显式使用内存测试实现；不能把内存实现当成生产安全存储。
+ * 按平台显式注入 Keychain、Secret Service 或 Android Keystore 适配器，禁止隐式降级为内存或文件。
  */
 interface SecureCredentialStore {
     /** 返回账户的凭证原文；未保存时返回 null。 */

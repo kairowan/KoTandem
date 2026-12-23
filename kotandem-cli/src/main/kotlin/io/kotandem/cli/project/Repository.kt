@@ -57,9 +57,17 @@ internal fun planRepository(project: KoTandemProject, name: String): GenerationP
         }
     }
     var build = buildOriginal
+    val moduleBuildPath = "$module/build.gradle.kts"
+    val moduleBuildOriginal = readExisting(project.root, moduleBuildPath)
+    var moduleBuild = moduleBuildOriginal
     if (registrations.none { it.second == persistencePackage }) {
-        val (_, close) = kotandemBlock(build)
-        build = appendToBlock(build, close, "repositories(project(\":$module\"), \"$persistencePackage\")")
+        val serverLet = findServerLetBlock(build, module)
+        build = if (serverLet != null) {
+            appendToBlock(build, serverLet.second, "repositories($module, \"$persistencePackage\")")
+        } else {
+            val (_, close) = kotandemBlock(build)
+            appendToBlock(build, close, "repositories(project(\":$module\"), \"$persistencePackage\")")
+        }
     }
     if (!hasDataDependency(project.root, module, build)) {
         val version = Regex("\\bsdkVersion\\s*=\\s*\"([A-Za-z0-9_.+-]+)\"").find(build)?.groupValues?.get(1)
@@ -67,13 +75,20 @@ internal fun planRepository(project: KoTandemProject, name: String): GenerationP
                 "Add io.kotandem:kotandem-data to the :$module commonMain dependencies and rerun " +
                     "(sdkVersion was not found in build.gradle.kts)"
             )
-        build = insertDataDependency(build, module, version)
+        if (moduleBuild != null) {
+            moduleBuild = insertModuleDataDependency(moduleBuild, version)
+        } else {
+            build = insertDataDependency(build, module, version)
+        }
     }
     val files = mutableListOf(
         PlannedFile(entityPath, entity),
         PlannedFile(repositoryPath, repository),
     )
     if (build != buildOriginal) files.add(PlannedFile("build.gradle.kts", build, buildOriginal))
+    if (moduleBuild != null && moduleBuildOriginal != null && moduleBuild != moduleBuildOriginal) {
+        files.add(PlannedFile(moduleBuildPath, moduleBuild, moduleBuildOriginal))
+    }
     val suffix = module.replaceFirstChar { it.uppercaseChar() }
     val next = mutableListOf("./build.sh")
     hostTargetOrNull()?.let { next.add("./gradlew -PkoTarget=$it generate${suffix}Repositories") }

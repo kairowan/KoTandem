@@ -8,11 +8,29 @@ internal sealed interface Command
 /** 打印根级使用说明。 */
 internal object HelpCommand : Command
 
-/** 在目标目录创建独立的 KoTandem Gradle 工程。 */
-internal data class InitCommand(val target: Path, val packageName: String?) : Command
+/** 打印当前 CLI 版本号。 */
+internal object VersionCommand : Command
+
+/** 在目标目录创建独立的 KoTandem Gradle 工程，或通过 dryRun 预览文件清单。 */
+internal data class InitCommand(
+    val target: Path,
+    val packageName: String? = null,
+    val preset: ProjectPreset = ProjectPreset.MINIMAL,
+    val client: ClientKind? = null,
+    val database: DatabaseKind? = null,
+    val offline: Boolean? = null,
+    val sdkMode: SdkMode = SdkMode.LOCAL,
+    val sdkVersion: String = CLI_VERSION,
+    val mavenRepo: String? = null,
+    val dryRun: Boolean = false,
+    val json: Boolean = false,
+) : Command
 
 /** 在现有工程中生成共享契约、服务端实现桩和生成任务接线。 */
-internal data class FeatureCommand(val name: String) : Command
+internal data class FeatureCommand(
+    val name: String,
+    val http: Boolean = false,
+) : Command
 
 /** 在现有持久化包中生成实体和仓储接口。 */
 internal data class RepositoryCommand(val name: String) : Command
@@ -56,8 +74,11 @@ internal data class SdkCommand(
     val force: Boolean = false,
 ) : Command
 
-/** 对当前工程执行离线诊断；--database 追加数据库配置与迁移预检。 */
-internal data class DoctorCommand(val database: Boolean = false) : Command
+/** 对当前工程执行离线诊断；--database 追加数据库配置与迁移预检，--json 输出稳定结构。 */
+internal data class DoctorCommand(
+    val database: Boolean = false,
+    val json: Boolean = false,
+) : Command
 
 /** 委托现有 Gradle 任务构建，默认使用 Gradle 持续构建。 */
 internal data class DevCommand(

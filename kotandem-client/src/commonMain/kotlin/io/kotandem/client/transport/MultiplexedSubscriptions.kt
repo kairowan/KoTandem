@@ -237,11 +237,7 @@ private class KtorMultiplexEndpoint(private val socket: DefaultClientWebSocketSe
         socket.send(text)
     }
 
-    override suspend fun receive(): Frame {
-        val received = socket.incoming.receiveCatching()
-        received.exceptionOrNull()?.let { throw it }
-        return received.getOrNull() ?: throw IOException("Subscription disconnected")
-    }
+    override suspend fun receive(): Frame = socket.incoming.receiveSubscriptionFrame()
 
     override fun cancel() {
         socket.cancel()

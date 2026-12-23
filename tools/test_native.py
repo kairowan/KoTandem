@@ -2,6 +2,7 @@
 import argparse
 from contextlib import contextmanager
 import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import re
@@ -12,6 +13,7 @@ import signal
 import subprocess
 import tempfile
 import time
+from threading import Thread
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -119,7 +121,7 @@ def binary(name, target, variant="debug"):
 
 @contextmanager
 def running_backend(target, token, variant="debug", postgres=None, sensitive=(), events=None, redis=None,
-                    settings=None, stop_signal=signal.SIGTERM, on_start=None):
+                    settings=None, stop_signal=signal.SIGTERM, on_start=None, listen_port=0, expected_log=None):
     """Start a backend, yield its port, and optionally pass the PID to ``on_start``."""
     env = process_env(token)
     if settings:
@@ -131,7 +133,7 @@ def running_backend(target, token, variant="debug", postgres=None, sensitive=(),
     if postgres is not None:
         env["KOTANDEM_POSTGRES"] = postgres
     with tempfile.NamedTemporaryFile() as log, tempfile.NamedTemporaryFile() as errors:
-        server = subprocess.Popen([binary("backend", target, variant), "0"], env=env,
+        server = subprocess.Popen([binary("backend", target, variant), str(listen_port)], env=env,
                                   stdout=log, stderr=errors)
         try:
             port = wait_for_port(server, log.name)
@@ -148,6 +150,8 @@ def running_backend(target, token, variant="debug", postgres=None, sensitive=(),
                 raise
             assert server.returncode == 0, ("Native shutdown failed", server.returncode)
         output = Path(log.name).read_text() + Path(errors.name).read_text()
+        if expected_log is not None:
+            assert output.count(expected_log) == 1, expected_log
         assert "rpc.completed" in output and (token is None or token not in output) and "林音" not in output
         assert "reject_this" not in output and "O'Connor" not in output
         assert not postgres or postgres not in output
@@ -238,6 +242,10 @@ def verify_configuration(target, variant, token):
     settings = check(demo)
     assert settings["port"] == 8002 and settings["modules"] == ["profiles", "updates", "idempotency"]
     assert check(demo, "0")["port"] == 0
+    reload_env = dict(demo, KOTANDEM_OTLP_RELOAD_INTERVAL_MS="50")
+    assert check(reload_env, expected=2)["key"] == "OTLP_ENDPOINT"
+    preview = check(dict(reload_env, KOTANDEM_OTLP_ENDPOINT="http://private-marker:4318"))
+    assert preview["otlp_reload_interval_ms"] == 50
     assert check(demo, "private-marker", expected=2) == {"event": "config.invalid", "key": "PORT"}
     production = dict(process_env(None), KOTANDEM_ENV="production", KOTANDEM_POSTGRES="private-marker",
                       KOTANDEM_REDIS_SOCKET="/private-marker", KOTANDEM_REDIS_NAMESPACE="private-marker",
@@ -246,7 +254,11 @@ def verify_configuration(target, variant, token):
     assert settings["auth"] == "accounts" and settings["modules"] == [
         "database", "idempotency", "stored-users", "updates", "redis", "profiles", "credential-limits", "authentication",
     ]
-    assert settings["profile_cache"] is True
+    assert settings["profile_cache"] is True and settings["profile_invalidation"] is False
+    invalidation = dict(production, KOTANDEM_REDIS_PROFILE_INVALIDATION="true")
+    assert check(invalidation)["profile_invalidation"] is True
+    assert check(dict(invalidation, KOTANDEM_REDIS_PROFILE_CACHE="false"), expected=2)["key"] == "REDIS_PROFILE_INVALIDATION"
+    assert check(dict(production, KOTANDEM_REDIS_PROFILE_INVALIDATION="private-marker"), expected=2)["key"] == "REDIS_PROFILE_INVALIDATION"
     limits_only = check(dict(production, KOTANDEM_REDIS_PROFILE_CACHE="false"))
     assert limits_only["profile_cache"] is False and "credential-limits" in limits_only["modules"]
     invalid = check(dict(production, KOTANDEM_REDIS_PROFILE_CACHE="private-marker"), expected=2)
@@ -307,6 +319,82 @@ def verify_configuration(target, variant, token):
     print("Configuration precedence, redaction, module order and request limit passed")
 
 
+@contextmanager
+def trace_receiver():
+    """Capture trace IDs on a private loopback endpoint without retaining request bodies."""
+    received = set()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            if self.path != "/v1/traces":
+                self.send_error(404)
+                return
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            for resource in payload["resourceSpans"]:
+                for scope in resource["scopeSpans"]:
+                    received.update(span["traceId"] for span in scope["spans"])
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, args=(0.05,))
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}", received
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def verify_otlp_reload(target, variant, token):
+    with tempfile.TemporaryDirectory() as tmp, trace_receiver() as first, trace_receiver() as second:
+        path = Path(tmp) / "reload.json"
+
+        def configure(receiver, **static):
+            otlp = {"endpoint": receiver[0], "intervalMillis": 50, "reloadIntervalMillis": 50}
+            staged = path.with_suffix(".tmp")
+            staged.write_text(json.dumps({"kotandem": {"monitoring": {"otlp": otlp}, **static}}))
+            staged.replace(path)
+
+        def verify_trace(receiver):
+            deadline = time.monotonic() + 6
+            sent = set()
+            while time.monotonic() < deadline:
+                trace_id = secrets.token_hex(16)
+                sent.add(trace_id)
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    conn.request("POST", "/rpc/v1.user.get", b'{"id":"10001"}', {
+                        "Content-Type": "application/json", "X-Trace-Id": trace_id, "Authorization": "Bearer " + token,
+                    })
+                    response = conn.getresponse()
+                    assert response.status == 200
+                    response.read()
+                finally:
+                    conn.close()
+                time.sleep(0.1)
+                if sent.intersection(receiver[1]):
+                    return
+            raise AssertionError("Trace did not reach expected OTLP endpoint")
+
+        configure(first)
+        with running_backend(target, token, variant, settings={"KOTANDEM_CONFIG": str(path)},
+                             sensitive=(first[0], second[0])) as port:
+            verify_trace(first)
+            configure(second, logging={"capacity": 128})
+            time.sleep(0.2)
+            verify_trace(first)
+            assert not second[1]
+            configure(second)
+            verify_trace(second)
+        assert first[1].isdisjoint(second[1]), "Reload replayed previously exported traces"
+    print("OTLP endpoint reload and static setting rejection passed")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("target", choices=["linuxX64", "linuxArm64", "macosArm64"])
@@ -314,6 +402,7 @@ def main():
     args = parser.parse_args()
     token = secrets.token_hex(32)
     verify_configuration(args.target, args.variant, token)
+    verify_otlp_reload(args.target, args.variant, token)
     verify_drain(args.target, args.variant, token)
     with running_backend(args.target, token, args.variant, stop_signal=signal.SIGINT) as port:
         exercise(port, binary("user-client", args.target, args.variant), token)

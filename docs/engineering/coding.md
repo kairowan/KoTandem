@@ -49,13 +49,16 @@ interface UserRepository {
 | kotandem-server | server | application、routing、plugin、middleware、transport | 接收与分派，不实现业务策略 |
 | kotandem-data | data | annotation、repository、schema、statement、transaction、pool、error、outbox、dialect、stream | 数据访问端口、稳定异常分类、事务发件箱、方言描述和流式结果，不暴露驱动类型 |
 | kotandem-data-postgres | data.postgres | connection、query、mapping、schema、outbox | 具体驱动、独占监听连接、行映射、目录校验、迁移事务与发件箱适配器 |
-| kotandem-data-sqlite | data.sqlite | connection | 动态加载 SQLite 3 的连接池适配器；不提供迁移、目录校验或通知 |
+| kotandem-data-sqlite | data.sqlite | connection、schema | 动态加载 SQLite 3，提供 IMMEDIATE 事务迁移和目录校验，变更使用轮询 |
 | kotandem-data-mysql | data.mysql | connection、schema | 动态加载 MySQL/MariaDB 客户端并按其方言生成 SQL 的连接适配器；提供命名锁迁移与目录校验，通知未实现，真实 MySQL/MariaDB 验收见数据库文档 |
 | kotandem-cache、kotandem-cache-redis | cache、cache.redis | policy、store、codec | store 放存储端口与对应适配器，policy 放固定窗口策略与计数接口 |
 | kotandem-auth | auth | authentication、authorization、principal | 身份和资源授权，私钥不进入契约 |
 | kotandem-sync | sync | subscription、delivery | 协议帧、游标恢复、重试和去重。身份复核在服务端，资源授权在业务层 |
 | kotandem-file | file | model、store、transfer | 文件公开元数据、存储端口与内存/本地实现、传输策略及 Range/续传辅助；不接入 HTTP、授权或限流 |
-| kotandem-offline | offline | store、cache、queue、sync | KMP 客户端离线存储、读取策略、写队列与游标同步；不提供平台安全存储或后台调度 |
+| kotandem-offline | offline | store、cache、queue、sync | KMP 客户端离线存储、读取策略、写队列与游标同步，提供 Apple Keychain 与 Linux Secret Service 适配，宿主负责调度 |
+| kotandem-offline-room | offline.room | store | 可选 Android 库，Room 实体、DAO、事务和 Keystore 适配 |
+| kotandem-test | test | server、database | 测试服务器、传输断言与数据库兼容性测试 |
+| 应用示例 android-client | app.android | repository | 装配 Room、凭证与共享业务仓储，宿主管理生命周期 |
 | kotandem-monitoring、kotandem-scheduler | monitoring、scheduler | lifecycle、metrics、tracing、export 或 job、trigger | 监控在 lifecycle 内实现 Plugin 和 EventSink，调度器按需接入；调度为单进程内存实现，JobLock/JobStore 端口只有内存实现 |
 | kotandem-bom | — | — | Java Platform 约束 BOM，不含 Kotlin 源码 |
 | kotandem-cli、kotandem-gradle-plugin、kotandem-codegen | cli、gradle.plugin、codegen | project、generation、generator | 构建工具独立于运行时 |
@@ -64,7 +67,7 @@ interface UserRepository {
 
 CLI 在 `cli.project` 校验参数和初始化目录，Gradle 插件在 `gradle.plugin.generation` 连接任务与源集，生成器在 `codegen.generator` 解析契约、仓储、命名 SQL、版本脚本和静态装配。初始化项目使用 `<应用包>.<模块>.<职责>`，应用入口放在 `bootstrap`，契约放在 `contract.api`，服务实现放在 `server.service`。应用独立执行同一套类型描述和导入检查。
 
-根工程的 `samples/user-contract` 使用 `feature.user.contract.api|dto|request`，`samples/user-service` 使用 `feature.user.service.usecase|repository`。服务端实体与生成仓储的接口放在 `app.backend.persistence`，只在 `app.backend.repository` 将实体转换为业务契约类型。声明字段默认只读，业务写入属性显式标记 `@Writable`。`@Version`、`@SoftDelete`、`@CreatedAt` 和 `@UpdatedAt` 由仓储管理，不能同时标记为主键或业务可写。独立数据库查询按业务放入 `src/commonMain/sql` 下的子目录，生成函数位于 `app.backend.query`，与迁移目录 `samples/backend/sql` 隔离。版本脚本的生成清单位于 `app.backend.migration`，共享描述放在 `data.schema`，系统目录与版本历史读写位于 `data.postgres.schema`。后端配置快照放在 `app.backend.config`，原生环境读取与模块工厂放在 `app.backend.bootstrap`。配置检查只输出白名单字段。后端与客户端入口分别放在 `app.backend.bootstrap` 和 `app.client.bootstrap`，自动生成的客户端代理放在 `app.client.proxy`，服务端绑定放在 `app.backend.routing`。示例的 PostgreSQL 用户及会话仓储放在 `app.backend.repository`，实现业务与认证端口。账号和会话接口的服务端实现放在 `app.backend.authentication`。禁止在共享模型中加入密码散列、令牌摘要和内部授权记录。资料缓存装饰器放在 `app.backend.repository`，只能缓存已授权的公开资料，不能缓存角色与会话决策。Redis 原生测试放在适配器的 `src/redisTest/kotlin`，只连接独立测试实例，TCP 集成测试限本机随机端口并使用临时密码。真实数据库测试使用驱动模块的 `src/postgresTest/kotlin`，按包镜像被测代码。生成器源码放在 `kotandem-codegen/src/jvmMain` 的 `codegen.generator` 包，禁止将其作为运行时依赖。身份上下文归 `core.context`，框架运行时不依赖样例。客户端 CLI 的 `src/cliMain` 只接入桌面 Native 目标。
+根工程的 `samples/user-contract` 使用 `feature.user.contract.api|dto|request`，`samples/user-service` 使用 `feature.user.service.usecase|repository`。服务端实体与生成仓储的接口放在 `app.backend.persistence`，只在 `app.backend.repository` 将实体转换为业务契约类型。声明字段默认只读，业务写入属性显式标记 `@Writable`。`@Version`、`@SoftDelete`、`@CreatedAt` 和 `@UpdatedAt` 由仓储管理，不能同时标记为主键或业务可写。独立数据库查询按业务放入 `src/commonMain/sql` 下的子目录，生成函数位于 `app.backend.query`，与迁移目录 `samples/backend/sql` 隔离。版本脚本的生成清单位于 `app.backend.migration`，共享描述放在 `data.schema`，系统目录与版本历史读写位于 `data.postgres.schema`。后端配置快照放在 `app.backend.config`，原生环境读取与模块工厂放在 `app.backend.bootstrap`。配置检查只输出白名单字段。后端与客户端入口分别放在 `app.backend.bootstrap` 和 `app.client.bootstrap`，离线资料和短期身份管理放在 `app.client.repository`，自动生成的客户端代理放在 `app.client.proxy`，服务端绑定放在 `app.backend.routing`。示例的 PostgreSQL 用户及会话仓储放在 `app.backend.repository`，实现业务与认证端口。账号和会话接口的服务端实现放在 `app.backend.authentication`。禁止在共享模型中加入密码散列、令牌摘要和内部授权记录。资料缓存装饰器放在 `app.backend.repository`，只能缓存已授权的公开资料，不能缓存角色与会话决策。Redis 原生测试放在适配器的 `src/redisTest/kotlin`，只连接独立测试实例，TCP 集成测试限本机随机端口并使用临时密码。真实数据库测试使用驱动模块的 `src/postgresTest/kotlin`，按包镜像被测代码。生成器源码放在 `kotandem-codegen/src/jvmMain` 的 `codegen.generator` 包，禁止将其作为运行时依赖。身份上下文归 `core.context`，框架运行时不依赖样例。客户端 CLI 的 `src/cliMain` 只接入桌面 Native 目标。
 
 **独立工程示例**采用 `io.kotandem.example.engineering.<模块>.<职责>`，使示例类不占用未来框架公开包。正式工程不复制示例前缀。
 

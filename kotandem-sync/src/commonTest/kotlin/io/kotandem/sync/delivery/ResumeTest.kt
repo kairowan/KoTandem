@@ -38,6 +38,27 @@ class ResumeTest {
     }
 
     @Test
+    fun persistedCursorRetainsRevisionsAcrossReconnectionAndReset() = runTest {
+        val positions = mutableListOf<Long?>()
+        val changes = resumeVersionedChanges<String>(7, { true }) { after, _ ->
+            positions += after
+            flow {
+                if (after == 7L) {
+                    emit(Change(7, "duplicate"))
+                    emit(Change(8, "next"))
+                    throw IllegalStateException()
+                }
+                emit(Change(1, "reset", true))
+            }
+        }
+        assertEquals(listOf(Change(8, "next"), Change(1, "reset", true)), changes.toList())
+        assertEquals(listOf<Long?>(7, 8), positions)
+        assertFailsWith<IllegalArgumentException> {
+            resumeVersionedChanges<String>(-1, { false }) { _, _ -> error("unexpected connection") }.collect()
+        }
+    }
+
+    @Test
     fun heartbeatsRestoreRetryBudgetWithoutMovingCursor() = runTest {
         var connections = 0
         val values = resumeWithHeartbeat<String>({ it is IllegalArgumentException }) { after, confirmed ->

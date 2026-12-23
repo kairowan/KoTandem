@@ -3,18 +3,28 @@ pluginManagement {
     repositories {
         mavenCentral()
         gradlePluginPortal()
+        if (providers.gradleProperty("koAndroid").orNull == "true") google()
     }
 }
 plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
-dependencyResolutionManagement { repositories { mavenCentral() } }
+val androidClient = providers.gradleProperty("koAndroid").orNull == "true"
+dependencyResolutionManagement {
+    repositories {
+        mavenCentral()
+        if (androidClient) google()
+    }
+}
+if (androidClient) {
+    include("kotandem-offline-room", "android-client")
+    project(":android-client").projectDir = file("samples/android-client")
+}
 
 rootProject.name = "KoTandem"
 val clientOnly = providers.gradleProperty("koTarget").orNull in setOf("iosArm64", "iosSimulatorArm64", "js")
 include("kotandem-codegen",
     "kotandem-core",
-    "kotandem-scheduler",
     "kotandem-sync",
     "kotandem-contract",
     "kotandem-rpc",
@@ -32,7 +42,8 @@ if (!clientOnly) {
         "kotandem-server",
         "kotandem-test",
         "kotandem-data",
-        "kotandem-declarative")
+        "kotandem-declarative",
+        "kotandem-scheduler")
     if (providers.gradleProperty("koTarget").orNull != "jvm")
         include("kotandem-data-postgres", "kotandem-data-sqlite", "kotandem-data-mysql", "kotandem-cache-redis")
 }

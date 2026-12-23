@@ -3,6 +3,7 @@ package io.kotandem.app.backend.bootstrap
 import io.kotandem.app.backend.authentication.AccountEndpoints
 import io.kotandem.app.backend.authentication.SessionEndpoints
 import io.kotandem.app.backend.config.BackendConfig
+import io.kotandem.app.backend.config.BackendDriver
 import io.kotandem.app.backend.config.backendFields
 import io.kotandem.app.backend.routing.bindAccountApi
 import io.kotandem.app.backend.routing.bindSessionApi
@@ -20,10 +21,13 @@ import io.kotandem.core.lifecycle.Resource
 import io.kotandem.core.lifecycle.resource
 import io.kotandem.core.logging.EventSink
 import io.kotandem.core.logging.SyncEvent
+import io.kotandem.data.mysql.schema.MysqlSchemaMismatch
 import io.kotandem.data.postgres.connection.listenPostgresPartitions
 import io.kotandem.data.postgres.schema.SchemaMismatch
+import io.kotandem.data.sqlite.schema.SqliteSchemaMismatch
 import io.kotandem.feature.user.service.repository.UserRepository
 import io.kotandem.feature.user.service.usecase.UserService
+import io.kotandem.monitoring.export.OtlpJsonTransport
 import io.kotandem.monitoring.lifecycle.Monitoring
 import io.kotandem.monitoring.otlp.transport.OtlpBatchExporter
 import io.kotandem.monitoring.otlp.transport.OtlpExportPolicy
@@ -33,6 +37,7 @@ import io.kotandem.server.transport.ChangeSignal
 import io.kotandem.server.transport.IdempotencyStore
 import io.kotandem.server.transport.kotandem
 import io.kotandem.server.transport.toServerLimits
+import kotlin.system.exitProcess
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -42,8 +47,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import platform.posix.fflush
-import kotlin.system.exitProcess
 
 /** 入口只登记应用特有的模块与服务，配置预检和资源生命周期由框架统一管理。 */
 @OptIn(ExperimentalForeignApi::class)
@@ -54,10 +60,20 @@ fun main(args: Array<String>) {
             else -> runBackend(args)
         }
     } catch (error: SchemaMismatch) {
-        println("""{"event":"schema.invalid","field":"${error.field}","reason":"${error.reason}"}""")
-        fflush(null)
-        exitProcess(3)
+        invalidSchema(error.field, error.reason)
+    } catch (error: MysqlSchemaMismatch) {
+        // 首段是运行时数据库名，不能进入诊断。
+        invalidSchema(error.field.substringAfter('.'), error.reason)
+    } catch (error: SqliteSchemaMismatch) {
+        invalidSchema(error.field, error.reason)
     }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun invalidSchema(field: String, reason: String): Nothing {
+    println("""{"event":"schema.invalid","field":"$field","reason":"$reason"}""")
+    fflush(null)
+    exitProcess(3)
 }
 
 @OptIn(ExperimentalForeignApi::class)
@@ -71,7 +87,35 @@ private fun runBackend(args: Array<String>) = kotandemApplication(args, backendF
     install { backend(config, monitor) }
     preview(config::summary)
     var changes: ChangeSignal? = null
+    var otlpTransport: BackendOtlpTransport? = null
+    var pool: io.kotandem.data.pool.ReloadableDatabase? = null
+    var applied = config
+    val interval = maxOf(config.poolReloadMillis, config.reloadIntervalMillis)
+    if (interval > 0) {
+        watchConfiguration(interval.toLong()) { candidate ->
+            val next = applied.reloadPool(candidate.configuration)
+            if (next != null) {
+                checkNotNull(pool).replace(next.database.openDatabase(events = monitor)) { next.database.checkSchema(it) }
+                applied = next
+                println("""{"event":"database.pool.reloaded"}""")
+                fflush(null)
+            } else {
+                val endpoint = applied.reloadedEndpoint(candidate.configuration)
+                checkNotNull(otlpTransport).replace(endpoint)
+                applied = BackendConfig(candidate.configuration, server)
+            }
+        }
+    }
     resources { services ->
+        if (config.poolReloadMillis > 0) pool = services[databaseKey] as io.kotandem.data.pool.ReloadableDatabase
+        config.profileInvalidationTopic?.let { topic ->
+            register(invalidationKey) {
+                profileInvalidation(
+                    scope, services[databaseKey], services[redis], services[profileLocal],
+                    services[profileChannel], topic, monitor,
+                )
+            }
+        }
         if (services[updates] == UpdateMode.LISTENING) {
             val signal = ChangeSignal(USER_PARTITIONS, ::userPartition)
             changes = signal
@@ -87,7 +131,8 @@ private fun runBackend(args: Array<String>) = kotandemApplication(args, backendF
         }
         config.otlp?.let { otlp ->
             register(otlpExporterKey) {
-                val transport = OtlpHttpJsonTransport(otlp.endpoint)
+                val transport = BackendOtlpTransport(otlp.endpoint)
+                otlpTransport = transport
                 val exporter = OtlpBatchExporter(
                     scope,
                     monitor,
@@ -116,10 +161,10 @@ private fun runBackend(args: Array<String>) = kotandemApplication(args, backendF
     }
     start {
         val health = HealthRegistry()
-        if (config.postgres != null) {
+        if (config.database.driver != BackendDriver.MEMORY) {
             val database = this[databaseKey]
             health.register(
-                healthCheck("postgres", probes = setOf(HealthProbe.READINESS, HealthProbe.STARTUP)) {
+                healthCheck(database.dialect.name, probes = setOf(HealthProbe.READINESS, HealthProbe.STARTUP)) {
                     database.transaction { query("SELECT 1") }
                     HealthResult(HealthStatus.UP)
                 },
@@ -130,7 +175,42 @@ private fun runBackend(args: Array<String>) = kotandemApplication(args, backendF
     }
 }
 
+/**
+ * Project Name: KoTandem
+ * Class Name: BackendOtlpTransport
+ * Description: 在两次发送之间切换 HTTP 客户端，保留导出队列与采样序号，关闭前等待在途发送结束。
+ */
+private class BackendOtlpTransport(endpoint: String) : OtlpJsonTransport {
+    private val lock = Mutex()
+    private var active = OtlpHttpJsonTransport(endpoint)
+
+    override suspend fun send(payload: String) {
+        lock.withLock { active.send(payload) }
+    }
+
+    /** 新客户端创建失败时继续使用旧实例；切换后的旧客户端关闭异常不能回滚已生效的目标。 */
+    @OptIn(ExperimentalForeignApi::class)
+    suspend fun replace(endpoint: String) {
+        lock.withLock {
+            val previous = active
+            active = OtlpHttpJsonTransport(endpoint)
+            try {
+                previous.close()
+            } catch (_: Exception) {
+                println("""{"event":"otlp.retire.failed"}""")
+                fflush(null)
+            }
+        }
+    }
+
+    /** 在停止轮询并排空导出队列后关闭当前客户端。 */
+    suspend fun close() {
+        lock.withLock { active.close() }
+    }
+}
+
 private const val USER_PARTITIONS = 64
+private val invalidationKey = ModuleKey<Resource>("profile-invalidation")
 private val listenerKey = ModuleKey<Resource>("update-listener")
 private val otlpExporterKey = ModuleKey<Resource>("otlp-exporter")
 

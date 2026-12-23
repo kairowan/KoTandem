@@ -1,6 +1,19 @@
 import org.gradle.api.publish.PublishingExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 
+buildscript {
+    if (providers.gradleProperty("koAndroid").orNull == "true") {
+        repositories {
+            google()
+            mavenCentral()
+        }
+        dependencies {
+            classpath("com.android.tools.build:gradle:9.2.1")
+            classpath("com.google.devtools.ksp:symbol-processing-gradle-plugin:2.3.11")
+        }
+    }
+}
+
 plugins {
     alias(libs.plugins.multiplatform) apply false
     alias(libs.plugins.serialization) apply false
@@ -40,7 +53,7 @@ subprojects {
             }
         }
     }
-    if (name == "kotandem-bom") return@subprojects
+    if (name == "kotandem-bom" || name == "kotandem-offline-room" || name == "android-client") return@subprojects
     apply(plugin = "org.jetbrains.kotlin.multiplatform")
     if (name.startsWith("kotandem-")) apply(plugin = "maven-publish")
     val clientSide = name !in setOf(
@@ -57,7 +70,10 @@ subprojects {
         "kotandem-test",
         "kotandem-data",
         "kotandem-data-postgres",
-        "kotandem-declarative"
+        "kotandem-data-sqlite",
+        "kotandem-data-mysql",
+        "kotandem-declarative",
+        "kotandem-scheduler"
     )
     extensions.configure<KotlinMultiplatformExtension> {
         sourceSets.commonTest.dependencies { implementation(kotlin("test")) }
@@ -67,6 +83,8 @@ subprojects {
         }
         if (project.name !in setOf(
                 "kotandem-data-postgres",
+                "kotandem-data-sqlite",
+                "kotandem-data-mysql",
                 "kotandem-cache-redis"
             ) && (selected == null || selected == "jvm")
         ) jvm()
@@ -87,6 +105,8 @@ dependencies { add("kotandemGenerator", project(":kotandem-codegen")) }
 kotandem {
     findProject(":backend")?.let { backend ->
         migrations(backend, "io.kotandem.app.backend.migration")
+        migrations(backend, "io.kotandem.app.backend.migration.sqlite", "sqlite")
+        migrations(backend, "io.kotandem.app.backend.migration.mysql", "mysql")
         sql(backend, "io.kotandem.app.backend.query")
         repositories(backend, "io.kotandem.app.backend.persistence")
     }

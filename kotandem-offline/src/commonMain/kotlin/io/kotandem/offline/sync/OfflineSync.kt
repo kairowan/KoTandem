@@ -17,7 +17,8 @@ import kotlinx.coroutines.sync.withLock
  * [OfflineSyncGapException]，不推进游标。快照是服务端授权的重置：无论当前游标为何都写穿缓存并重置游标。
  * 应用更新时在仓库互斥锁内原子比较缓存条目的版本，缓存版本不低于该增量时保留较新缓存值，只推进游标。
  *
- * 每条变更按“写缓存、保存游标”顺序持久化，保存游标失败时留待下一次幂等重放；整批变更不是事务，后续
+ * 共享同一个 TransactionalLocalStore 时每条变更在事务内提交，否则先写缓存再保存游标，失败后重放。
+ * 整批变更不共享事务，后续
  * 变更失败时先前已经应用和持久化的进度保留。同一实例内按账户与订阅串行，跨实例同时消费同一订阅需上层
  * 分区或额外租约；缓存与游标使用同一 LocalStore 时由该存储提供实例内序列化。
  */
@@ -49,18 +50,15 @@ class OfflineSync<T>(
             for (change in changes) {
                 val revision = change.revision
                 require(revision >= 0) { "Invalid revision" }
-                if (change.snapshot) {
-                    repository.writeThrough(account, key, change.value, version = revision)
-                    cursor = revision
-                    cursors.save(account, subscription, revision)
-                    continue
+                if (!change.snapshot) {
+                    val current = cursor ?: throw OfflineSyncException("Snapshot required")
+                    if (revision <= current) continue
+                    if (revision - current != 1L) throw OfflineSyncGapException(current, revision)
                 }
-                val current = cursor ?: throw OfflineSyncException("Snapshot required")
-                if (revision <= current) continue
-                if (revision - current != 1L) throw OfflineSyncGapException(current, revision)
-                repository.writeIfVersionOlder(account, key, change.value, revision)
+                repository.commitChange(account, key, change.value, revision, change.snapshot, cursors.store) {
+                    cursors.save(account, subscription, revision)
+                }
                 cursor = revision
-                cursors.save(account, subscription, revision)
             }
             cursor
         }

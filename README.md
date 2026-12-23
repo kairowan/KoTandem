@@ -4,9 +4,9 @@
 
 用一份 Kotlin 契约定义接口、请求和响应。客户端用挂起函数调用服务端，用 Flow 收集变更。服务端负责身份验证、资源授权与写入校验。两个示例进程都编译为原生可执行文件，运行时无需 JVM。
 
-**当前状态**　根工程是开发快照，支持 HTTP + JSON 单次 RPC 和 WebSocket 订阅。示例可以查询、更新和订阅本人资料。构建时从共享 Kotlin 接口生成请求封装、调用定义、客户端代理和服务端绑定，序列化器由编译器生成。用户资料可以存入 PostgreSQL，也可以使用默认内存仓储。账号模式支持注册、登录、会话轮换、注销和管理员撤销。已在同机两个 Native 服务进程间验证 PostgreSQL 提交通知、订阅补读以及可选的 Redis 资料缓存与共享限流。写调用支持可选的幂等键，数据库调用可按配置输出脱敏的慢查询和连接池指标。仓库的 CI 工作流会在 Linux x64 与 macOS ARM64 上自动执行验收；`v*` 标签会为 Linux x64、Linux ARM64 与 macOS ARM64 构建带清单和校验和的原生发布包。仓库提供部署示例，实际生产上线仍需按目标环境验收。框架模块和 `kotandem-bom` 可发布 Maven 构件到本地或可配置仓库，但未配置签名与中央仓库发布，见 [Maven 构件与 BOM](docs/release/README.md)。
+**当前状态**　根工程是开发快照，支持 HTTP + JSON 单次 RPC 和 WebSocket 订阅。示例可以查询、更新和订阅本人资料。构建时从共享 Kotlin 接口生成请求封装、调用定义、客户端代理和服务端绑定，序列化器由编译器生成。示例后端支持 PostgreSQL、MySQL 和 SQLite，未配置数据源时演示模式使用内存仓储。账号模式支持注册、登录、会话轮换、注销和管理员撤销。已在同机两个 Native 服务进程间验证 PostgreSQL 提交通知、订阅补读以及可选的 Redis 资料缓存与共享限流。写调用支持可选的幂等键，数据库调用可按配置输出脱敏的慢查询和连接池指标。仓库的 CI 工作流会在 Linux x64 与 macOS ARM64 上自动执行验收；`v*` 标签会为 Linux x64、Linux ARM64 与 macOS ARM64 构建带清单和校验和的原生发布包。仓库提供部署示例，实际生产上线仍需按目标环境验收。框架模块和 `kotandem-bom` 可发布 Maven 构件到本地或可配置仓库，但未配置签名与中央仓库发布，见 [Maven 构件与 BOM](docs/release/README.md)。
 
-第八至十三阶段加入了资源作用域、熔断／舱壁／重试预算／限流端口、健康探针与 `/health/*`、`TypedQuery`、`DataLoader`、`upsertAll`、SQLite 与 MySQL 适配器、声明式运行期（含 `@Scheduled` 生成注册器）、文件传输及 CBOR／gzip／批量／SSE 协议扩展、离线缓存与写队列、OTLP JSON／Prometheus 导出、可手动调用的配置重载、Cron／JobLock／JobStore 端口，以及 OpenAPI／SDK 等 CLI 工具。服务端已接入受保护指标出口，样例已注册 PostgreSQL 健康探针；样例入口已可通过 `monitoring.otlp.*` 配置启用增量 OTLP 批导出，正式应用入口已暴露带提交前应用回调的配置重载 API（尚无自动文件轮询），调度器仍是单进程内存实现。共享仓储已按会话方言生成 SQL，三库共享兼容性套件在 SQLite、PostgreSQL 17、MariaDB 13.1.2 和 Oracle MySQL 8.4.13 临时实例通过。详见[框架通用能力](docs/engineering/framework-capabilities.md)。
+第八至十三阶段加入了资源作用域、熔断／舱壁／重试预算／限流端口、健康探针与 `/health/*`、`TypedQuery`、`DataLoader`、`upsertAll`、SQLite 与 MySQL 适配器、声明式运行期（含 `@Scheduled` 生成注册器）、文件传输及 CBOR／gzip／批量／SSE 协议扩展、离线缓存与写队列、OTLP JSON／Prometheus 导出、配置手动重载与可选轮询、Cron／JobLock／JobStore 端口，以及 OpenAPI／SDK 等 CLI 工具。服务端已接入受保护指标出口，样例已注册 PostgreSQL 健康探针；样例入口已可通过 `monitoring.otlp.*` 配置启用增量 OTLP 批导出，正式应用入口已暴露带提交前应用回调与显式间隔轮询的配置重载 API，调度器仍是单进程内存实现。共享仓储已按会话方言生成 SQL，三库共享兼容性套件在 SQLite、PostgreSQL 17、MariaDB 13.1.2 和 Oracle MySQL 8.4.13 临时实例通过。详见[框架通用能力](docs/engineering/framework-capabilities.md)。
 
 [目标架构](docs/architecture/README.md) · [工程设计](docs/engineering/README.md) · [框架通用能力（第四至十三阶段）](docs/engineering/framework-capabilities.md) · [编码规范](docs/engineering/coding.md) · [构建脚本](build.sh)
 
@@ -23,29 +23,33 @@
 
 ## 创建自己的项目
 
-在 SDK 根目录使用 [KoTandem CLI](kotandem-cli) 创建项目。下面的命令会在仓库旁边生成一个独立的 Gradle 工程，包含共享接口 `contract`、原生服务端 `server` 和原生客户端 `client`。
+在 SDK 根目录使用 [KoTandem CLI](kotandem-cli) 创建项目。默认命令会在仓库旁边生成一个独立的最小 Gradle 工程（`minimal` 预设），包含共享接口 `contract`、原生服务端 `server` 和原生客户端 `client`；也可以通过 `--preset`、`--client`、`--db`、`--offline`、`--sdk-mode` 生成 KMP 移动端共享库（JVM + iOS + XCFramework + 可选离线缓存）以及 SQLite／PostgreSQL／MySQL 后台模板：
 
 ```sh
 ./kotandem init ../hello-world --package dev.example.hello
+./kotandem init ../mobile-app --package dev.example.mobile --preset kmp-mobile
+./kotandem init ../service-app --package dev.example.service --preset backend --db postgres
 cd ../hello-world
 ./build.sh
 ```
 
-项目目录必须为空或尚未创建，目录名以小写字母开头，可包含小写字母、数字和连字符，最长 63 个字符。省略 `--package` 时，上例使用 `io.kotandem.example.helloworld`。包名至少两段，每段以小写字母开头，只使用小写字母和数字，不能使用 Kotlin 保留字。新项目自带 Gradle Wrapper 和 `checkStandards`，按照应用包名、模块和职责检查手写源码。
+项目目录必须为空或尚未创建，目录名以小写字母开头，可包含小写字母、数字和连字符，最长 63 个字符。省略 `--package` 时，上例使用 `io.kotandem.example.helloworld`。包名至少两段，每段以小写字母开头，只使用小写字母和数字，不能使用 Kotlin 保留字。新项目自带 Gradle Wrapper 和 `checkStandards`，按照应用包名、模块和职责检查手写源码。`--dry-run` 仅预览将生成的文件清单而不落盘，`--json` 输出稳定的 `kotandem-init` v1 JSON 结果，便于自动化脚本或未来的 IDE 插件复用。
 
-当前通过 Gradle 复合构建使用本地 SDK 源码。生成工程的 `.kotandem-home` 存放本机路径，已加入忽略列表。换机器或在 CI 构建时，设置 `KOTANDEM_HOME` 指向对应版本的 SDK 根目录。插件、CLI 和生成器仅在构建机使用 JVM。
+本地模式（`--sdk-mode local`，默认）通过 Gradle 复合构建使用本地 SDK 源码，生成工程的 `.kotandem-home` 存放本机路径并已加入忽略列表；换机器或在 CI 构建时，设置 `KOTANDEM_HOME` 指向对应版本的 SDK 根目录。`--sdk-mode maven` 则生成基于 `kotandem-bom` 与 `mavenLocal()`／`--maven-repo` 的分模块工程（若 Gradle 插件尚未发布到目标 Maven 仓库，仍可通过 `KOTANDEM_HOME` 本地加载插件）。插件、CLI 和生成器仅在构建机使用 JVM。
 
-CLI 的完整命令列表为 `init`、`generate feature|repository`、`migration create|status|preview`、`inspect`、`openapi`、`sdk`、`doctor`、`dev` 和 `--help`：
+CLI 的完整命令列表为 `init`、`generate feature|repository`、`migration create|status|preview`、`inspect`、`openapi`、`sdk`、`doctor`、`dev`、`--version` 和 `--help`：
 
 ```sh
-./kotandem init DIRECTORY [--package io.example.app]
-./kotandem generate feature|repository NAME
+./kotandem init DIRECTORY [--package io.example.app] [--preset minimal|backend|kmp-mobile] [--client native-cli|kmp-shared] [--db none|sqlite|postgres|mysql] [--offline] [--sdk-mode local|maven] [--sdk-version VERSION] [--maven-repo URL] [--dry-run] [--json]
+./kotandem generate feature NAME [--http]
+./kotandem generate repository NAME
 ./kotandem migration create NAME | status [--json] [--connect] | preview [VERSION|NAME] [--json] [--sql]
 ./kotandem inspect SELECTOR [--json] [--contract FILE]
 ./kotandem openapi [--contract FILE] [--out FILE] [--check]
 ./kotandem sdk --language typescript|swift --out DIR [--contract FILE] [--check] [--force]
-./kotandem doctor [--database]
+./kotandem doctor [--database] [--json]
 ./kotandem dev [--once] [--target TARGET] [--task TASK]
+./kotandem --version
 ./kotandem --help
 ```
 
@@ -81,7 +85,7 @@ CLI 可以直接从版本 1 源码级契约清单生成文档和只含类型与�
 
 - `openapi [--contract FILE] [--out FILE] [--check]` 严格校验 `format`、`version`、API/路由/字段重名、递归类型引用、HTTP 元数据和约束边界；省略 `--contract` 时沿用 `inspect` 的清单查找规则。省略 `--out` 时只把 OpenAPI 3.1.0 JSON 写到 stdout；`--check` 需要 `--out`，只比较已有文件而不写入，缺失或过期时退出码为 1。输出拒绝覆盖输入契约清单，也拒绝通过符号链接写入。错误信息只包含清单路径、JSON 字段路径和结构原因，不回显清单中的值。
 - OpenAPI 约定：没有 HTTP 元数据的 RPC 路由映射为 `POST /rpc/<route>`，其参数映射为 JSON 请求体对象；带 `httpMethod`/`httpPath` 的条目使用声明的 HTTP 方法、路径以及参数的 `path`/`query`/`body` 绑定和外部名（没有 binding 的旧清单按参数名匹配路径占位符）。DTO、枚举和 opaque 类型放在 `components.schemas`，以类型全名为键：`required` 只包含无默认值字段，有默认值的字段带 `x-kotandem-has-default`；可空类型使用 OpenAPI 3.1 的 `anyOf` 加 `type: "null"`；`List`/`Set` 为数组（`Set` 加 `uniqueItems`），`Map` 为带 `additionalProperties` 的对象，`enum` 为字符串枚举。`length`、`size`、`range`、`matches` 映射到对应的 JSON Schema 关键字，全部约束保留在 `x-kotandem-constraints`；`signature` 类型和 raw 类型退化为带说明的 object。API 全名、方法名、稳定路由、策略（匿名、只读、幂等、流式、角色、权限及角色组／权限组）、传输类型、响应 codec 以及 API 版本／废弃信息放在 `x-kotandem-*` 扩展中。路径、schema、字段和枚举项按稳定顺序输出；循环 DTO 只使用 `$ref`，不会展开递归。流式条目分别描述 `GET /events/<route>`（SSE）与 `GET /sync/<route>`（WebSocket 升级），不再映射为普通 `POST /rpc/<route>`。标准响应在 200 中生成 code／message／data／requestId／timestamp 信封，并生成带 ErrorBody 或标准错误结构的 400、401、403、404、409、413、415、429、500、502、503、504 响应；其他 codec 保持原始返回类型。
-- `sdk --language typescript|swift --out DIR [--contract FILE] [--check] [--force]` 生成类型、API 客户端和传输接口。TypeScript 输出 `kotandem-client.ts`：DTO、枚举、请求类型、API 接口、`KotandemTransport`、`createKoTandemFetchTransport`（fetch 单次 RPC/HTTP 与 SSE 订阅的运行时实现，支持 token、routePrefix、标准响应信封和 `KotandemHttpError`）。Swift 输出 `KotandemClient.swift`，包含 DTO/请求 struct、API 协议、`KotandemURLSessionTransport` 与 `KotandemClient` 适配器，支持单次 RPC/HTTP 和 SSE。SSE 尚未支持游标续传、自动重连和 WebSocket multiplex，也没有重试或会话刷新。DTO 字段可空、集合、枚举和嵌套引用会保留；TypeScript 属性名用 JSON 字符串保持原键，Swift 用 `CodingKeys` 保留原始键，并在保留字或重名时改用安全属性名。非 ASCII 或可能破坏生成代码的标识符会被拒绝，错误只报告 JSON 字段路径。
+- `sdk --language typescript|swift --out DIR [--contract FILE] [--check] [--force]` 生成类型、API 客户端和传输接口。TypeScript 输出 `kotandem-client.ts`：DTO、枚举、请求类型、API 接口、`KotandemTransport`、`createKoTandemFetchTransport`（fetch 单次 RPC/HTTP 与 SSE、WebSocket 订阅的运行时实现，支持 token、routePrefix、标准响应信封和 `KotandemHttpError`）。Swift 输出 `KotandemClient.swift`，包含 DTO/请求 struct、API 协议、`KotandemURLSessionTransport` 与 `KotandemClient` 适配器，支持单次 RPC/HTTP、SSE 和 WebSocket。两个 SDK 的[单订阅 WebSocket](docs/engineering/offline-operations.md#10-控制台sdk-和测试助手)需显式开启。尚未支持游标续传、自动重连、连接复用或会话刷新。DTO 字段可空、集合、枚举和嵌套引用会保留；TypeScript 属性名用 JSON 字符串保持原键，Swift 用 `CodingKeys` 保留原始键，并在保留字或重名时改用安全属性名。非 ASCII 或可能破坏生成代码的标识符会被拒绝，错误只报告 JSON 字段路径。
 - SDK 输出目录中内容相同的文件保持不变；内容不同的既有文件默认拒绝（退出码 1），只有显式 `--force` 才覆盖生成器自己的文件，目录内其他文件不受影响；符号链接和契约清单不会被覆盖。`--check` 只比较、不写入，也不能与 `--force` 同时使用。Swift 输出已在 macOS Swift 6.3.3 上通过 `swiftc -typecheck` 与本地 URLSession 回环验证；其他目标平台的编译和运行仍需接入方验证。
 
 构建结束会打印两个可执行文件路径。以下以 Apple Silicon 为例，Linux 用户将 `macosArm64` 换成输出中的目标名。在同一终端启动服务，看到 `server.ready` 后再调用客户端。
@@ -123,7 +127,7 @@ fun main(args: Array<String>) = kotandemApplication(args) {
 - 支持 `.yaml`、`.yml`、`.json`，单文件上限 256 KiB。根键为 `kotandem`，只允许声明过的嵌套映射与标量。环境由 `KOTANDEM_ENV`、基础文件的 `application.environment`、默认 `development` 依次决定。覆盖文件禁止改变环境。
 - 以 `config/application.yaml` 为例，先读取基础文件，再按字段覆盖 `application-{environment}.yaml`，只有开发环境继续加载 `application-local.yaml`。自定义文件沿用相同文件名与扩展名规则。客户端使用 `client-*.yaml`，只读取 `client.scheme`、`client.host`、`client.port` 及环境选择。远程客户端要求 HTTPS。
 - 参考 [application-local.example.yaml](config/application-local.example.yaml) 配置数据库和 Redis。将所需字段写入已忽略的 `config/application-local.yaml`。账号模式需完成数据库迁移并移除演示令牌。文件内的密码、完整连接串和令牌只接受整值 `${ENV_NAME}`，缺失的必需引用会阻止启动。不会递归解析或执行表达式。
-- 数据源字段为 `datasource.default` 下的 `driver`、`host`、`port`、`database`、`username`、`password`，对应 `KOTANDEM_PG_DRIVER/HOST/PORT/DATABASE/USERNAME/PASSWORD`（各项都使用 `KOTANDEM_PG_` 前缀）。单独设置连接池参数不会启用数据库。完整连接串 `KOTANDEM_POSTGRES` 或 `datasource.default.connection` 优先于分项配置。
+- 数据源字段为 `datasource.default` 下的 `driver`、`host`、`port`、`database`、`username`、`password`，对应 `KOTANDEM_PG_DRIVER/HOST/PORT/DATABASE/USERNAME/PASSWORD`（各项都使用 `KOTANDEM_PG_` 前缀）。单独设置连接池参数不会启用数据库。PostgreSQL 的完整连接串 `KOTANDEM_POSTGRES` 或 `datasource.default.connection` 优先于分项配置。MySQL 和 SQLite 拒绝混用该连接串。三种驱动沿用同一组字段，配置示例及独立迁移命令见[示例后端切换数据库](docs/engineering/database-adapters.md#示例后端切换数据库)。
 
 构建完成后，可在独立终端中预览内存演示的配置和模块启动顺序。以下示例使用临时令牌，其他宿主机替换目标名即可。
 
@@ -135,13 +139,15 @@ KOTANDEM_ENV=test KOTANDEM_TOKEN="$(python3 -c 'import secrets; print(secrets.to
 
 预检成功返回 `config.valid` 和预定启动顺序，内存模式的模块为 `["profiles","updates","idempotency"]`。配置错误返回 `config.invalid` 和选项名，退出码为 2。预检不会输出令牌、连接串、套接字路径和命名空间，也不会连接外部服务、加载数据库驱动或开放端口。受管迁移的版本可通过 [--migration-status](#结构校验与版本迁移) 单独查询。服务可达性与端口占用需在实际启动时验证。
 
+**OTLP 端点热更新**　示例后端已启用 OTLP 时，可在启动前设置 `monitoring.otlp.reloadIntervalMillis` 或 `KOTANDEM_OTLP_RELOAD_INTERVAL_MS`。默认值为 0，设为 1 到 3600000 毫秒后，入口在资源就绪后开始轮询。开启轮询时，`monitoring.otlp.endpoint` 只接受 HTTP 或 HTTPS 的 IPv4 或 DNS 主机、可选端口和可选末尾斜杠，例如 `http://127.0.0.1:4318`。建议原子替换配置文件。持久化后端也可独立启用[连接池重载](docs/engineering/offline-operations.md#7-连接池重载)。两者同时开启时轮询间隔须一致，同一次变更多种资源会拒绝整次重载。预检仅输出轮询间隔和是否已启用 OTLP，不输出端点。详见[配置重载](docs/engineering/framework-capabilities.md#配置重载)。
+
 **覆盖顺序**　以测试环境端口为例，命令行端口优先，其次为 `KOTANDEM_TEST_PORT`、`KOTANDEM_PORT`、测试环境文件、基础文件和默认值。其他后端选项同样优先使用环境变量。显式空串会进入校验。只有端口支持命令行覆盖，例如 `"$server" --check-config 8081`。环境选择器 `KOTANDEM_ENV` 直接读取，取值如下。
 
 | 环境 | 默认端口 | 认证 |
 |---|---|---|
 | `development`（默认） | 8080 | 默认 demo，可切换 accounts |
 | `test` | 0，由系统分配 | 默认 demo，可切换 accounts |
-| `production` | 8080 | 只允许 accounts，要求 PostgreSQL，禁止演示令牌 |
+| `production` | 8080 | 只允许 accounts，要求持久化数据库，禁止演示令牌 |
 
 | 通用选项 | 默认值 | 允许范围 |
 |---|---|---|
@@ -255,7 +261,7 @@ RemoteUserUpdates(connection).observeUser(id).collect { user ->
 ```
 
 - **身份与传输**　客户端连接 `/sync/v1.user.observe`，通过首个 JSON 文本帧提交令牌、输入和可选游标。禁止将令牌写入 URL 或日志。仅本机回环允许明文连接，远程客户端使用 HTTPS 对应的 WSS。每轮查询校验当前身份和用户归属，发送前复核会话。固定令牌失效时结束订阅。使用可轮换会话时，客户端收到 `unauthenticated` 后刷新并按游标续传，成功确认数据或心跳前最多刷新一次。撤销、刷新失败或权限不足时终止。
-- **交付与恢复**　首次返回快照，随后按用户版本号交付。收集者处理完一条后才确认，服务端收到确认再发送下一条。空闲约 3 秒发送心跳，首帧和确认限时 15 秒。传输 I/O 故障连续重试最多 5 次，退避上限从 250 毫秒逐次翻倍至 4 秒，每次在上限的约 75% 至 100% 之间随机等待。成功交付业务数据或发出有效心跳的确认后重置失败次数，心跳不改变游标。只有握手成功时不重置。CLI 耗尽网络重试后输出 `network_error` 并以状态码 1 退出。重连携带已交付游标，丢弃重复增量。游标只在本次收集期间有效，重新收集从快照开始。
+- **交付与恢复**　首次返回快照，随后按用户版本号交付。收集者处理完一条后才确认，服务端收到确认再发送下一条。空闲约 3 秒发送心跳，首帧和确认限时 15 秒。传输 I/O 故障连续重试最多 5 次，退避上限从 250 毫秒逐次翻倍至 4 秒，每次在上限的约 75% 至 100% 之间随机等待。成功交付业务数据或发出有效心跳的确认后重置失败次数，心跳不改变游标。只有握手成功时不重置。CLI 耗尽网络重试后输出 `network_error` 并以状态码 1 退出。重连携带已交付游标，丢弃重复增量。普通订阅的游标只在本次收集期间有效，重新收集从快照开始。跨进程恢复见[离线资料与写队列](#离线资料与写队列)。
 - **留存与负载**　内存与 PostgreSQL 都按用户保留最近 128 个版本。历史不足或游标超前时返回当前快照。内存重启会丢失历史。PostgreSQL 触发器在更新事务内保存公开资料，回滚不会产生可读事件。历史表包含旧用户名与头像，管理备份和访问权限时一并考虑。等待确认时不占用事务连接。安装通知迁移后，空闲订阅在收到通知或心跳到期时复查。
 - **专项测试**　`./build.sh sync` 包含下文 PostgreSQL 验收，另需当前 Python 环境提供 `websockets`（已验证 13.1）。[协议测试](tools/test_sync.py)覆盖回滚、确认、心跳、断线补发、去重、过期游标、跨用户拒绝和会话撤销。它还会启动两个独立服务实例，在临时数据库中断开一条监听连接并模拟通知缺失。常规 `smoke` 和 `postgres` 不需要这个 Python 包。
 
@@ -277,6 +283,31 @@ RemoteUserUpdates(connection).observeUser(id).collect { user ->
 3. [订阅处理器](kotandem-server/src/commonMain/kotlin/io/kotandem/server/transport/Subscriptions.kt)先取得等待句柄，再验证身份并查询。即使通知恰好在查询和等待之间到达，也能继续读取。监听断线记录 `sync.disconnected`，重试间隔从 500 毫秒递增至 30 秒。业务连接可用期间，心跳继续补读。
 
 示例只允许订阅本人资料，按已验证的用户标识选择分区。同分区用户仍会一起补读，分区号不参与授权。新增跨用户订阅时需按实际资源调整路由或沿用全量唤醒。尚未验证跨主机网络故障、数据库主从切换和生产负载。
+
+## 离线资料与写队列
+
+[Android 示例](samples/android-client)通过 Room 持久化资料、队列与订阅游标，使用 Keystore 保护短期凭证。接入和验收步骤见[离线业务与运维](docs/engineering/offline-operations.md)。
+
+桌面示例客户端通过 `--offline <文件> <端口> <命令> [参数]` 显式启用。普通命令不读写离线文件。沿用[手动调用](#手动调用)的 `client` 和 `KOTANDEM_TOKEN`，在服务运行时先取得一次资料。以下命令逐条执行，每次都启动新进程。
+
+```sh
+state="$(mktemp -d)/profiles.json"
+"$client" --offline "$state" 8080 get
+"$client" --offline "$state" 8080 watch 1
+# 演示模式断网后仍可执行下面三条命令
+"$client" --offline "$state" 8080 cached
+"$client" --offline "$state" 8080 queue "Han"
+"$client" --offline "$state" 8080 status
+# 恢复原服务后依次提交，再查询当前资料
+"$client" --offline "$state" 8080 flush
+```
+
+- **读资料**　`get` 先访问服务器，仅网络故障或超时才回退到 24 小时内的已确认资料。`cached` 直接读取，未命中返回 `not_found`。资料调用收到未认证、禁止访问或资源不存在时清理缓存和游标，保留未提交写入。
+- **改名**　`queue` 用共享契约校验后入队，缓存仍显示已确认的资料。`status` 只显示本地记录 ID、状态和尝试次数。`flush` 按顺序提交，遇到失败立即停止。恢复后再次执行可复用原始幂等键。服务端确认后重新查询最新资料，避免旧的幂等回放响应覆盖其他设备的新值。如果最后查询失败，可用 `status` 确认队列，再用 `get` 刷新。
+- **处理阻塞**　首次尝试前持久化时间戳。重试时距首次尝试满 24 小时、时钟回退到该时刻之前、缺少预期版本或服务端版本已变化时进入 `CONFLICT`，防止在服务端去重记录过期后盲目重放。遇到 `CONFLICT` 或 `REJECTED` 时先核实服务端资料。用 `latest` 联网核对资料和版本。确认仍要覆盖冲突时，用 `reapply <本地记录ID>@<版本>` 生成新幂等键。确认放弃时用 `discard <本地记录ID>` 移除阻塞的队首，后继项需要重新核对。再执行 `flush` 或 `sync`。跨重启去重依赖服务端持久化幂等记录，内存后端重启会丢失记录。
+- **续传**　`watch [条数]` 首次获得快照。重启后从已保存版本的下一条开始，没有新变化时等待。若缓存过期、缓存和游标不匹配、更新已确认或查询返回不同版本，则重新请求快照。服务端历史不足时也会返回快照。单订阅 WebSocket 的 `observeChanges` 保留版本与快照标记，[资料仓储](samples/user-client/src/commonMain/kotlin/io/kotandem/app/client/repository/OfflineProfiles.kt)保存缓存和游标后再输出资料。以 `.sqlite` 结尾的桌面文件对每条变更使用事务，其余文件沿用 JSON 顺序写入。命令退出后没有后台任务。
+
+**存储边界**　使用当前用户独占的可信目录。CLI 持有同目录的 `.lock` 文件锁，锁忙时拒绝进入。同一文件只允许一个写入者，内容为明文，包含公开资料、待提交名称和幂等键。文件按服务地址、登录模式和用户 ID 分区，不保存密码或令牌。切换到同地址的新部署时使用新文件。账号使用 `--offline` 时每次启动都要联网登录。macOS ARM64 和 Linux 桌面可改用[钥匙串模式](#macos-钥匙串与离线登录)在短期内离线操作。`./build.sh sync` 使用临时 PostgreSQL 和独立文件验证服务停机、顺序重放、幂等恢复和游标续传。
 
 ## 日志与监控
 
@@ -361,7 +392,7 @@ val db = postgres(connectionInfo, telemetry = SqlTelemetry(monitor, interceptors
 - 发现不兼容时输出 `schema.invalid`、映射字段及原因，退出码为 3。示例仅为 `kotandem.users` 生成实体描述。账号表保留具名列检查，订阅仍按版本表和触发器选择模式。长度限制、索引、外键、触发器实现、权限及任意 SQL 的语义仍需数据库集成测试。
 - `--check-config` 保持离线。查看已记录版本用 `--migration-status`，该命令连接数据库但不建表，也不逐列检查实体。
 
-**新建演示库**　准备一个独立的空数据库，按[本机配置示例](config/application-local.example.yaml) 设置数据源和对应环境变量。确认目标库允许创建模式。下面的 `--migrate` 会应用 [001 至 009](samples/backend/sql)，包含演示用户、账号表、订阅版本、通知触发器、幂等记录表和带租约围栏的事务发件箱。执行前应确认目标数据库，避免在业务库中写入演示数据。
+**新建演示库**　准备一个独立的空数据库，按[本机配置示例](config/application-local.example.yaml) 设置数据源和对应环境变量。确认目标库允许创建模式。下面的 `--migrate` 会应用 [001 至 011](samples/backend/sql)，包含演示用户、账号表、订阅版本、通知触发器、幂等记录表、带租约围栏的事务发件箱、持久化收件记录和归档表。执行前应确认目标数据库，避免在业务库中写入演示数据。
 
 ```sh
 ./build.sh one backend macosArm64
@@ -400,9 +431,12 @@ psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/005_us
 psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/006_idempotency.sql
 psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/007_outbox.sql
 psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/008_outbox_leases.sql
+psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/009_idempotency_tenant.sql
+psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/010_inbox.sql
+psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/011_message_archive.sql
 ```
 
-手工管理的旧库按顺序补齐缺少的 `003`、`004`、`005`、`006`、`007`、`008` 和 `009`。已安装 `004` 的库追加 `005`、`006`、`007`、`008` 和 `009`。`009` 为幂等表增加租户列并将其纳入主键；启用新版幂等服务端前必须先应用它。`008` 为发件箱表增加 `lease_id` 和 `version` 围栏列，使用新版发件箱适配器前必须先应用。部署新版服务后即可按分区唤醒，未升级数据库时仍支持空载荷广播。`v1.user.update` 的契约现在声明为 `@Idempotent`，升级服务端前必须先应用 `006`，否则写请求因缺少幂等表而失败。
+手工管理的旧库按编号顺序补齐所需脚本。`011` 支持[按批归档死信和收件记录](docs/engineering/offline-operations.md#消息归档)。`010` 添加收件记录与发件箱主题索引，启用资料缓存失效中继前必须先应用。`009` 为幂等表增加租户列并将其纳入主键；启用新版幂等服务端前必须先应用它。`008` 为发件箱表增加 `lease_id` 和 `version` 围栏列，使用新版发件箱适配器前必须先应用。部署新版服务后即可按分区唤醒，未升级数据库时仍支持空载荷广播。`v1.user.update` 的契约现在声明为 `@Idempotent`，升级服务端前必须先应用 `006`，否则写请求因缺少幂等表而失败。
 
 重启时保持相同的连接配置，首次查询会读回上次保存的用户名。完成后用 `unset KOTANDEM_POSTGRES` 恢复内存模式。凭证通过受控配置或 libpq 的密码文件提供，避免放入命令行、源码及日志。
 
@@ -697,13 +731,14 @@ export KOTANDEM_REDIS_NAMESPACE=demo
 - 也可配置 `redis.transport: tcp`、`host`、`port`、`namespace`，对应 `KOTANDEM_REDIS_` 前缀。Unix 和 TCP 两种方式互斥，均支持 `password` 和 `database`。每条新连接先完成可选 AUTH 和 SELECT，再发送业务命令。TCP 未实现 TLS、ACL 用户名或集群发现，仅在可信私有网络或本机使用。
 - [原生适配器](kotandem-cache-redis/src/nativeMain/kotlin/io/kotandem/cache/redis/store/Redis.kt)复用 Ktor Network，使用 [RESP2](https://redis.io/docs/latest/develop/reference/protocol-spec/) 的有限命令集。每个适配器按需创建并复用最多 8 条连接，每条连接同时只执行一条命令，含等待在内超时 1 秒。读完完整响应才归还连接，超时、取消和协议错误会淘汰连接。失败命令不自动重放，后续请求可重新建连。关闭适配器时释放空闲连接，借出的连接在归还时关闭。
 - 账号模式下可用 `redis.profileCache: false` 或 `KOTANDEM_REDIS_PROFILE_CACHE=false` 让资料直查 PostgreSQL，继续使用 Redis 共享注册与登录额度。此时只需 `001` 和 `002`，订阅仍需 `003`。该开关只接受 `true` 和 `false`，默认跟随 Redis，单独设置不会启用 Redis。`--check-config` 中的 `profile_cache` 表示资料缓存实际是否启用。
-- 不再使用 Redis 时，设置 `redis.enabled: false` 或移除整组配置后重启所有实例。仅移除一个变量会导致启动时配置校验失败。
+- 可选的 `redis.profileInvalidation: true` 或 `KOTANDEM_REDIS_PROFILE_INVALIDATION=true` 需要 PostgreSQL、已启用的资料缓存和迁移至 `010` 的库。默认关闭，修改后重启。离线预检只显示 `profile_invalidation` 布尔值，正式启动才只读检查表结构。
+- 不再使用 Redis 时，先关闭资料失效中继，再设置 `redis.enabled: false` 或移除整组配置后重启所有实例。仅移除一个变量会导致启动时配置校验失败。
 
 ### 一致性与失败处理
 
 [用户资料仓储](samples/backend/src/commonMain/kotlin/io/kotandem/app/backend/repository/CachedUsers.kt)只缓存通过资源归属校验的 `user.get` 结果。每次先从 PostgreSQL 读取当前版本号和行版本标记 [xmin](https://www.postgresql.org/docs/17/ddl-system-columns.html)，再使用带用户 ID 和版本的键访问 Redis。未命中时重新在同一条 SQL 中读取资料和对应版本。旧查询即使延迟回填也不会覆盖新键。未提交和回滚的更新不会切换可见版本。
 
-每个值最多 64 KiB，过期时间 30 秒。资料变更后旧键自然过期。命中时仍需一次数据库版本查询，未命中时需要两次查询。该方案优先保证读到已提交版本。可用[本机基准](#资料查询基准)比较缓存开销。写入、订阅历史、角色和会话校验直接访问 PostgreSQL。
+每个值最多 64 KiB，过期时间 30 秒。默认让旧键自然过期。命中时仍需一次数据库版本查询，未命中时需要两次查询。该方案优先保证读到已提交版本。可用[本机基准](#资料查询基准)比较缓存开销。写入、订阅历史、角色和会话校验直接访问 PostgreSQL。
 
 | 情况 | 处理方式 |
 |---|---|
@@ -714,6 +749,16 @@ export KOTANDEM_REDIS_NAMESPACE=demo
 | 共享额度耗尽 | 返回 `429 rate_limited`，拒绝请求不延长窗口 |
 
 共享计数通过 [Redis Lua 脚本](https://redis.io/docs/latest/develop/programmability/eval-intro/)在一个有期限的哈希中同时检查全局和登录名额度。该键被淘汰或 Redis 丢失数据会重置窗口，部署时应避免计数键被提前淘汰。实例之间没有共享密码计算信号量。
+
+### 可选的跨实例资料缓存失效
+
+开启后，各实例仍先查 PostgreSQL 版本，再查本地缓存（最多 256 项、10 秒）与共享 Redis。所有实例应使用同一 Redis 地址、库号与命名空间，并允许 `DEL`、`PUBLISH` 和 `SUBSCRIBE`。Redis Pub/Sub 的频道按命名空间隔离，不同环境须使用不同命名空间。
+
+1. `v1.user.update` 锁定旧版本，将资料修改、幂等响应和旧缓存键事件放在同一事务内。入队失败时全部回滚。事件只携带旧键，含用户 ID，需限制表与频道的访问权限。
+2. 每个实例的[中继](samples/backend/src/nativeMain/kotlin/io/kotandem/app/backend/bootstrap/ProfileInvalidation.kt)只领取 `profile.invalidate.<namespace>.<database>` 主题。删除共享旧键后广播键名，各订阅者只清本地层。空队列每 500 毫秒检查一次。其他消费者也应限定主题，避免全量领取。
+3. [收件记录](samples/backend/sql/010_inbox.sql)按消费者和消息 ID 去重。Redis 操作期间会占用一个数据库连接。删除或发布失败时回滚收件记录，退避重试，累计 10 次失败后转死信。恢复后可调用 `requeueDeadLetter`。收件记录不会自动清理，归档前须确认对应消息已不能重投。
+
+Redis 与 PostgreSQL 不能一起回滚。中继在收件事务提交前崩溃可能重复删除和广播，两项操作均可重复。订阅断线可能漏收消息，直接执行 SQL 更新也不会经仓储入队。数据库版本校验仍然生效，晚到的旧键回填会自然过期。`./build.sh redis` 使用临时实例验证回滚、双进程失效、删除与发布失败重试、重启去重。
 
 ### 资料查询基准
 
@@ -730,11 +775,11 @@ python3 tools/benchmark.py macosArm64 --storage all --workers 4 --warmup 10 --re
 
 ## 账号登录与会话
 
-`KOTANDEM_AUTH=accounts` 使用 PostgreSQL 和 OpenSSL 3。服务端禁止同时设置演示令牌。开发和测试环境未指定模式时使用 `demo`，生产配置只允许 `accounts`。两种模式都只监听回环地址。使用 `./build.sh postgres` 可在一次性测试库内完成账号验收，无需手动准备账号或数据库。
+`KOTANDEM_AUTH=accounts` 使用已迁移的持久化数据库和 OpenSSL 3。服务端禁止同时设置演示令牌。开发和测试环境未指定模式时使用 `demo`，生产配置只允许 `accounts`。演示模式只允许使用回环地址。使用 `./build.sh postgres` 可在一次性测试库内完成账号验收，无需手动准备账号或数据库。
 
 ### 本地运行
 
-在第一个终端切换到项目根目录，准备独立的本地演示库。下面使用上文的 `kotandem_demo`。第一次执行时按顺序运行以下四份脚本。如果账号模式的服务已经运行，先停止该实例。Linux x64 将两个终端的目标替换为 `linuxX64`。
+在第一个终端切换到项目根目录，准备独立的本地演示库。下面使用上文的 `kotandem_demo`。首次手工建库时按顺序执行以下脚本，包括离线改名依赖的幂等表和租户列。如果账号模式的服务已经运行，先停止该实例。Linux x64 将两个终端的目标替换为 `linuxX64`。
 
 ```sh
 unset KOTANDEM_TOKEN
@@ -745,6 +790,8 @@ psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/002_au
 psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/003_user_updates.sql
 psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/004_user_notifications.sql
 psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/005_user_update_partitions.sql
+psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/006_idempotency.sql
+psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/009_idempotency_tenant.sql
 ./build.sh all macosArm64
 ./samples/backend/build/bin/macosArm64/debugExecutable/backend.kexe 8080
 ```
@@ -761,6 +808,31 @@ python3 -c 'import getpass; print(getpass.getpass())' | "$client" 8080
 
 CLI 从管道读取一行密码，普通调用登录后读取或修改自己的资料，结束时注销。注册返回 `accepted`，重名时保留原密码。初始显示名为 `Member`。创建的角色固定为 `user`，管理员只能由受信任的数据库管理者授予。注册和改名请求均不能提交角色。
 
+### macOS 钥匙串与离线登录
+
+macOS ARM64 客户端可显式选择 `--keychain`。沿用上文的账号和本地服务，在同一终端逐条执行。所有命令使用同一服务地址、登录名和资料文件绝对路径。
+
+```sh
+unset KOTANDEM_TOKEN
+export KOTANDEM_LOGIN=alice
+client=./samples/user-client/build/bin/macosArm64/debugExecutable/user-client.kexe
+state="$(mktemp -d)/profiles.json"
+python3 -c 'import getpass; print(getpass.getpass())' | "$client" --keychain "$state" 8080 login
+"$client" --keychain "$state" 8080 get
+# 有效期内可断网执行
+"$client" --keychain "$state" 8080 cached
+"$client" --keychain "$state" 8080 queue "Han"
+"$client" --keychain "$state" 8080 status
+# 恢复服务后提交并注销
+"$client" --keychain "$state" 8080 flush
+"$client" --keychain "$state" 8080 logout
+```
+
+- 只有 `login` 读取密码。钥匙串保存用户 ID、访问令牌、登录时间和作用域，密码和刷新令牌不落盘。默认使用当前用户的默认钥匙串，也可将 `KOTANDEM_CLIENT_KEYCHAIN` 设为已有独立钥匙串的绝对路径。Linux 桌面同一开关使用用户会话的 Secret Service，需安装 `libsecret-1.so.0`，不使用钥匙串路径。
+- 每次启动命令时按本机时间检查身份。从发起登录起满 14 分钟或时钟早于登录时间时清除凭证，需重新联网登录。有效期内重复登录返回 `conflict`。断网时无法感知远端撤销，联网调用收到 `unauthenticated` 后清除凭证。客户端不自动刷新。
+- `logout` 联网注销会话并清除本地凭证。断网可用 `forget` 仅清除本地凭证，服务端会话仍可能有效。两者都会保留明文资料文件和待提交写入。请使用私有目录并串行访问。重新登录同一账号后可继续提交，`watch` 和 `discard` 的用法见[离线资料与写队列](#离线资料与写队列)。
+- 在 macOS ARM64 上执行 `./build.sh smoke && python3 tools/test_keychain.py`，用临时钥匙串和独立 PostgreSQL 验证跨进程登录、离线改名、恢复提交和注销。
+
 ### 共享接口与权限
 
 [AccountApi](samples/user-contract/src/commonMain/kotlin/io/kotandem/feature/user/contract/api/AccountApi.kt) 和 [SessionApi](samples/user-contract/src/commonMain/kotlin/io/kotandem/feature/user/contract/api/SessionApi.kt) 自动生成双端代码。新增公开方法时必须明确修改构建脚本中的匿名路由清单，名单与接口不匹配将导致生成失败。以下均为 `POST /rpc/<路由>`。
@@ -774,7 +846,7 @@ CLI 从管道读取一行密码，普通调用登录后读取或修改自己的�
 | `v1.auth.revoke` | Bearer 且为 admin | `userId`，撤销该用户的全部会话并返回数量 |
 
 - 访问令牌有效期最多 15 分钟，会话自登录起最多 168 小时。刷新不会延长会话总时长。重用已消费的刷新令牌会撤销该会话，包括刚换发的令牌。
-- [账号 CLI](samples/user-client/src/cliMain/kotlin/io/kotandem/app/client/bootstrap/Main.kt) 使用 [ClientSession](kotandem-client/src/commonMain/kotlin/io/kotandem/client/session/ClientSession.kt) 在内存中管理一次登录。每次调用或建立订阅时检查令牌年龄，默认满 14 分钟按需刷新。并发调用共用轮换结果。刷新使用独立的匿名客户端。刷新失败、响应丢失、轮换中途取消或用户标识改变时清空凭证，需重新登录。
+- 常规[账号 CLI](samples/user-client/src/cliMain/kotlin/io/kotandem/app/client/bootstrap/Main.kt) 使用 [ClientSession](kotandem-client/src/commonMain/kotlin/io/kotandem/client/session/ClientSession.kt) 在内存中管理一次登录。每次调用或建立订阅时检查令牌年龄，默认满 14 分钟按需刷新。并发调用共用轮换结果。刷新使用独立的匿名客户端。刷新失败、响应丢失、轮换中途取消或用户标识改变时清空凭证，需重新登录。
 - 仅将可安全重复的读方法加入 `retryableReads`。示例只允许 `v1.user.get` 在明确收到 HTTP 401 和 `unauthenticated` 后换令牌重试一次。改名、注销和其他写入不自动重放。服务端注销后调用 `session.clear()` 清空内存凭证。
 - [认证模块](kotandem-auth) 使用 OpenSSL 3 的 scrypt，参数为 N=32768、r=8、p=3，每个密码使用独立的 16 字节盐。两种令牌分别随机生成 32 字节，[数据库](samples/backend/sql/002_auth.sql)仅存 SHA-256 摘要。参数选择参见 [OWASP 密码存储指南](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#scrypt)。
 - 注册与登录共用 60 秒固定窗口，每个登录名最多 8 次，全局最多 60 次。默认按进程计数，重启清零。启用 Redis 后同一命名空间共享额度。每个进程仍同时最多处理 2 个密码请求。超限返回 429。过期会话在同一账号再次登录时清理，长期闲置账号仍需定期清理。
@@ -1080,7 +1152,7 @@ val client = KoTandemClient.create(endpoint) {
 | 模块 | 职责 |
 |---|---|
 | [kotandem-core](kotandem-core) | 环境配置、类型化模块装配、请求身份、运行时事件、插件生命周期、资源作用域、健康探针与韧性端口 |
-| [kotandem-config](kotandem-config) | 配置文件、环境覆盖、数据库与缓存配置校验，以及显式调用的配置快照重载 |
+| [kotandem-config](kotandem-config) | 配置文件、环境覆盖、数据库与缓存配置校验，以及配置快照重载与可选轮询 |
 | [kotandem-monitoring](kotandem-monitoring) | 服务端可选插件，负责结构化日志、有界队列、运行计数、OTLP JSON 与 Prometheus 导出 |
 | [kotandem-monitoring-otlp](kotandem-monitoring-otlp) | 可选的 Ktor OTLP/HTTP JSON 传输、增量批导出器（有界队列、重试、关闭排空）与快照导出助手 |
 | [kotandem-audit](kotandem-audit) | 审计事件端口；按白名单 JSON Lines 追加到本地文件 |
@@ -1101,6 +1173,7 @@ val client = KoTandemClient.create(endpoint) {
 | [kotandem-scheduler](kotandem-scheduler) | 单进程协程调度、Cron 表达式、JobLock／JobStore，JSON 文件 JobStore 与恢复助手 |
 | [kotandem-file](kotandem-file) | 文件元数据、存储端口与内存／本地实现、Range、进度和续传模型 |
 | [kotandem-offline](kotandem-offline) | 客户端离线缓存策略、写队列、游标与增量同步 |
+| [kotandem-offline-room](kotandem-offline-room) | 可选 Android Room 事务存储和 Keystore 凭证适配，使用 `-PkoAndroid=true` 启用 |
 | [kotandem-bom](kotandem-bom) | Java Platform 约束 BOM，统一根构建实际包含的框架模块版本 |
 | [kotandem-codegen](kotandem-codegen) | 生成 RPC、实体映射、仓储实现、迁移清单、类型化 SQL、声明式／调度注册器及静态模块装配代码 |
 | [kotandem-gradle-plugin](kotandem-gradle-plugin) | 注册生成任务，连接 KMP 源集与生成文件 |
@@ -1144,7 +1217,7 @@ python3 tools/test_release.py macosArm64 release
 - Linux ARM64 在本机虚拟机中实际运行了客户端测试程序和独立的 Native 客户端、服务端，覆盖 RPC、订阅快照、在途请求排空及两种退出信号。Linux 使用[信号处理器](kotandem-server/src/nativeInterop/cinterop/shutdown.def)记录退出请求，由[服务协程](kotandem-server/src/commonMain/kotlin/io/kotandem/server/transport/KoTandem.kt)每 50 毫秒检查标志。信号处理器属于整个进程，部署采用每进程一个服务端实例。
 - 编译通过只说明该目标产物可构建。实际部署仍须在对应系统验证网络、动态库、退出行为和凭证策略。`/ready` 和 `/health/ready` 要求服务已经接受流量，再评估已注册的 readiness 检查；样例在配置 PostgreSQL 时注册 `SELECT 1` 探针，因此会访问数据库，没有 Redis 探针。`/health/live` 只评估 liveness，不执行 readiness／startup 依赖。Native 引擎收到 `SIGTERM` 或 `SIGINT` 后撤销就绪状态并停止接入。服务等待进行中的请求限时结束，再取消后台监听、逆序释放模块和插件。端口关闭后探针会连接失败。部署时还需在目标环境核对停机时限。
 
-[CI 工作流](.github/workflows/ci.yml)配置为在 Linux x64 与 macOS ARM64 的 GitHub 托管运行器上安装 JDK 17、Python 3.12、PostgreSQL 17、Redis、libpq 和 OpenSSL 3，然后调用 `./build.sh ci`。工作流由推送、拉取请求和手工触发，不依赖仓库密钥或生产凭证。Linux x64 验收由该工作流提供；Linux ARM64 需要匹配宿主运行器，不能用交叉编译替代。
+[CI 工作流](.github/workflows/ci.yml)配置为在 Linux x64 与 macOS ARM64 的 GitHub 托管运行器上安装 JDK 17、Python 3.12、PostgreSQL 17、Redis、libpq 和 OpenSSL 3，然后调用 `./build.sh ci`。另有三库后端、Android Room 模拟器、Collector、控制台、钥匙串与生成 SDK 的检查。工作流由推送、拉取请求、手工和每周定时触发。定时任务额外运行一小时 PostgreSQL HTTP 长稳并上传报告。Linux ARM64 需要匹配宿主运行器。
 
 验证工具一览（新增模块的单元测试随 `./build.sh test jvm`／宿主机 Native 测试运行；`./build.sh one <模块> <目标>` 只编译目标模块）：
 
@@ -1154,6 +1227,7 @@ python3 tools/test_release.py macosArm64 release
 | [`tools/test_cli.py`](tools/test_cli.py) | 临时工程的 init/generate、doctor、migration、inspect、openapi、sdk 和退出码 |
 | [`tools/test_native.py`](tools/test_native.py) | 两个真实 Native 进程的 RPC、订阅、权限和停机 |
 | [`tools/test_faults.py`](tools/test_faults.py) | 截断请求、过载、错误关联头、请求超时和重启恢复 |
+| [`tools/test_backend_databases.py`](tools/test_backend_databases.py) | 临时 SQLite 和 MySQL 8.4 的后端迁移、资料、轮询订阅、账号与事务幂等测试 |
 | [`tools/test_postgres.py`](tools/test_postgres.py)、[`tools/test_auth.py`](tools/test_auth.py)、[`tools/test_sync.py`](tools/test_sync.py) | 临时 PostgreSQL 的迁移／结构、账号、并发和订阅；由 `./build.sh postgres`／`sync` 编排 |
 | [`tools/test_redis.py`](tools/test_redis.py) | 由 `./build.sh redis` 启动的临时 PostgreSQL 与 Redis，覆盖缓存、限流与故障降级 |
 | [`tools/test_scaffold.py`](tools/test_scaffold.py) | 独立模板工程的规范检查、增量构建和原生调用 |

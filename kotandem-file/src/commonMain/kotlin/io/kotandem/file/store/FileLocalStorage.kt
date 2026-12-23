@@ -50,7 +50,7 @@ class FileLocalStorage(
     directory: String,
     private val policy: FilePolicy = FilePolicy(),
 ) : FileStorage {
-    private val fileSystem: FileSystem = FileSystem.SYSTEM
+    private val fileSystem: FileSystem = localFileSystem()
     private val mutex = Mutex()
     private val root: Path
 
@@ -311,3 +311,6 @@ private const val HEADER_BLOCK_SIZE = 4096
 private const val CONTENT_BLOCK_SIZE = HEADER_BLOCK_SIZE.toLong()
 private val HEADER_MAGIC = byteArrayOf('K'.code.toByte(), 'T'.code.toByte(), 'F'.code.toByte(), '1'.code.toByte())
 private val FILE_HEADER_JSON = Json { ignoreUnknownKeys = true }
+
+/** 仅在提供系统文件访问的平台取得 Okio 文件系统。 */
+internal expect fun localFileSystem(): FileSystem

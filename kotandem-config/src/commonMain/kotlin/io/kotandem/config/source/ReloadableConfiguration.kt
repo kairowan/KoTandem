@@ -3,11 +3,16 @@ package io.kotandem.config.source
 import io.kotandem.core.config.Configuration
 import io.kotandem.core.config.InvalidSetting
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -68,7 +73,7 @@ sealed interface ConfigurationReloadResult {
  * 并额外解析全部白名单字段、调用 [validate] 预检。快照的 Configuration 冻结为该版本的解析值与 ENV，
  * 之后环境改变必须再次 reload；未列入 fields 的环境变量键不会进入快照。任何一步失败都保留旧快照，不递增 revision，
  * 不发送通知，也不把文件原文、凭证或异常消息放进结果。
- * 不启动轮询或后台协程；只有调用方显式执行 reload 才读取文件与环境，Flow 订阅本身不会触发读取。
+ * 默认不启动后台协程；显式调用 [startPolling] 可按间隔重载，Flow 订阅本身不会触发读取。
  * 配置更新只更换快照，不重建已启动的连接、线程池、监听器或服务；需要新设置的资源必须由应用在明确
  * 边界重建。较旧快照及其派生的设置对象也不得被生命周期更长的资源继续持有。
  */
@@ -124,8 +129,8 @@ class ReloadableConfiguration private constructor(
         if (baseFilePresent && !filePresent) {
             return@withLock ConfigurationReloadResult.Failed(previous.revision, "CONFIG_FILE")
         }
-        baseFilePresent = filePresent
         if (loaded.hasSameSettings(previous)) {
+            baseFilePresent = filePresent
             return@withLock ConfigurationReloadResult.Unchanged(previous.revision)
         }
         try {
@@ -137,6 +142,7 @@ class ReloadableConfiguration private constructor(
         } catch (_: Exception) {
             return@withLock ConfigurationReloadResult.Failed(previous.revision, CONFIG_APPLY_KEY)
         }
+        baseFilePresent = filePresent
         current.value = loaded
         updates.tryEmit(loaded)
         ConfigurationReloadResult.Updated(loaded)
@@ -150,6 +156,34 @@ class ReloadableConfiguration private constructor(
         is ConfigurationReloadResult.Updated -> result.snapshot
         is ConfigurationReloadResult.Unchanged -> snapshot
         is ConfigurationReloadResult.Failed -> throw InvalidSetting(result.key)
+    }
+
+    /**
+     * 在 [scope] 中按 [intervalMillis] 串行轮询并调用 [tryReload]；返回的 [Job] 由调用方取消。
+     *
+     * 首次轮询发生在等待一个间隔之后；加载、校验或应用失败只保留旧快照，下一轮继续尝试。
+     * 连续相同的失败只调用一次 [onFailure]，成功后重置。回调抛出异常会终止轮询。
+     * 不并发执行两次重载，重载与回调耗时从下一次等待开始计算。取消传播并停止后续轮询。
+     */
+    fun startPolling(
+        scope: CoroutineScope,
+        intervalMillis: Long,
+        onFailure: (ConfigurationReloadResult.Failed) -> Unit = {},
+        apply: suspend (ConfigurationSnapshot) -> Unit = {},
+    ): Job {
+        require(intervalMillis in 1..3_600_000) { "Invalid configuration polling interval" }
+        return scope.launch {
+            var previousFailure: ConfigurationReloadResult.Failed? = null
+            while (isActive) {
+                delay(intervalMillis)
+                val failure = tryReload(apply) as? ConfigurationReloadResult.Failed
+                if (failure != null && failure != previousFailure) {
+                    val key = failure.key
+                    onFailure(if (key in fields.values || key in pollingErrorKeys) failure else failure.copy(key = "CONFIG"))
+                }
+                previousFailure = failure
+            }
+        }
     }
 
     companion object {
@@ -184,6 +218,10 @@ class ReloadableConfiguration private constructor(
 
 private const val CONFIGURATION_ERROR_KEY = "CONFIG"
 private const val CONFIG_APPLY_KEY = "CONFIG_APPLY"
+private val pollingErrorKeys = setOf(
+    "CONFIG", "CONFIG_APPLY", "CONFIG_RESTART_REQUIRED", "CONFIG_FILE", "CONFIG_FORMAT",
+    "CONFIG_ROOT", "CONFIG_SIZE", "CONFIG_KEY", "ENV",
+)
 private val configurationKeyPattern = Regex("[A-Z][A-Z0-9_]*")
 
 private fun safeConfigurationKey(key: String): String =

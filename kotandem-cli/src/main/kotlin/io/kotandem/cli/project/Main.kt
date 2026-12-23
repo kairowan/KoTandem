@@ -24,13 +24,17 @@ private fun runCli(args: Array<String>): Int {
                 println(USAGE)
                 0
             }
+            VersionCommand -> {
+                println("KoTandem CLI $CLI_VERSION")
+                0
+            }
             is InitCommand -> {
                 createProject(command)
                 0
             }
             is FeatureCommand -> {
                 val project = loadProject(currentDirectory())
-                executeGeneration("Feature '${command.name}'", planFeature(project, command.name), project)
+                executeGeneration("Feature '${command.name}'", planFeature(project, command.name, command.http), project)
                 0
             }
             is RepositoryCommand -> {

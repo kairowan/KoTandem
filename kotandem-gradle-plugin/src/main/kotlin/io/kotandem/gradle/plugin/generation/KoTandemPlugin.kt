@@ -179,6 +179,12 @@ class KoTandemExtension internal constructor(private val root: Project, private 
         generateData(target, packageName, "migrations", "sql")
     }
 
+    /** 独立生成 sql/<variant> 内的版本清单，不与默认清单混合编号。 */
+    fun migrations(target: Project, packageName: String, variant: String) {
+        require(variant.matches(Regex("[a-z][a-z0-9]*"))) { "Invalid migration variant" }
+        generateData(target, packageName, "migrations", "sql/$variant", variant.replaceFirstChar(Char::uppercase))
+    }
+
     /** 从模块源根解析显式 @Mapper 接口与 DTO，在 commonMain 生成无反射实现类。 */
     fun mappers(target: Project, packageName: String, sourceRoot: String = "src/commonMain/kotlin") {
         mappers(target, packageName, listOf(sourceRoot))
@@ -209,12 +215,12 @@ class KoTandemExtension internal constructor(private val root: Project, private 
         attach(target, "commonMain", output, task)
     }
 
-    private fun generateData(target: Project, packageName: String, kind: String, path: String) {
+    private fun generateData(target: Project, packageName: String, kind: String, path: String, variant: String = "") {
         val source = target.file(path)
-        val output = target.layout.buildDirectory.dir("generated/kotandem/$kind")
+        val output = target.layout.buildDirectory.dir("generated/kotandem/$kind$variant")
         val arguments = listOf("--$kind", packageName, root.relativePath(source), root.relativePath(output.get()))
         val suffix = target.path.split(':', '-').joinToString("") { it.replaceFirstChar(Char::uppercase) }
-        val task = root.tasks.register("generate$suffix${kind.replaceFirstChar(Char::uppercase)}", JavaExec::class.java) {
+        val task = root.tasks.register("generate$suffix${kind.replaceFirstChar(Char::uppercase)}$variant", JavaExec::class.java) {
             it.group = "kotandem"
             it.classpath = tools
             it.mainClass.set("io.kotandem.codegen.generator.MainKt")

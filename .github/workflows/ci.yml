@@ -4,6 +4,8 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "23 2 * * 0"
 
 permissions:
   contents: read
@@ -45,6 +47,59 @@ jobs:
         run: python3 -m pip install websockets==13.1
       - name: Run acceptance suite
         run: ./build.sh ci
+      - name: Check the read-only local console
+        run: python3 tools/test_dev_console.py
+      - name: Exercise SQLite backend
+        run: python3 tools/test_backend_databases.py linuxX64
+
+      - name: Exercise isolated Linux MySQL
+        run: |
+          sudo apt-get install -y mysql-server-core-8.0 mysql-client-core-8.0 libmysqlclient-dev
+          python3 tools/test_backend_databases.py linuxX64 --mysql-home /usr
+      - name: Verify OTLP with the upstream Collector
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o collector.tgz https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.128.0/otelcol_0.128.0_linux_amd64.tar.gz
+          echo "d540b402b8f1f1c261b58af4ac56d9284d675748a3876f2608e454b8af00d6a5  collector.tgz" | sha256sum -c -
+          tar -xzf collector.tgz otelcol
+          cd "$GITHUB_WORKSPACE"
+          python3 tools/test_collector.py linuxX64 "$RUNNER_TEMP/otelcol"
+      - name: Weekly PostgreSQL soak
+        if: github.event_name == 'schedule'
+        run: python3 tools/test_soak.py linuxX64 --storage postgres --hours 1 --pause 0.02 > soak.json
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'schedule'
+        with:
+          name: postgres-soak
+          path: soak.json
+
+  android-room:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-37.0" "platforms;android-36" "build-tools;36.0.0"
+      - name: Prepare a disposable database and the Native backend
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16 postgresql-client-16 libpq5 openssl
+          echo "KOTANDEM_PG_BIN=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
+          ./build.sh one backend linuxX64
+          ./gradlew -PkoTarget=jvm -PkoAndroid=true :android-client:assembleDebugAndroidTest
+      - name: Enable KVM
+        run: sudo chmod a+rw /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          emulator-port: 5554
+          script: |
+            ./gradlew -PkoTarget=jvm -PkoAndroid=true :kotandem-offline-room:connectedDebugAndroidTest
+            python3 tools/test_android_profiles.py linuxX64 emulator-5554
 
   macos-arm64:
     name: macOS ARM64
@@ -71,3 +126,19 @@ jobs:
         run: python3 -m pip install websockets==13.1
       - name: Run acceptance suite
         run: ./build.sh ci
+      - name: Exercise SQLite backend
+        run: python3 tools/test_backend_databases.py macosArm64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify generated TypeScript and Swift WebSocket clients
+        run: |
+          npm install --prefix "$RUNNER_TEMP/sdk-tools" typescript@5.9.3
+          export PATH="$RUNNER_TEMP/sdk-tools/node_modules/.bin:$PATH"
+          python3 tools/test_sdk_websocket.py macosArm64
+      - name: Exercise isolated Keychain and PostgreSQL
+        run: python3 tools/test_keychain.py
+      - name: Exercise isolated MySQL 8.4 backend
+        run: |
+          brew install mysql@8.4
+          python3 tools/test_backend_databases.py macosArm64 --mysql-home "$(brew --prefix mysql@8.4)"

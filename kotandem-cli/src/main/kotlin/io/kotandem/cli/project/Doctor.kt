@@ -15,10 +15,11 @@ internal fun runDoctor(start: Path, command: DoctorCommand = DoctorCommand()): I
         findProjectRoot(start)
     } catch (error: CliFailure) {
         report.add(CheckStatus.FAIL, "structure", error.message ?: "Not a KoTandem project")
-        report.print()
+        emitDoctorReport(report, command.json)
         return 1
     }
-    checkSdk(root, report)
+    val manifest = readProjectManifest(root)
+    checkSdk(root, manifest.sdkMode, report)
     checkJava(report)
     checkWrapper(root, report)
     val buildText = readOrReport(root, "build.gradle.kts", report)
@@ -34,7 +35,7 @@ internal fun runDoctor(start: Path, command: DoctorCommand = DoctorCommand()): I
     if (buildText != null && settingsText != null) {
         val problems = mutableListOf<String>()
         if (!buildText.contains("io.kotandem")) problems.add("build.gradle.kts does not apply the io.kotandem plugin")
-        if (".kotandem-home" !in settingsText && "KOTANDEM_HOME" !in settingsText) {
+        if (manifest.sdkMode == SdkMode.LOCAL && ".kotandem-home" !in settingsText && "KOTANDEM_HOME" !in settingsText) {
             problems.add("settings.gradle.kts does not resolve the SDK from KOTANDEM_HOME or .kotandem-home")
         }
         if (modules.isEmpty()) problems.add("no Gradle modules with a src directory were found")
@@ -67,7 +68,7 @@ internal fun runDoctor(start: Path, command: DoctorCommand = DoctorCommand()): I
     } else {
         report.add(CheckStatus.FAIL, "structure", "Cannot read build.gradle.kts and settings.gradle.kts")
     }
-    checkConfigs(root, report)
+    checkConfigs(root, manifest.clientKind, report)
     checkGeneratedSources(root, modules, report)
     checkSql(root, modules, serverModule, appPackage, buildText, report)
     checkContractBaselines(root, report)
@@ -77,8 +78,13 @@ internal fun runDoctor(start: Path, command: DoctorCommand = DoctorCommand()): I
         "runtime-connectivity",
         "No database or Redis connection was attempted; runtime config preflight is a separate command",
     )
-    report.print()
+    emitDoctorReport(report, command.json)
     return if (report.failed()) 1 else 0
+}
+
+private fun emitDoctorReport(report: DoctorReport, json: Boolean) {
+    if (json) println(encodeCliJson(report.toJson()))
+    else report.print()
 }
 
 private fun readOrReport(root: Path, relative: String, report: DoctorReport): String? {
@@ -95,7 +101,16 @@ private fun readOrReport(root: Path, relative: String, report: DoctorReport): St
     }
 }
 
-private fun checkSdk(root: Path, report: DoctorReport) {
+private fun checkSdk(root: Path, sdkMode: SdkMode, report: DoctorReport) {
+    if (sdkMode == SdkMode.MAVEN) {
+        val resolution = inspectSdk(root)
+        if (resolution.selected != null && resolution.problems.isEmpty()) {
+            report.add(CheckStatus.PASS, "sdk", "maven mode configured (local plugin fallback available via ${resolution.source})")
+        } else {
+            report.add(CheckStatus.PASS, "sdk", "maven mode configured (dependencies resolved from Maven/BOM)")
+        }
+        return
+    }
     val resolution = inspectSdk(root)
     if (resolution.selected != null && resolution.problems.isEmpty()) {
         report.add(CheckStatus.PASS, "sdk", "resolved from ${resolution.source}: ${resolution.selected}")
@@ -167,7 +182,7 @@ private fun countTemplatePlaceholders(root: Path, modules: List<String>): Int {
     return count
 }
 
-private fun checkConfigs(root: Path, report: DoctorReport) {
+private fun checkConfigs(root: Path, clientKind: ClientKind, report: DoctorReport) {
     val configDir = root.resolve("config")
     if (!Files.isDirectory(configDir)) {
         report.add(CheckStatus.WARN, "config", "config directory is absent; only environment or --config modes are available")
@@ -235,7 +250,7 @@ private fun checkConfigs(root: Path, report: DoctorReport) {
     if (!foundPrimaryApplication) {
         report.add(CheckStatus.WARN, "config", "no config/application.yaml or application.yml found")
     }
-    if (!foundPrimaryClient) {
+    if (!foundPrimaryClient && clientKind == ClientKind.NATIVE_CLI) {
         report.add(CheckStatus.WARN, "config", "no config/client.yaml or client.yml found")
     }
     report.add(

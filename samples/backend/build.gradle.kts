@@ -14,6 +14,8 @@ kotlin {
     sourceSets.matching { it.name == "nativeMain" }.configureEach {
         dependencies {
             implementation(project(":kotandem-data-postgres"))
+            implementation(project(":kotandem-data-mysql"))
+            implementation(project(":kotandem-data-sqlite"))
             implementation(project(":kotandem-cache-redis"))
             implementation(project(":kotandem-monitoring-otlp"))
         }

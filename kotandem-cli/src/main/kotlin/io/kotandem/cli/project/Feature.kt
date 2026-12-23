@@ -3,7 +3,7 @@ package io.kotandem.cli.project
 import java.nio.file.Files
 
 /** 规划最小纵向功能切片，并在写入前检查模块结构、冲突和全部接线锚点。 */
-internal fun planFeature(project: KoTandemProject, name: String): GenerationPlan {
+internal fun planFeature(project: KoTandemProject, name: String, http: Boolean = false): GenerationPlan {
     val contractModule = project.contractModule
     val clientModule = project.clientModule
     if (contractModule != "contract" || clientModule != "client") {
@@ -18,7 +18,8 @@ internal fun planFeature(project: KoTandemProject, name: String): GenerationPlan
     val apiPath = "$contractModule/src/commonMain/kotlin/$base/contract/api/${type}Api.kt"
     val dtoPath = "$contractModule/src/commonMain/kotlin/$base/contract/dto/${type}Dto.kt"
     val servicePath = "$serverModule/src/commonMain/kotlin/$base/$serverModule/service/${type}Service.kt"
-    val api = template("FeatureApi.kt", mapOf("pkg" to project.appPackage, "Name" to type, "name" to name))
+    val apiTemplate = if (http) "FeatureHttpApi.kt" else "FeatureApi.kt"
+    val api = template(apiTemplate, mapOf("pkg" to project.appPackage, "Name" to type, "name" to name))
     val dto = template("FeatureDto.kt", mapOf("pkg" to project.appPackage, "Name" to type, "name" to name))
     val service = template(
         "FeatureService.kt",
@@ -35,6 +36,11 @@ internal fun planFeature(project: KoTandemProject, name: String): GenerationPlan
         ?: throw CliRuntimeException("Missing build.gradle.kts")
     var build = buildOriginal
     val apiFqcn = "${project.appPackage}.contract.api.${type}Api"
+    val serverExpr = if ("findProject(\":$serverModule\")" in build) {
+        "findProject(\":$serverModule\")"
+    } else {
+        "project(\":$serverModule\")"
+    }
     if (!Regex("\\bapi\\s*=\\s*\"${Regex.escape(apiFqcn)}\"").containsMatchIn(build)) {
         val proxy = singleQuotedValue(build, "proxyPackage") ?: "${project.appPackage}.client.proxy"
         val binding = singleQuotedValue(build, "bindingPackage")
@@ -47,7 +53,7 @@ internal fun planFeature(project: KoTandemProject, name: String): GenerationPlan
             "    api = \"$apiFqcn\",",
             "    contract = project(\":$contractModule\"),",
             "    client = project(\":$clientModule\"),",
-            "    server = project(\":$serverModule\"),",
+            "    server = $serverExpr,",
             "    proxyPackage = \"$proxy\",",
             "    bindingPackage = \"$binding\",",
             ")",

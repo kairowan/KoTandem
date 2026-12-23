@@ -1,5 +1,10 @@
 package io.kotandem.cli.project
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
 /** 离线诊断项的状态；只有 FAIL 会让命令以非零退出码结束。 */
 internal enum class CheckStatus(val label: String) {
     PASS("PASS"),
@@ -28,6 +33,39 @@ internal class DoctorReport {
             "Doctor summary: ${counts[CheckStatus.PASS] ?: 0} passed, ${counts[CheckStatus.WARN] ?: 0} warning(s), " +
                 "${counts[CheckStatus.FAIL] ?: 0} failed, ${counts[CheckStatus.SKIP] ?: 0} skipped."
         )
+    }
+
+    /** 以稳定 v1 JSON 结构输出全部检查项与汇总计数。 */
+    fun toJson(): JsonObject {
+        val counts = checks.groupingBy { it.status }.eachCount()
+        return buildJsonObject {
+            put("format", "kotandem-doctor")
+            put("version", 1)
+            put("ok", !failed())
+            put(
+                "summary",
+                buildJsonObject {
+                    put("passed", counts[CheckStatus.PASS] ?: 0)
+                    put("warnings", counts[CheckStatus.WARN] ?: 0)
+                    put("failed", counts[CheckStatus.FAIL] ?: 0)
+                    put("skipped", counts[CheckStatus.SKIP] ?: 0)
+                },
+            )
+            put(
+                "checks",
+                buildJsonArray {
+                    for (check in checks) {
+                        add(
+                            buildJsonObject {
+                                put("status", check.status.label)
+                                put("title", check.title)
+                                put("detail", check.detail)
+                            },
+                        )
+                    }
+                },
+            )
+        }
     }
 
     /** 是否有阻止成功的 FAIL 项。 */

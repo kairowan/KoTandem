@@ -8,7 +8,13 @@ KoTandem CLI
 
 Usage:
   kotandem init DIRECTORY [--package io.example.app]
-  kotandem generate feature NAME
+                [--preset minimal|backend|kmp-mobile]
+                [--client native-cli|kmp-shared]
+                [--db none|sqlite|postgres|mysql]
+                [--offline]
+                [--sdk-mode local|maven] [--sdk-version VERSION] [--maven-repo URL]
+                [--dry-run] [--json]
+  kotandem generate feature NAME [--http]
   kotandem generate repository NAME
   kotandem migration create NAME
   kotandem migration status [--json] [--connect]
@@ -16,15 +22,23 @@ Usage:
   kotandem inspect SELECTOR [--json] [--contract FILE]
   kotandem openapi [--contract FILE] [--out FILE] [--check]
   kotandem sdk --language typescript|swift --out DIR [--contract FILE] [--check] [--force]
-  kotandem doctor [--database]
+  kotandem doctor [--database] [--json]
   kotandem dev [--once] [--target TARGET] [--task TASK]
+  kotandem --version
   kotandem --help
 
 Commands:
   init                     Create a standalone Gradle project from the SDK.
+                           --preset chooses a starter bundle (minimal, backend,
+                           kmp-mobile); --client, --db and --offline override it.
+                           kmp-shared generates a KMP mobile/shared library with
+                           JVM, iOS and XCFramework targets. --sdk-mode maven uses
+                           kotandem-bom and Maven repositories. --dry-run previews
+                           planned files without writing; --json prints JSON.
   generate feature NAME    Generate a shared API and DTO, a server implementation
                            stub, and the RPC and assembly wiring. NAME is a lowercase
-                           identifier such as user.
+                           identifier such as user. --http generates @Get/@Path
+                           HTTP routes instead of @RpcMethod.
   generate repository NAME Generate an @Entity and @Repository interface in the
                            server persistence package. NAME is UpperCamelCase.
   migration create NAME    Add the next NNN_NAME.sql transaction template. NAME uses
@@ -55,7 +69,7 @@ Commands:
                            baselines without connecting to databases or Redis.
                            --database adds datasource presence, migration envelope and
                            destructive-operation preflight. Database connection checks
-                           are reported as SKIP, never as a pass.
+                           are reported as SKIP, never as a pass. --json prints JSON.
   dev                      Delegate to Gradle's linkDebugExecutable task. Gradle
                            watches its own inputs and reruns; press Ctrl-C to stop.
                            Use --once for one round, --target to select -PkoTarget and
@@ -72,8 +86,15 @@ check failure, 2 invalid arguments. SKIP means the check was not performed.
 
 private val targetPattern = Regex("[A-Za-z][A-Za-z0-9]*")
 private val taskPattern = Regex("[:A-Za-z0-9_.-]+")
+private val sdkVersionPattern = Regex("[A-Za-z0-9_.+-]{1,64}")
 private val migrationSelectorPattern = Regex("[0-9A-Za-z_.-]{1,128}")
 private val inspectSelectorPattern = Regex("[A-Za-z0-9_.]+")
+private const val initUsage =
+    "Usage: kotandem init DIRECTORY [--package io.example.app] " +
+        "[--preset minimal|backend|kmp-mobile] [--client native-cli|kmp-shared] " +
+        "[--db none|sqlite|postgres|mysql] [--offline] " +
+        "[--sdk-mode local|maven] [--sdk-version VERSION] [--maven-repo URL] " +
+        "[--dry-run] [--json]"
 private const val migrationUsage =
     "Usage: kotandem migration create NAME | status [--json] [--connect] | " +
         "preview [VERSION|NAME] [--json] [--sql]"
@@ -81,6 +102,7 @@ private const val migrationUsage =
 /** 将命令行参数转换为已校验的命令；所有用法错误都以退出码 2 结束。 */
 internal fun parseCommand(args: Array<String>): Command {
     if (args.isEmpty() || args[0] in setOf("-h", "--help", "help")) return HelpCommand
+    if (args.size == 1 && args[0] in setOf("-v", "--version", "version")) return VersionCommand
     if (args.any { it == "-h" || it == "--help" }) return HelpCommand
     return when (args[0]) {
         "init" -> parseInit(args.drop(1))
@@ -188,30 +210,146 @@ private fun optionValue(args: List<String>, index: Int, name: String, usage: Str
 }
 
 private fun parseInit(args: List<String>): Command {
-    val allowed = args.size == 1 || args.size == 3 && args[1] == "--package"
-    if (!allowed) throw CliUsageException("Usage: kotandem init DIRECTORY [--package io.example.app]")
+    var directory: String? = null
+    var packageName: String? = null
+    var preset: ProjectPreset? = null
+    var client: ClientKind? = null
+    var database: DatabaseKind? = null
+    var offline: Boolean? = null
+    var sdkMode: SdkMode? = null
+    var sdkVersion: String? = null
+    var mavenRepo: String? = null
+    var dryRun = false
+    var json = false
+    var index = 0
+    while (index < args.size) {
+        val argument = args[index]
+        when {
+            argument == "--package" || argument.startsWith("--package=") -> {
+                if (packageName != null) throw CliUsageException("Duplicate option: --package")
+                packageName = optionValue(args, index, "--package", initUsage)
+                if (argument == "--package") index++
+            }
+            argument == "--preset" || argument.startsWith("--preset=") -> {
+                if (preset != null) throw CliUsageException("Duplicate option: --preset")
+                val raw = optionValue(args, index, "--preset", initUsage)
+                preset = ProjectPreset.parse(raw)
+                    ?: throw CliUsageException("Invalid preset: use minimal, backend or kmp-mobile")
+                if (argument == "--preset") index++
+            }
+            argument == "--client" || argument.startsWith("--client=") -> {
+                if (client != null) throw CliUsageException("Duplicate option: --client")
+                val raw = optionValue(args, index, "--client", initUsage)
+                client = ClientKind.parse(raw)
+                    ?: throw CliUsageException("Invalid client kind: use native-cli or kmp-shared")
+                if (argument == "--client") index++
+            }
+            argument == "--db" || argument.startsWith("--db=") -> {
+                if (database != null) throw CliUsageException("Duplicate option: --db")
+                val raw = optionValue(args, index, "--db", initUsage)
+                database = DatabaseKind.parse(raw)
+                    ?: throw CliUsageException("Invalid database: use none, sqlite, postgres or mysql")
+                if (argument == "--db") index++
+            }
+            argument == "--offline" -> {
+                if (offline == true) throw CliUsageException("Duplicate option: --offline")
+                offline = true
+            }
+            argument == "--sdk-mode" || argument.startsWith("--sdk-mode=") -> {
+                if (sdkMode != null) throw CliUsageException("Duplicate option: --sdk-mode")
+                val raw = optionValue(args, index, "--sdk-mode", initUsage)
+                sdkMode = SdkMode.parse(raw)
+                    ?: throw CliUsageException("Invalid SDK mode: use local or maven")
+                if (argument == "--sdk-mode") index++
+            }
+            argument == "--sdk-version" || argument.startsWith("--sdk-version=") -> {
+                if (sdkVersion != null) throw CliUsageException("Duplicate option: --sdk-version")
+                val raw = optionValue(args, index, "--sdk-version", initUsage)
+                if (!sdkVersionPattern.matches(raw)) throw CliUsageException("Invalid SDK version")
+                sdkVersion = raw
+                if (argument == "--sdk-version") index++
+            }
+            argument == "--maven-repo" || argument.startsWith("--maven-repo=") -> {
+                if (mavenRepo != null) throw CliUsageException("Duplicate option: --maven-repo")
+                val raw = optionValue(args, index, "--maven-repo", initUsage)
+                if (!validMavenRepo(raw)) {
+                    throw CliUsageException("Invalid Maven repository URL: use http://, https:// or file:")
+                }
+                mavenRepo = raw
+                if (argument == "--maven-repo") index++
+            }
+            argument == "--dry-run" -> {
+                if (dryRun) throw CliUsageException("Duplicate option: --dry-run")
+                dryRun = true
+            }
+            argument == "--json" -> {
+                if (json) throw CliUsageException("Duplicate option: --json")
+                json = true
+            }
+            argument.startsWith("-") -> throw CliUsageException(initUsage)
+            directory != null -> throw CliUsageException(initUsage)
+            else -> directory = argument
+        }
+        index++
+    }
+    val rawTarget = directory ?: throw CliUsageException(initUsage)
+    val resolvedMode = sdkMode ?: SdkMode.LOCAL
+    if (mavenRepo != null && resolvedMode != SdkMode.MAVEN) {
+        throw CliUsageException("--maven-repo requires --sdk-mode maven")
+    }
     val target = try {
-        Path.of(args[0]).toAbsolutePath().normalize()
+        Path.of(rawTarget).toAbsolutePath().normalize()
     } catch (_: InvalidPathException) {
         throw CliUsageException("Invalid destination path")
     }
-    return InitCommand(target, args.getOrNull(2))
+    return InitCommand(
+        target = target,
+        packageName = packageName,
+        preset = preset ?: ProjectPreset.MINIMAL,
+        client = client,
+        database = database,
+        offline = offline,
+        sdkMode = resolvedMode,
+        sdkVersion = sdkVersion ?: CLI_VERSION,
+        mavenRepo = mavenRepo,
+        dryRun = dryRun,
+        json = json,
+    )
 }
 
+private fun validMavenRepo(url: String): Boolean =
+    (url.startsWith("https://") || url.startsWith("http://") || url.startsWith("file:")) &&
+        url.length <= 512 &&
+        url.none { it.isWhitespace() || it.isISOControl() || it == '"' || it == '\'' || it == '\\' || it == '$' }
+
 private fun parseGenerate(args: List<String>): Command {
-    if (args.isEmpty()) throw CliUsageException("Usage: kotandem generate feature|repository NAME")
-    val name = args.getOrNull(1)
-    if (args.size != 2 || name == null) {
-        throw CliUsageException("Usage: kotandem generate feature|repository NAME")
-    }
+    if (args.isEmpty()) throw CliUsageException("Usage: kotandem generate feature NAME [--http] | repository NAME")
     return when (args[0]) {
         "feature" -> {
-            if (!validFeatureName(name)) {
+            var name: String? = null
+            var http = false
+            for (argument in args.drop(1)) {
+                when {
+                    argument == "--http" -> {
+                        if (http) throw CliUsageException("Duplicate option: --http")
+                        http = true
+                    }
+                    argument.startsWith("-") -> throw CliUsageException("Usage: kotandem generate feature NAME [--http]")
+                    name != null -> throw CliUsageException("Usage: kotandem generate feature NAME [--http]")
+                    else -> name = argument
+                }
+            }
+            val selected = name ?: throw CliUsageException("Usage: kotandem generate feature NAME [--http]")
+            if (!validFeatureName(selected)) {
                 throw CliUsageException("Invalid feature name: use a lowercase identifier such as user")
             }
-            FeatureCommand(name)
+            FeatureCommand(selected, http = http)
         }
         "repository" -> {
+            val name = args.getOrNull(1)
+            if (args.size != 2 || name == null) {
+                throw CliUsageException("Usage: kotandem generate repository NAME")
+            }
             if (!validRepositoryName(name)) {
                 throw CliUsageException("Invalid repository name: use an UpperCamelCase type name such as User")
             }
@@ -282,16 +420,21 @@ private fun parseMigrationPreview(args: List<String>): Command {
 
 private fun parseDoctor(args: List<String>): Command {
     var database = false
+    var json = false
     for (argument in args) {
         when (argument) {
             "--database" -> {
                 if (database) throw CliUsageException("Duplicate option: --database")
                 database = true
             }
-            else -> throw CliUsageException("Usage: kotandem doctor [--database]")
+            "--json" -> {
+                if (json) throw CliUsageException("Duplicate option: --json")
+                json = true
+            }
+            else -> throw CliUsageException("Usage: kotandem doctor [--database] [--json]")
         }
     }
-    return DoctorCommand(database = database)
+    return DoctorCommand(database = database, json = json)
 }
 
 private fun parseInspect(args: List<String>): Command {

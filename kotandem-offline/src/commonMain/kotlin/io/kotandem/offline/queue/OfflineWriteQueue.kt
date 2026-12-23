@@ -32,7 +32,20 @@ class OfflineWriteQueue(
     private val store: LocalStore,
     private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val idGenerator: () -> String = ::newMutationId,
+    private val maxEntries: Int = 1024,
+    private val maxPayloadBytes: Long = 8L * 1024 * 1024,
 ) {
+    init {
+        require(maxEntries > 0 && maxPayloadBytes > 0)
+    }
+
+    private fun checkCapacity(existing: List<OfflineMutation>, payload: String) {
+        val used = existing.sumOf { it.payload.encodeToByteArray().size.toLong() }
+        if (existing.size >= maxEntries || payload.encodeToByteArray().size > maxPayloadBytes - used) {
+            throw QueueCapacityExceeded()
+        }
+    }
+
     private val lockGuard = Mutex()
     private val accountLocks = mutableMapOf<String, Mutex>()
 
@@ -48,6 +61,7 @@ class OfflineWriteQueue(
         operation: String,
         payload: String,
         idempotencyKey: String,
+        expectedVersion: Long? = null,
     ): OfflineMutation {
         requireOfflineIdentifier(account, "account")
         requireOfflineIdentifier(operation, "operation")
@@ -56,6 +70,7 @@ class OfflineWriteQueue(
             val existing = readAll(account)
             existing.firstOrNull { it.operation == operation && it.idempotencyKey == idempotencyKey }
                 ?.let { return@withAccountLock it }
+            checkCapacity(existing, payload)
             val id = idGenerator()
             requireOfflineIdentifier(id, "mutation ID")
             require(existing.none { it.id == id }) { "Duplicate mutation ID" }
@@ -66,6 +81,7 @@ class OfflineWriteQueue(
                 payload = payload,
                 idempotencyKey = idempotencyKey,
                 createdAt = clock(),
+                expectedVersion = expectedVersion,
                 attempts = 0,
                 state = MutationState.PENDING,
                 sequence = (existing.maxOfOrNull { it.sequence } ?: 0L) + 1L,
@@ -103,17 +119,28 @@ class OfflineWriteQueue(
      * 运行，禁止回调本队列的同账户方法，否则会死锁。
      */
     suspend fun flush(account: String, submit: suspend (OfflineMutation) -> MutationResult) {
+        drain(account, false, submit)
+    }
+
+    /** 依赖顺序的写入遇到首个未成功项即停止。已保留的冲突或拒绝也会阻止后续写入越过它。 */
+    suspend fun flushInOrder(account: String, submit: suspend (OfflineMutation) -> MutationResult) {
+        drain(account, true, submit)
+    }
+
+    private suspend fun drain(account: String, ordered: Boolean, submit: suspend (OfflineMutation) -> MutationResult) {
         validateAccount(account)
         currentCoroutineContext().ensureActive()
         withAccountLock(account) {
             val namespace = queueNamespace(account)
-            val ready = readAll(account).filter {
-                it.state == MutationState.PENDING || it.state == MutationState.RETRY
-            }
-            for (candidate in ready) {
+            for (candidate in readAll(account)) {
+                if (candidate.state != MutationState.PENDING && candidate.state != MutationState.RETRY) {
+                    if (ordered) break
+                    continue
+                }
                 currentCoroutineContext().ensureActive()
                 require(candidate.attempts < Int.MAX_VALUE) { "Mutation attempt limit reached" }
                 val attempted = candidate.copy(
+                    firstAttemptAt = candidate.firstAttemptAt ?: clock(),
                     attempts = candidate.attempts + 1,
                     state = MutationState.PENDING,
                 )
@@ -132,6 +159,7 @@ class OfflineWriteQueue(
                         store.putString(namespace, candidate.id, encodeMutation(updated))
                     }
                 }
+                if (ordered && result != MutationResult.Applied) break
             }
         }
     }
@@ -167,6 +195,23 @@ class OfflineWriteQueue(
         }
     }
 
+    /** 有序版本写入放弃队首前，先阻止依赖该版本的后继意外命中其他设备的版本。 */
+    suspend fun discardBlockedHead(account: String, id: String): Boolean {
+        validateRecordIdentity(account, id)
+        return withAccountLock(account) {
+            val records = readAll(account)
+            val head = records.firstOrNull() ?: return@withAccountLock false
+            if (head.id != id || head.state !in setOf(MutationState.CONFLICT, MutationState.REJECTED)) {
+                return@withAccountLock false
+            }
+            val namespace = queueNamespace(account)
+            records.getOrNull(1)?.let { next ->
+                store.putString(namespace, next.id, encodeMutation(next.copy(state = MutationState.CONFLICT)))
+            }
+            store.delete(namespace, id)
+        }
+    }
+
     /**
      * 对 CONFLICT 记录应用显式决定并返回是否处理成功；记录不存在或不是 CONFLICT 时返回 false 且不修改。
      *
@@ -189,6 +234,7 @@ class OfflineWriteQueue(
                 ConflictResolution.KEEP_SERVER, ConflictResolution.DISCARD ->
                     store.delete(queueNamespace(account), id)
                 ConflictResolution.REAPPLY -> {
+                    if (payload != null) checkCapacity(readAll(account).filterNot { it.id == id }, payload)
                     val updated = mutation.copy(
                         payload = payload ?: mutation.payload,
                         state = MutationState.PENDING,
@@ -197,6 +243,24 @@ class OfflineWriteQueue(
                     true
                 }
             }
+        }
+    }
+
+    /** 仅允许为队首冲突绑定用户确认的新版本和新幂等键。 */
+    suspend fun rebase(account: String, id: String, version: Long, newKey: String): Boolean {
+        validateRecordIdentity(account, id)
+        require(version >= 0 && newKey.isNotBlank())
+        return withAccountLock(account) {
+            val items = readAll(account)
+            val item = items.firstOrNull() ?: return@withAccountLock false
+            if (item.id != id || item.state != MutationState.CONFLICT) return@withAccountLock false
+            require(items.none { it.idempotencyKey == newKey })
+            val updated = item.copy(
+                state = MutationState.PENDING, attempts = 0, firstAttemptAt = null,
+                expectedVersion = version, idempotencyKey = newKey,
+            )
+            store.putString(queueNamespace(account), id, encodeMutation(updated))
+            true
         }
     }
 

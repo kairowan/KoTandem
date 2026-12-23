@@ -27,7 +27,7 @@ class FileAuditSinkTest {
             "kotandem-audit-rotate-${Random.nextLong().toString(16)}"
         val path = root / "audit.jsonl"
         fun text(target: okio.Path): String {
-            val source = FileSystem.SYSTEM.source(target).buffer()
+            val source = localFileSystem().source(target).buffer()
             return try {
                 source.readUtf8()
             } finally {
@@ -38,11 +38,11 @@ class FileAuditSinkTest {
             val sink = FileAuditSink(path, maxFileBytes = 1)
             sink.write(AuditEvent("first.action", AuditResult.SUCCESS))
             sink.write(AuditEvent("second.action", AuditResult.SUCCESS))
-            assertEquals(true, FileSystem.SYSTEM.exists(root / "audit.jsonl.1"))
+            assertEquals(true, localFileSystem().exists(root / "audit.jsonl.1"))
             assertTrue(text(root / "audit.jsonl.1").contains("first.action"))
             assertTrue(text(path).contains("second.action"))
         } finally {
-            FileSystem.SYSTEM.deleteRecursively(root, mustExist = false)
+            localFileSystem().deleteRecursively(root, mustExist = false)
         }
     }
 
@@ -60,7 +60,7 @@ class FileAuditSinkTest {
             ) {
                 log.record("order.approve", AuditResult.SUCCESS, "order", "42")
             }
-            val source = FileSystem.SYSTEM.source(path).buffer()
+            val source = localFileSystem().source(path).buffer()
             val lines = try {
                 generateSequence { if (source.exhausted()) null else source.readUtf8Line() }.toList()
             } finally {
@@ -73,7 +73,7 @@ class FileAuditSinkTest {
             assertTrue(lines[1].contains("\"requestId\":\"req-1\""))
             assertTrue(lines[1].contains("\"result\":\"success\""))
         } finally {
-            FileSystem.SYSTEM.deleteRecursively(root, mustExist = false)
+            localFileSystem().deleteRecursively(root, mustExist = false)
         }
     }
 }

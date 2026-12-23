@@ -14,12 +14,18 @@ import kotlin.time.Clock
  * Class Name: PostgresOutboxStore
  * Description: 将事务发件箱写入 PostgreSQL，用行锁跳过已领取消息并以 lease_id/version 围栏保证竞争安全。
  *
+ * 指定 [topic] 时只操作该主题，避免专用中继领取或确认其他业务的消息。默认管理全部主题。
  * 表结构由 007_outbox.sql 与 008_outbox_leases.sql 管理。消息载荷保持文本，不进入日志；调用方必须在业务事务内
  * 通过 [enqueue] 写入，投递端按 [OutboxLease] 确认并按 [OutboxMessage.id] 幂等处理。所有状态更新都在 SQL 中
  * 核对消息 ID、lease_id、version 以及当前租约尚未过期，旧租约的迟到操作不会影响新租约。
  */
-class PostgresOutboxStore(private val database: Database) : OutboxStore {
+class PostgresOutboxStore(private val database: Database, private val topic: String? = null) : OutboxStore {
+    init {
+        require(topic == null || topic.matches(Regex("[A-Za-z0-9_.:-]{1,128}")))
+    }
+
     override suspend fun enqueue(session: SqlSession, message: OutboxMessage) {
+        require(topic == null || topic == message.topic)
         val availableAt = message.availableAtMillis.takeIf { it > 0 }
             ?: Clock.System.now().toEpochMilliseconds()
         session.query(
@@ -42,6 +48,7 @@ class PostgresOutboxStore(private val database: Database) : OutboxStore {
                     SELECT id
                     FROM kotandem.outbox_messages
                     WHERE dead_lettered_at IS NULL
+                      AND ($4::text IS NULL OR topic = $4::text)
                       AND available_at <= to_timestamp(($2::bigint) / 1000.0)
                       AND (leased_until IS NULL OR leased_until <= to_timestamp(($2::bigint) / 1000.0))
                     ORDER BY available_at, id
@@ -61,6 +68,7 @@ class PostgresOutboxStore(private val database: Database) : OutboxStore {
                 SqlParameter.long(leaseUntilMillis),
                 SqlParameter.long(nowMillis),
                 SqlParameter.int(limit),
+                SqlParameter.text(topic),
             ).many(leaseColumns) { toLease(leaseUntilMillis) }
         }
     }
@@ -72,6 +80,7 @@ class PostgresOutboxStore(private val database: Database) : OutboxStore {
                 """
                 DELETE FROM kotandem.outbox_messages
                 WHERE id = $1
+                  AND ($5::text IS NULL OR topic = $5::text)
                   AND lease_id = $2
                   AND version = $3::bigint
                   AND dead_lettered_at IS NULL
@@ -82,6 +91,7 @@ class PostgresOutboxStore(private val database: Database) : OutboxStore {
                 lease.leaseId,
                 lease.version.toString(),
                 nowMillis.toString(),
+                topic,
             ).isNotEmpty()
         }
     }
@@ -98,6 +108,7 @@ class PostgresOutboxStore(private val database: Database) : OutboxStore {
                     leased_until = NULL,
                     version = version + 1
                 WHERE id = $1
+                  AND ($7::text IS NULL OR topic = $7::text)
                   AND lease_id = $2
                   AND version = $3::bigint
                   AND dead_lettered_at IS NULL
@@ -110,6 +121,7 @@ class PostgresOutboxStore(private val database: Database) : OutboxStore {
                 nowMillis.toString(),
                 message.attempts.toString(),
                 message.availableAtMillis.toString(),
+                topic,
             ).isNotEmpty()
         }
     }
@@ -126,6 +138,7 @@ class PostgresOutboxStore(private val database: Database) : OutboxStore {
                     version = version + 1,
                     dead_lettered_at = now()
                 WHERE id = $1
+                  AND ($5::text IS NULL OR topic = $5::text)
                   AND lease_id = $2
                   AND version = $3::bigint
                   AND dead_lettered_at IS NULL
@@ -136,6 +149,7 @@ class PostgresOutboxStore(private val database: Database) : OutboxStore {
                 lease.leaseId,
                 lease.version.toString(),
                 nowMillis.toString(),
+                topic,
             ).isNotEmpty()
         }
     }
@@ -150,6 +164,7 @@ class PostgresOutboxStore(private val database: Database) : OutboxStore {
                     leased_until = to_timestamp(($2::bigint) / 1000.0),
                     version = version + 1
                 WHERE id = $1
+                  AND ($6::text IS NULL OR topic = $6::text)
                   AND lease_id = $3
                   AND version = $4::bigint
                   AND dead_lettered_at IS NULL
@@ -162,6 +177,7 @@ class PostgresOutboxStore(private val database: Database) : OutboxStore {
                 SqlParameter.text(lease.leaseId),
                 SqlParameter.long(lease.version),
                 SqlParameter.long(nowMillis),
+                SqlParameter.text(topic),
             ).many(leaseColumns) { toLease(leaseUntilMillis) }.singleOrNull()
         }
     }
@@ -178,10 +194,12 @@ class PostgresOutboxStore(private val database: Database) : OutboxStore {
                     leased_until = NULL,
                     version = version + 1
                 WHERE id = $1 AND dead_lettered_at IS NOT NULL
+                  AND ($3::text IS NULL OR topic = $3::text)
                 RETURNING id
                 """.trimIndent(),
                 messageId,
                 nowMillis.toString(),
+                topic,
             ).isNotEmpty()
         }
 

@@ -8,6 +8,7 @@ internal fun appendTypeScriptFetchTransport(text: StringBuilder, manifest: Contr
     text.appendLine("/** Options for the generated fetch transport. */")
     text.appendLine("export interface KotandemFetchTransportOptions {")
     text.appendLine("    readonly baseUrl: string;")
+    text.appendLine("    readonly webSocket?: (url: string) => WebSocket;")
     text.appendLine("    readonly fetch?: typeof fetch;")
     text.appendLine("    readonly token?: string | (() => string | null | undefined | Promise<string | null | undefined>);")
     text.appendLine("    readonly routePrefix?: string;")
@@ -165,6 +166,63 @@ export function createKoTandemFetchTransport(options: KotandemFetchTransportOpti
             const meta = kotandemRouteMetadata[route];
             if (!meta.streaming) throw new Error("Route " + route + " is not streaming");
             return (async function* () {
+                if (options.webSocket) {
+                    const url = kotandemJoinUrl(options.baseUrl, "/sync/" + encodeURIComponent(route));
+                    if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Invalid base URL");
+                    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+                    const token = await tokenValue();
+                    if (!token) throw new KotandemHttpError("unauthenticated", null);
+                    const signal = callOptions?.signal;
+                    signal?.throwIfAborted();
+                    const socket = options.webSocket(url.toString());
+                    let pending: string | undefined;
+                    let failure: Error | undefined;
+                    let wake: (() => void) | undefined;
+                    const fail = (error: Error) => {
+                        failure = error;
+                        wake?.();
+                    };
+                    const abort = () => { fail(new DOMException("Aborted", "AbortError")); socket.close(); };
+                    signal?.addEventListener("abort", abort, { once: true });
+                    socket.onerror = socket.onclose = () => fail(new KotandemHttpError("transport_error", null));
+                    socket.onmessage = event => {
+                        if (typeof event.data !== "string" || pending !== undefined || event.data.length > 1048576) {
+                            fail(new KotandemHttpError("serialization_error", null));
+                        } else {
+                            pending = event.data;
+                            wake?.();
+                        }
+                    };
+                    try {
+                        await new Promise<void>(resolve => { wake = resolve; socket.onopen = () => resolve(); });
+                        if (failure) throw failure;
+                        socket.send(JSON.stringify({ token, input: request }));
+                        let revision: number | undefined;
+                        while (true) {
+                            if (pending === undefined && !failure) await new Promise<void>(resolve => { wake = resolve; });
+                            if (failure) throw failure;
+                            const frame = JSON.parse(pending!) as { error?: string; revision?: number; snapshot?: boolean; value?: Element };
+                            pending = undefined;
+                            if (frame.error) throw new KotandemHttpError(frame.error, null);
+                            const next = frame.revision;
+                            if (next != null) {
+                                if (!Number.isSafeInteger(next) || next < 0 || frame.value === undefined ||
+                                    (!frame.snapshot && (revision === undefined || next !== revision + 1))) {
+                                    throw new KotandemHttpError("invalid_delivery", null);
+                                }
+                                revision = next;
+                                yield frame.value;
+                            } else if (frame.value !== undefined || frame.snapshot) {
+                                throw new KotandemHttpError("invalid_delivery", null);
+                            }
+                            signal?.throwIfAborted();
+                            socket.send(JSON.stringify({ revision: next }));
+                        }
+                    } finally {
+                        signal?.removeEventListener("abort", abort);
+                        socket.close();
+                    }
+                }
                 const url = kotandemJoinUrl(options.baseUrl, "/events/" + encodeURIComponent(route));
                 url.searchParams.append("input", JSON.stringify(request));
                 const headers: Record<string, string> = { ...(options.headers ?? {}) };

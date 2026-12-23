@@ -23,6 +23,23 @@ import kotlin.test.assertTrue
  */
 class OfflineWriteQueueTest {
     @Test
+    fun orderedFlushNeverOvertakesAnEarlierFailure() = runTest {
+        val queue = newQueue(InMemoryLocalStore())
+        val first = queue.enqueue("acc", "rename", "first", "key-1")
+        queue.enqueue("acc", "rename", "second", "key-2")
+        queue.flushInOrder("acc") { MutationResult.Retryable }
+        assertEquals(listOf(1, 0), queue.all("acc").map { it.attempts })
+        queue.flushInOrder("acc") { MutationResult.Conflict }
+        queue.flushInOrder("acc") { error("blocked by conflict") }
+        assertTrue(queue.discard("acc", first.id))
+        queue.flushInOrder("acc") {
+            assertEquals("second", it.payload)
+            MutationResult.Applied
+        }
+        assertTrue(queue.all("acc").isEmpty())
+    }
+
+    @Test
     fun enqueuePersistsOriginalIntentAndDeduplicatesEquivalentKeys() = runTest {
         val store = InMemoryLocalStore()
         val queue = newQueue(store)

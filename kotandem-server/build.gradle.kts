@@ -13,7 +13,9 @@ kotlin {
         implementation(libs.okio)
     }
     sourceSets.commonTest.dependencies { implementation(libs.coroutines.test) }
-    sourceSets.jvmTest.dependencies { implementation(project(":kotandem-client")) }
+    sourceSets.matching { it.name == "jvmTest" }.configureEach {
+        dependencies { implementation(project(":kotandem-client")) }
+    }
 }
 
 kotlin.targets.withType<org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget>().configureEach {

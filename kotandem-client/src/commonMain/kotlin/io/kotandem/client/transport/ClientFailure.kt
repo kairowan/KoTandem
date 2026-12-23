@@ -36,7 +36,8 @@ internal fun Throwable.asClientFailure(): Throwable = when (this) {
     else -> this
 }
 
-internal fun KoTandemException.isTransient(): Boolean = when (this) {
+/** 判断传输或服务暂时不可用，写入能否重试还取决于业务幂等约束。 */
+fun KoTandemException.isTransient(): Boolean = when (this) {
     is RpcFailure -> error in setOf(RpcError.UNAVAILABLE, RpcError.OVERLOADED, RpcError.DEADLINE_EXCEEDED)
     is ClientFailure -> when (error) {
         ClientError.NETWORK, ClientError.REQUEST_TIMEOUT, ClientError.CONNECT_TIMEOUT, ClientError.SOCKET_TIMEOUT -> true

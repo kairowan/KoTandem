@@ -4,60 +4,62 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
-/** 按原 init 约定创建独立工程；校验失败在写入任何文件之前发生。 */
+/** 按解析后的项目规格创建独立工程或执行 --dry-run 预览；所有校验失败都在写入任何文件之前发生。 */
 internal fun createProject(command: InitCommand) {
+    val spec = resolveProjectSpec(command)
     val target = command.target
-    val name = target.fileName?.toString()
-        ?: throw CliUsageException("Invalid destination")
-    if (!name.matches(Regex("[a-z][a-z0-9-]{0,62}"))) throw CliUsageException("Invalid project name")
-    val pkg = command.packageName ?: "io.kotandem.example.${name.replace("-", "")}"
-    if (!validPackage(pkg)) throw CliUsageException("Invalid Kotlin package")
     val empty = !Files.exists(target) ||
         Files.isDirectory(target) && Files.list(target).use { it.findAny().isEmpty }
     if (Files.isSymbolicLink(target) || !empty) {
         throw CliUsageException("Destination must be absent or an empty directory")
     }
-    val home = System.getenv("KOTANDEM_HOME")
-        ?: throw CliUsageException("Set KOTANDEM_HOME to the SDK directory")
-    val files = projectFiles(Path.of(home).toRealPath(), name, pkg)
-    for ((path, bytes) in files) {
-        val file = target.resolve(path)
-        Files.createDirectories(file.parent)
-        Files.write(file, bytes, CREATE_NEW)
-        if (path == "gradlew" || path == "build.sh") {
-            if (!file.toFile().setExecutable(true)) throw IOException("Cannot make $path executable")
+    val home = resolveInitSdkHome(command)
+    val plan = planProject(spec, home)
+    if (!command.dryRun) {
+        for (entry in plan.files) {
+            val file = target.resolve(entry.relativePath)
+            Files.createDirectories(file.parent)
+            Files.write(file, entry.bytes, CREATE_NEW)
+            if (entry.executable) {
+                if (!file.toFile().setExecutable(true)) {
+                    throw IOException("Cannot make ${entry.relativePath} executable")
+                }
+            }
         }
     }
-    println("Created $target. Run ./build.sh in that directory.")
+    if (command.json) {
+        val payload = buildJsonObject {
+            put("format", "kotandem-init")
+            put("version", 1)
+            put("dryRun", command.dryRun)
+            put("target", target.toString())
+            put("spec", spec.toJson())
+            put("files", buildJsonArray { plan.files.map { it.relativePath }.sorted().forEach { add(JsonPrimitive(it)) } })
+        }
+        println(encodeCliJson(payload))
+    } else if (command.dryRun) {
+        println("Dry run for $target (preset=${spec.preset.cliValue}, client=${spec.client.cliValue}, db=${spec.database.cliValue}, sdk=${spec.sdkMode.cliValue}).")
+        println("Planned files (${plan.files.size}):")
+        plan.files.map { it.relativePath }.sorted().forEach { println("  $it") }
+    } else {
+        println("Created $target. Run ./build.sh in that directory.")
+    }
 }
 
-private fun projectFiles(home: Path, name: String, pkg: String): Map<String, ByteArray> = buildMap {
-    fun template(file: String, path: String = file) {
-        val stream = Thread.currentThread().contextClassLoader.getResourceAsStream("templates/$file.tpl")
-            ?: throw IOException("Missing template $file")
-        val source = stream.bufferedReader().use { it.readText() }
-        put(path, source.replace("@pkg@", pkg).replace("@name@", name).toByteArray())
+private fun resolveInitSdkHome(command: InitCommand): Path? {
+    val raw = System.getenv("KOTANDEM_HOME")?.takeIf { it.isNotBlank() }
+    if (raw == null) {
+        if (command.dryRun) return null
+        throw CliUsageException("Set KOTANDEM_HOME to the SDK directory")
     }
-    for (file in listOf(
-        "gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar",
-        "gradle/wrapper/gradle-wrapper.properties", "gradle/libs.versions.toml", "tools/standards.gradle.kts",
-    )) {
-        put(file, Files.readAllBytes(home.resolve(file)))
+    return try {
+        Path.of(raw).toRealPath()
+    } catch (_: IOException) {
+        throw CliRuntimeException("KOTANDEM_HOME does not point to a readable directory")
     }
-    val base = pkg.replace('.', '/')
-    template("settings.gradle.kts")
-    template("build.gradle.kts")
-    template("build.sh")
-    template("README.md")
-    template("application.yaml", "config/application.yaml")
-    template("client.yaml", "config/client.yaml")
-    template("GreetingApi.kt", "contract/src/commonMain/kotlin/$base/contract/api/GreetingApi.kt")
-    template("contract.json", "contract/contract.json")
-    template("GreetingService.kt", "server/src/commonMain/kotlin/$base/server/service/GreetingService.kt")
-    for (role in listOf("server", "client")) {
-        template("$role.kt", "$role/src/nativeMain/kotlin/$base/$role/bootstrap/Main.kt")
-    }
-    put(".kotandem-home", "$home\n".toByteArray())
-    put(".gitignore", ".kotandem-home\n.gradle/\n.kotlin/\n.idea/\nbuild/\n.env\nconfig/*-local.yaml\nconfig/*-local.yml\nconfig/*-local.json\n".toByteArray())
 }

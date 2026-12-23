@@ -38,9 +38,11 @@ val clientFields: Map<String, String> = mapOf(
     "client.scheme" to "CLIENT_SCHEME",
 )
 
+internal expect fun localFileSystem(): FileSystem
+
 /** 读取受大小限制的 UTF-8 配置文件；缺失返回 null，其余失败只报告字段编码。 */
 internal fun readConfigurationFile(path: String): String? = try {
-    FileSystem.SYSTEM.source(path.toPath()).buffer().use {
+    localFileSystem().source(path.toPath()).buffer().use {
         if (it.request(MAX_CONFIGURATION_BYTES + 1)) throw InvalidSetting("CONFIG_SIZE")
         it.readByteArray().decodeToString(throwOnInvalidSequence = true)
     }

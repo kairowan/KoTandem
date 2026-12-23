@@ -119,13 +119,15 @@ Gradle 插件提供 `compatibility(project(":contract"), baseline = "contract.js
 
 事务内调用 `afterCommit { ... }`；只有最外层提交成功后才按登记顺序执行，回滚、保存点回滚、提交失败和取消会丢弃。回调在执行前已经归还连接并移除当前协程的事务绑定，因此回调里可以重新开启事务或再次使用同一连接池；它运行在 `NonCancellable` 中，失败抛 `AfterCommitFailed`，不会回滚已生效事务；含嵌套保存点中的动作只在保存点释放后并入外层。调用方仍应使回调可重试，不能把外部副作用当作数据库原子性的一部分。
 
-[Outbox](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/outbox/Outbox.kt) 提供消息、带 `leaseId`／`leaseUntilMillis`／`version` 的 `OutboxLease`、存储端口、`OutboxRelay`、可选 `Inbox` 去重和内存测试实现。`enqueue(session, message)` 必须加入调用方业务事务；中继领取会签发新租约，跳过已领取行，在投递期间按 `renewalMillis` 续租，失败按退避重排，达到 `maxAttempts` 后转死信并保留可显式重新投递的能力。确认、重排、转死信和续租都核对消息 ID、`leaseId`、`version` 与过期时间；租约丢失计入 `OutboxDispatch.leaseLost`，迟到写入不会改动新租约。至少一次投递，消费方按消息 ID 去重。PostgreSQL 实现是 [PostgresOutboxStore](../../kotandem-data-postgres/src/nativeMain/kotlin/io/kotandem/data/postgres/outbox/PostgresOutboxStore.kt)，对应 [007_outbox.sql](../../samples/backend/sql/007_outbox.sql) 和 [008_outbox_leases.sql](../../samples/backend/sql/008_outbox_leases.sql)。样例当前尚未把业务事件接入发件箱，它是可复用适配器。
+[Outbox](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/outbox/Outbox.kt) 提供消息、带 `leaseId`／`leaseUntilMillis`／`version` 的 `OutboxLease`、存储端口、`OutboxRelay`、可选 `Inbox` 去重和内存测试实现。`enqueue(session, message)` 必须加入调用方业务事务；中继领取会签发新租约，跳过已领取行，在投递期间按 `renewalMillis` 续租，失败按退避重排，达到 `maxAttempts` 后转死信并保留可显式重新投递的能力。确认、重排、转死信和续租都核对消息 ID、`leaseId`、`version` 与过期时间；租约丢失计入 `OutboxDispatch.leaseLost`，迟到写入不会改动新租约。至少一次投递，消费方按消息 ID 去重。PostgreSQL 实现是 [PostgresOutboxStore](../../kotandem-data-postgres/src/nativeMain/kotlin/io/kotandem/data/postgres/outbox/PostgresOutboxStore.kt)，对应 [007_outbox.sql](../../samples/backend/sql/007_outbox.sql) 和 [008_outbox_leases.sql](../../samples/backend/sql/008_outbox_leases.sql)。指定 `topic` 后，入队、领取、租约操作和死信重投仅限指定主题。
+
+[PostgresInbox](../../kotandem-data-postgres/src/nativeMain/kotlin/io/kotandem/data/postgres/outbox/PostgresInbox.kt) 使用 [010_inbox.sql](../../samples/backend/sql/010_inbox.sql) 的联合主键按消费者与消息 ID 去重。同一协程 Job 在同一数据库的 REQUIRED 事务内写入业务数据时，收件记录与业务写入一起提交或回滚。示例后端可启用[资料缓存失效](../../README.md#可选的跨实例资料缓存失效)，在资料更新事务内入队。Redis 删除和发布是可重复的外部操作，无法随数据库事务回滚。
 
 ## 4. 缓存与 Redis
 
 [Cache](../../kotandem-cache/src/commonMain/kotlin/io/kotandem/cache/policy/Cache.kt) 是有界 L1 + 可选 L2 的两层加载器：空值缓存、TTL 抖动、SingleFlight、批量读取、按 key 失效、上下文期限以及可注入的命中／加载／合并／降级观察器。加载和等待使用当前请求的剩余期限；缓存失效让正在进行的加载不再回填。认证、权限、会话撤销不默认采用这套缓存。`AfterCommit` 端口由调用方注入事务边界，`CacheInvalidator.afterCommit` 可登记提交后失效。
 
-失效按具体 key 生效，不会清空无关条目。可注入 `CacheInvalidationPublisher`／`CacheInvalidationChannel`（[缓存失效通道](../../kotandem-cache/src/commonMain/kotlin/io/kotandem/cache/policy/CacheInvalidationChannel.kt)）：本实例先删本地层，再广播键名；远端实例用 `invalidateLocal(keys)` 只清本地层，不能再次广播。[RedisInvalidationChannel](../../kotandem-cache-redis/src/nativeMain/kotlin/io/kotandem/cache/redis/store/RedisInvalidation.kt) 使用独立 Redis 连接和命名空间派生的频道，订阅断线每 500ms 重连；它是可复用适配器，样例后端尚未接线。`TenantScopedCache` 用带长度前缀的租户键隔离缓存和失效，不会校验调用者是否有权访问该租户。
+失效按具体 key 生效，不会清空无关条目。可注入 `CacheInvalidationPublisher`／`CacheInvalidationChannel`（[缓存失效通道](../../kotandem-cache/src/commonMain/kotlin/io/kotandem/cache/policy/CacheInvalidationChannel.kt)）：本实例先删本地层，再广播键名；远端实例用 `invalidateLocal(keys)` 只清本地层，不能再次广播。[RedisInvalidationChannel](../../kotandem-cache-redis/src/nativeMain/kotlin/io/kotandem/cache/redis/store/RedisInvalidation.kt) 使用独立 Redis 连接和命名空间派生的频道，订阅断线每 500ms 重连。样例通过 `redis.profileInvalidation` 开启中继和本地订阅。`TenantScopedCache` 用带长度前缀的租户键隔离缓存和失效，不会校验调用者是否有权访问该租户。
 
 [Redis](../../kotandem-cache-redis/src/nativeMain/kotlin/io/kotandem/cache/redis/store/Redis.kt) 支持可配置最大连接数（默认 8）、批量 `getAll`／`applyAll` 的 RESP Pipeline，以及 `min(1000ms, RequestContext.deadline)` 的命令期限。Pipeline 按顺序完整读取响应；超时、取消或半包会关闭连接且不重放。批量写入不是事务，不承诺全部成功。缓存值仍限 64 KiB，键和值不进入日志。
 
@@ -145,7 +147,8 @@ Gradle 插件提供 `compatibility(project(":contract"), baseline = "contract.js
 
 ## 7. CLI 与工程诊断
 
-- `kotandem generate feature NAME` 生成共享 API、DTO 和服务桩并接线；`kotandem generate repository NAME` 生成实体／仓储并登记持久化包；`kotandem migration create NAME` 生成下一个连续编号的事务 SQL；`kotandem doctor` 离线检查 SDK、Java、Gradle、工程结构、配置占位符、生成目录、迁移连续性和契约基线；`kotandem dev` 委托 Gradle 连续或单轮构建。
+- `kotandem init` 支持 `--preset minimal|backend|kmp-mobile`、`--client native-cli|kmp-shared`、`--db none|sqlite|postgres|mysql`、`--offline`、`--sdk-mode local|maven`、`--dry-run` 和 `--json`。`minimal` 保留原有单根构建模板；其余组合采用独立子模块 `build.gradle.kts` 与 `kotandem.yaml` 清单，其中 `kmp-shared` 生成 JVM、iOS 与 XCFramework 共享客户端门面（可选接入 `kotandem-offline`），数据库预设生成实体、仓储、初始 `001_init.sql` 迁移与原生连接/迁移引导。
+- `kotandem generate feature NAME [--http]` 生成共享 API（默认 `@RpcMethod`，`--http` 生成 `@Group`/`@Get`/`@Path`）、DTO 和服务桩并接线；`kotandem generate repository NAME` 生成实体／仓储并登记持久化包；`kotandem migration create NAME` 生成下一个连续编号的事务 SQL；`kotandem doctor [--database] [--json]` 离线检查 SDK、Java、Gradle、工程结构、配置占位符、生成目录、迁移连续性和契约基线；`kotandem dev` 委托 Gradle 连续或单轮构建。
 - 只读诊断另有 `kotandem migration status [--json] [--connect]`、`kotandem migration preview [VERSION|NAME] [--json] [--sql]`、`kotandem inspect SELECTOR [--json] [--contract FILE]`、`kotandem openapi [--contract FILE] [--out FILE] [--check]` 与 `kotandem sdk --language typescript|swift --out DIR [--contract FILE] [--check] [--force]`。`migration status --connect` 只检查数据源配置是否存在并仍报告 `SKIP`，CLI 不打开数据库连接；完整命令清单见[根 README](../../README.md)。
 - 名称规则：feature 为 `[a-z][a-z0-9]{0,31}`，repository 为 UpperCamelCase，migration 为小写 snake_case。已存在冲突内容不会覆盖。`doctor` 的 YAML 检查是基础子集，完整 Gradle／配置校验和外部数据库／Redis 连接明确标为跳过。
 - `kotandem init` 生成的新工程在 `kotandem {}` 中接入 `compatibility(project(":contract"), baseline = "contract.json")`，并带有初始契约基线；`build.sh` 调用 `checkContractCompatibility`。修改契约后应按命令更新并审阅基线。
@@ -168,7 +171,7 @@ python3 tools/test_faults.py macosArm64 --variant debug
 
 `tools/test_soak.py` 以真实后端、临时 PostgreSQL／Redis 执行读写负载并输出分位数；`--hours 24` 才是 24 小时稳定性门槛，短时运行只验证脚本和基本恢复，不能替代长稳结论。`tools/test_faults.py` 注入截断请求、准入过载、非法关联头和重启恢复；更细的取消、超时和断线下游场景由客户端、连接池和数据模块的单测覆盖。
 
-已知未覆盖或刻意保留的边界：普通 PostgreSQL 连接仍同步建连；异步驱动的 1ms 轮询未做吞吐基准；流式查询使用独立只读事务，不提供加入当前事务的游标；COPY 仅支持固定 CSV 文本、无任意导出查询；默认并发值未做目标部署压测；调度器为单进程内存调度，JobLock 只有内存实现，JobStore 支持 JSON 文件持久化；发件箱、缓存失效通道与离线模块样例未接业务；配置重载已接入正式入口 API 和候选提交前回调，但没有自动文件轮询，应用仍需为资源重建提供自己的原子回调；OTLP 已能按配置接入样例入口并由资源生命周期排空，但尚未有真实 Collector 的持续集成验收；续传会话可选目录持久化，但目录只支持单实例、无跨进程锁；源码契约清单不展开继承、泛型、类型别名或自定义序列化器；iOS／JS／Linux 的运行行为没有在本次环境中逐一验证。所有“未验证”项都应视为上线前仍需完成的工作，而不是已通过。
+已知未覆盖或刻意保留的边界：普通 PostgreSQL 连接仍同步建连；异步驱动的 1ms 轮询未做吞吐基准；流式查询使用独立只读事务，不提供加入当前事务的游标；COPY 仅支持固定 CSV 文本、无任意导出查询；默认并发值未做目标部署压测；调度器为单进程内存调度，JobLock 只有内存实现，JobStore 支持 JSON 文件持久化；资料失效中继仅覆盖 PostgreSQL，系统凭证存储已在 macOS ARM64 和 Android 模拟器验证；配置重载已接入正式入口 API、候选提交前回调和显式轮询，但没有文件系统事件监视，应用仍需为资源重建提供自己的原子回调；OTLP 已能按配置接入样例入口并由资源生命周期排空，但尚未有真实 Collector 的持续集成验收；续传会话可选目录持久化，但目录只支持单实例、无跨进程锁；源码契约清单不展开继承、泛型、类型别名或自定义序列化器；iOS／JS／Linux 的运行行为没有在本次环境中逐一验证。所有“未验证”项都应视为上线前仍需完成的工作，而不是已通过。
 
 ## 9. 文件传输（第十一阶段）
 
@@ -182,11 +185,15 @@ python3 tools/test_faults.py macosArm64 --variant debug
 - `GET /files/{id}`、`HEAD /files/{id}`：下载或仅元数据。响应带 `Accept-Ranges: bytes`、`ETag`（`"fnv1a64-<hex>"`）、`Content-Disposition: attachment`（含 RFC 5987 文件名）、`X-Content-Type-Options: nosniff` 和 `Cache-Control: no-store`。单段 `Range` 返回 206 与 `Content-Range`，不可满足返回 416 与 `bytes */size`，非法 Range 400；`If-Range` 与当前 ETag 不符时忽略 Range 返回完整 200。`GET /files/{id}/info` 只返回元数据，`DELETE /files/{id}` 返回删除前元数据。
 - 可续传上传：`POST /files/{id}/upload` 带 JSON `{name, contentType, totalSize, overwrite?, checksum?}` 初始化或复用同元数据会话，返回 `ResumeState`；`GET /files/{id}/upload` 探测已确认前缀；`PATCH /files/{id}/upload` 带 `Content-Range: bytes start-end/total` 顺序提交分块；`POST /files/{id}/upload/complete` 组装后写入 `FileStorage` 并返回 `FileInfo`；`DELETE /files/{id}/upload` 取消会话。偏移不连续返回 409，块超限 413，完整长度不符 400，会话缺失 404。空文件可立即 complete。
 
-续传会话按 `(tenantId, principal.subject, id)` 隔离，受 `FileResumeLimits(maxSessions=64, maxBufferedBytes=64 MiB, idleTimeout=5min, maxChunkBytes=1 MiB)` 约束：单块与所有会话合计缓冲都有上限，超限 413/503，空闲会话在下次会话操作时回收；完成或取消即释放。完成时需要额外组装副本，峰值内存约为上限的两倍。默认只在进程内存保存；`kotandem(..., fileResumeDirectory = ...)` 启用目录持久化后，元数据用临时文件原子替换，已确认分块追加到独立数据文件，启动时按当前界限与空闲期限恢复连续前缀，完成、取消或过期会删除两份文件。目录实现没有跨进程锁或外部协调，同一目录同一时间只允许一个服务实例使用，也不加密临时文件。`UploadChunkAssembler` 同时用于校验顺序分块、长度和期望 FNV-1a 摘要。
+续传会话按 `(tenantId, principal.subject, id)` 隔离，受 `FileResumeLimits(maxSessions=64, maxBufferedBytes=64 MiB, idleTimeout=5min, maxChunkBytes=1 MiB)` 约束：单块与所有会话合计缓冲都有上限，超限 413/503，空闲会话在下次会话操作时回收；完成或取消即释放。完成时需要额外组装副本，峰值内存约为上限的两倍。默认只在进程内存保存；`kotandem(..., fileResumeDirectory = ...)` 启用目录持久化后，元数据用临时文件原子替换，已确认分块追加到独立数据文件，启动时按当前界限与空闲期限恢复连续前缀，最终保存成功、取消或过期会删除两份文件。目录实现没有跨进程锁或外部协调，同一目录同一时间只允许一个服务实例使用，也不加密临时文件。`UploadChunkAssembler` 同时用于校验顺序分块、长度和期望 FNV-1a 摘要。
+
+**重启与重试**　分块追加后原子替换元数据，记录已确认字节数与累计 FNV-1a 校验和。恢复前检查实际大小、声明长度和剩余额度，只读取已确认的前缀。前缀通过校验后裁去未提交的尾部。截断、校验失败或超限的文件不恢复。旧元数据没有提交位置，只有空前缀或通过完整校验的成品可以恢复。旧的部分上传需重新初始化，同键重新初始化会替换旧数据。升级前建议先完成已有上传。
+
+元数据更新失败时尝试从最后一次提交恢复。最终存储保存失败后可以在空闲期限内重试完成请求。提交期间同一会话的并发修改和取消返回冲突。会话日志与最终存储之间没有跨存储事务，若在最终保存后、会话清理前崩溃，应先核对最终文件。上述恢复针对进程中断，未验证物理断电时的持久性。
 
 客户端通过 `KoTandemClient.fileTransfer`（或 `FileTransferClient(client)`）使用：`uploadFile(id, name, contentType, source, overwrite, resume, chunkSize, checksum, onProgress)`、`downloadFile(id, range, resumeFrom, onProgress, sink)`、`downloadFileFlow(...)`、`fileInfo(id)`、`deleteFile(id)`、`uploadStatus(id)`、`cancelUpload(id)`。`source` 由上传方法在成功、失败或取消时关闭；`resume = true` 要求已知 `source.size`，客户端先初始化/探测会话，再用 `Content-Range` 逐块确认，网络故障或 409 后探测已确认偏移继续，进度不回退。下载先读取元数据，`range` 或 `resumeFrom` 发送 `Range`/`If-Range` 并校验 206 与 `Content-Range`，响应异常为 200 时以 `ClientError.FILE_TRANSFER` 失败而不是拼接不同版本。进度使用 `TransferProgress`，`totalBytes` 是本次上传大小或本次下载区间长度。文件调用共享客户端的 baseUrl/TLS 限制、token/`ClientSession` 一次 401 刷新、`RequestContext` 的请求号/追踪/租户、期限看门狗和 `ClientPlugin` 请求头；流式下载的正文不经过会缓冲 `ClientResponse.body` 的插件改写，插件仍可添加请求头并观察状态。HTTP 413/415/409/404/403 等映射为稳定 `RpcFailure`，416 映射为 `INVALID_REQUEST`，本地流异常为 `ClientError.FILE_TRANSFER`。
 
-限制：服务端文件请求与普通 RPC 共用 `ServerLimits.requestTimeout`（默认 10 秒），大文件或慢链路需要同时调大服务端 `requestTimeout` 与客户端 `ClientConfig.timeout`；长传输占用全局准入名额。Range 仅支持单区间，未实现 `If-Match`、多区间和断点会话持久化。文件传输没有病毒扫描、内容嗅探、静态加密或按文件配额；默认拒绝策略不读取文件；显式公开策略不校验文件归属。范围/续传测试覆盖 JVM 回环与 macOS ARM64 编译，其他原生目标和浏览器运行行为未在本次验证。
+限制：服务端文件请求与普通 RPC 共用 `ServerLimits.requestTimeout`（默认 10 秒），大文件或慢链路需要同时调大服务端 `requestTimeout` 与客户端 `ClientConfig.timeout`；长传输占用全局准入名额。Range 仅支持单区间，未实现 `If-Match` 和多区间。文件传输没有病毒扫描、内容嗅探、静态加密或按文件配额；默认拒绝策略不读取文件；显式公开策略不校验文件归属。范围/续传测试覆盖 JVM 回环与 macOS ARM64 编译，其他原生目标和浏览器运行行为未在本次验证。
 
 ### HTTP 协议扩展：CBOR、gzip、批量与 SSE
 
@@ -267,14 +274,16 @@ Gradle 插件用 `kotandem { mappers(project(":server"), "demo.mapping", "src/co
 
 ## 13. 客户端离线能力（第十二阶段）
 
-[kotandem-offline](../../kotandem-offline/README.md) 是纯 `commonMain` 的 KMP 客户端模块，依赖 `kotandem-sync` 的 `Change<T>`、协程、JSON 树和 Okio；不引入 serialization 编译器插件。入口需由应用按账户隔离命名空间并在登录／登出／切换账户时清理。完整 API 与限制见[模块说明](../../kotandem-offline/README.md)。
+[kotandem-offline](../../kotandem-offline/README.md) 是以 `commonMain` 为主、平台文件访问分开实现的 KMP 客户端模块，依赖 `kotandem-sync` 的 `Change<T>`、协程、JSON 树和 Okio；不引入 serialization 编译器插件。入口需由应用按账户隔离命名空间并在登录／登出／切换账户时清理。完整 API 与限制见[模块说明](../../kotandem-offline/README.md)。
 
-- 存储：`LocalStore` 端口有 `InMemoryLocalStore` 和 `JsonFileLocalStore(path)`；后者把全部命名空间写成一个版本化 JSON 文件，先写 `.tmp` 再原子移动，损坏会报错，明文且只支持单实例互斥，没有跨进程文件锁。`SecureCredentialStore` 只有明文进程内的 `InMemorySecureCredentialStore`，**不是安全存储**；Android Keystore、iOS Keychain、桌面钥匙串和安全数据库适配器未实现。
+- 存储：`LocalStore` 端口有 `InMemoryLocalStore` 和 `JsonFileLocalStore(path)`；后者把全部命名空间写成一个版本化 JSON 文件，先写 `.tmp` 再原子移动，损坏会报错，明文且只支持单实例互斥，没有跨进程文件锁。`SecureCredentialStore` 在 macOS ARM64 提供 `MacKeychainCredentialStore`，供[账号客户端](../../README.md#macos-钥匙串与离线登录)保存短期访问凭证。`InMemorySecureCredentialStore` 仅供测试。iOS、Linux 和 Android 也提供平台凭证适配器。Android 使用 Room，桌面可选 SQLite。共享事务存储时每条变更的缓存和游标一起提交，详见[离线业务与运维](offline-operations.md)。
 - 读取：`OfflineRepository<T>` 以 `OfflineCodec<T>` 编码（`StringOfflineCodec`、`JsonOfflineCodec`），`FetchPolicy` 五种策略（`NETWORK_ONLY`、`CACHE_ONLY`、`CACHE_FIRST`、`NETWORK_FIRST`、`CACHE_AND_NETWORK`）区分 `observe` 与 `read` 的回退、去重和异常语义；有 TTL、版本、缓存损坏处理、`writeThrough` 和 `optimisticUpdate`（提交／回滚，且回滚只恢复仍等于预期值的条目）。
 - 写队列：`OfflineWriteQueue` 持久化 `OfflineMutation`，`enqueue` 保留调用方原始 `idempotencyKey` 并对同账户／操作／键去重；`flush` 串行提交 `PENDING`／`RETRY`，先保存 `attempts+1`，结果区分 Applied／Conflict／Retryable／Rejected。取消和异常保留 PENDING 并停止本轮，必须用原键重试；`CONFLICT` 不自动重试，需显式 `KEEP_SERVER`／`DISCARD`／`REAPPLY`。队列是至少一次提交，不启动后台调度。
 - 游标：`OfflineCursorStore` 按账户和订阅保存游标；`OfflineSync.applyChanges` 把快照视为授权重置，非快照要求连续 revision（否则 `OfflineSyncGapException`，不推进游标），缓存版本较新时保留较新值。整批不是事务，跨实例同时消费需要上层分区或租约。
 
-当前验收范围为 macOS ARM64 的 JVM 与 Native 测试及 JS 编译（模块 README 记录 31 个用例）；iOS 真机、Android、浏览器运行时、平台安全存储、跨进程文件访问、后台调度和真正的多实例一致性未验证。样例应用尚未接入该模块。
+[桌面资料示例](../../README.md#离线资料与写队列)显式启用文件持久化。连续改名使用 `flushInOrder`，任何未成功项都会阻止后续项越过它。单订阅 `KoTandemClient.observeChanges` 接受起始游标，保留 `Change` 元数据。客户端保存资料和游标后再返回上游确认。普通 `observe` 仍只返回值。
+
+已验证 macOS ARM64、JVM、临时 PostgreSQL 和 Android API 35 模拟器。JS、Linux 和 iOS 客户端已编译。移动真机、浏览器运行时和 Linux 桌面凭证仍需验证。多设备冲突由用户确认，宿主负责后台调度。
 
 ## 14. 可观测性、配置重载与调度（第十三阶段）
 
@@ -293,7 +302,9 @@ Gradle 插件用 `kotandem { mappers(project(":server"), "demo.mapping", "src/co
 
 `tryReload(apply)` 在候选配置通过校验后、提交新快照前调用应用回调：回调抛 `InvalidSetting` 返回该安全字段名，抛其他异常返回 `CONFIG_APPLY`，取消原样传播；这些失败都不递增 revision、不发送通知并保留旧快照。回调负责动态配置的应用或新资源构建及其失败的清理，提交前不得再次调用重载；成功通过后才替换快照并通知订阅者。
 
-正式 `kotandemApplication` 已通过 `ReloadableConfiguration` 加载 `--config`、环境覆盖和白名单字段，`KoTandemApplication` 暴露 `configuration`（始终读当前快照）、`configurationRevision`、`configurationChanges` 与 `tryReloadConfiguration(apply)`；注册表与服务器如需重载需由应用回调决定安全字段并原子替换资源。**仍然只有显式调用才读取文件与环境，没有文件监视器、SIGHUP 或后台轮询**；监听端口、连接池、线程池等入口资源不会因快照更新自动重建，修改这些配置仍需应用回调或重启。
+正式 `kotandemApplication` 已通过 `ReloadableConfiguration` 加载 `--config`、环境覆盖和白名单字段，`KoTandemApplication` 暴露 `configuration`（始终读当前快照）、`configurationRevision`、`configurationChanges`、`tryReloadConfiguration(apply)` 与 `watchConfiguration(intervalMillis, apply)`。后者在应用资源启动后按间隔串行重载，关闭资源前取消并等待轮询退出。`--check-config` 不启动后台协程。失败保留原快照并继续轮询，连续相同的失败只输出一次 `config.reload.failed`，包含版本与白名单字段编码。`ReloadableConfiguration.startPolling(...)` 可独立在自定义入口复用。当前是文件轮询而非文件系统事件监视，没有 SIGHUP；监听端口、连接池、线程池等入口资源不会因快照更新自动重建，修改这些配置仍需应用回调或重启。
+
+示例后端启动时配置 `monitoring.otlp.reloadIntervalMillis`（默认 0，正值单位为毫秒，最大 3600000）即可启用 OTLP 端点热更新。端点轮询只接受 `monitoring.otlp.endpoint` 变更。持久化后端可独立启用[连接池参数重载](offline-operations.md#7-连接池重载)。环境、轮询间隔、端口、数据库连接身份和认证方式的变化需要重启。候选端点经校验后，入口等待当前发送结束，创建并替换 HTTP 客户端，再关闭旧客户端。批队列与采样序号沿用原实例，后续发送及重试使用新端点。创建失败保留旧客户端。端点可达性由实际发送判断，发送失败沿用原重试策略，不触发配置回滚。原生 smoke 使用两个本地 HTTP 接收端验证切换与静态字段拒绝，真实 Collector 回环测试已在 macOS ARM64 通过。
 
 ### Cron、JobLock 与 JobStore
 

@@ -272,10 +272,11 @@ def check_doctor(project, parent):
     local.unlink()
 
     (project / "config/application.yaml").write_text(
-        "kotandem:\n  server:\n    port: not-a-number\n"
+        "kotandem:\n  server:\n    port: not-a-number\n  redis:\n    profileInvalidation: invalid\n"
     )
     bad_config = run(["doctor"], project, expected=1, env=env)
     assert "server.port" in bad_config.stdout
+    assert "redis.profileInvalidation" in bad_config.stdout
     (project / "config/application.yaml").write_text(
         "kotandem:\n  application:\n    environment: development\n"
         "  server:\n    host: 127.0.0.1\n    port: 8080\n    maxRequestBytes: 65536\n"
@@ -535,6 +536,7 @@ def check_sdk(project, parent):
     assert "export function createKoTandemFetchTransport" in text
     assert "export class KotandemHttpError extends Error" in text
     assert "const kotandemRouteMetadata" in text
+    assert "options.webSocket" in text and "socket.close()" in text
     assert "export interface SessionTokens" in text
     assert '"accessToken": string;' in text
     assert "export interface UserDto" in text
@@ -591,6 +593,7 @@ def check_sdk(project, parent):
     assert "public protocol KotandemTransport" in swift_text
     assert "public final class KotandemURLSessionTransport" in swift_text
     assert "public final class KotandemClient" in swift_text
+    assert "webSocketTask" in swift_text and "useWebSocket" in swift_text
     assert "public final class UserApiClientAdapter" in swift_text
     assert "import Foundation" in swift_text
     assert "private enum CodingKeys: String, CodingKey" in swift_text
@@ -791,6 +794,76 @@ def check_soak_help():
     assert "RSS" in result.stdout and "rss_kib" in result.stdout
 
 
+def check_presets_and_json(parent):
+    version = run(["--version"], parent)
+    assert "KoTandem CLI" in version.stdout
+
+    dry_target = parent / "dry-mobile"
+    dry = run(
+        ["init", str(dry_target), "--package", "dev.example.mobile", "--preset", "kmp-mobile", "--dry-run", "--json"],
+        parent,
+        env=clean_env(KOTANDEM_HOME=str(ROOT)),
+    )
+    dry_payload = json.loads(dry.stdout)
+    assert dry_payload["format"] == "kotandem-init" and dry_payload["version"] == 1
+    assert dry_payload["dryRun"] is True
+    assert dry_payload["spec"]["client"] == "kmp-shared"
+    assert dry_payload["spec"]["database"] == "sqlite"
+    assert dry_payload["spec"]["offline"] is True
+    assert "client/build.gradle.kts" in dry_payload["files"]
+    assert not dry_target.exists()
+
+    mobile = parent / "mobile-app"
+    created = run(
+        ["init", str(mobile), "--package", "dev.example.mobile", "--preset", "kmp-mobile", "--json"],
+        parent,
+        env=clean_env(KOTANDEM_HOME=str(ROOT)),
+    )
+    created_payload = json.loads(created.stdout)
+    assert created_payload["dryRun"] is False
+    assert (mobile / "kotandem.yaml").is_file()
+    assert (mobile / "client/build.gradle.kts").is_file()
+    assert (mobile / "server/sql/001_init.sql").is_file()
+    assert not (mobile / "config/client.yaml").exists()
+
+    http_feature = run(["generate", "feature", "order", "--http"], mobile)
+    assert "Created:" in http_feature.stdout
+    order_api = (mobile / "contract/src/commonMain/kotlin/dev/example/mobile/contract/api/OrderApi.kt").read_text()
+    assert '@Group("/orders")' in order_api and '@Get("/{id}")' in order_api
+    assert 'findProject(":server")' in (mobile / "build.gradle.kts").read_text()
+
+    run(["generate", "repository", "Order"], mobile)
+    run(["migration", "create", "add_order_note"], mobile)
+    assert (mobile / "server/sql/002_add_order_note.sql").is_file()
+
+    doctor_json = json.loads(
+        run(["doctor", "--database", "--json"], mobile, env=clean_env(KOTANDEM_TOKEN="secret-token-value-0123456789")).stdout
+    )
+    assert doctor_json["format"] == "kotandem-doctor" and doctor_json["version"] == 1
+    assert doctor_json["ok"] is True
+    assert doctor_json["summary"]["failed"] == 0
+
+    maven_dir = parent / "maven-app"
+    run(
+        [
+            "init", str(maven_dir), "--package", "dev.example.cloud",
+            "--preset", "backend", "--db", "postgres",
+            "--sdk-mode", "maven", "--sdk-version", "0.2.0",
+            "--maven-repo", "https://maven.example.dev/releases",
+        ],
+        parent,
+        env=clean_env(KOTANDEM_HOME=str(ROOT)),
+    )
+    assert not (maven_dir / ".kotandem-home").exists()
+    assert "kotandem-bom" in (maven_dir / "server/build.gradle.kts").read_text()
+    maven_doctor = json.loads(run(["doctor", "--json"], maven_dir).stdout)
+    assert maven_doctor["ok"] is True
+
+    run(["init", str(parent / "bad-offline"), "--offline"], parent, expected=2, env=clean_env(KOTANDEM_HOME=str(ROOT)))
+    run(["init", str(parent / "bad-repo"), "--maven-repo", "https://example.com"], parent, expected=2, env=clean_env(KOTANDEM_HOME=str(ROOT)))
+    return mobile
+
+
 def check_gradle(project):
     target = host_target()
     command = [
@@ -802,6 +875,39 @@ def check_gradle(project):
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
     run(["dev", "--once", "--target", target, "--task", "help"], project, timeout=900)
+
+
+def check_mobile_gradle(project):
+    target = host_target()
+    suffix = target[0].upper() + target[1:]
+    env = clean_env()
+    xcode = Path("/Applications/Xcode.app/Contents/Developer")
+    if target == "macosArm64" and "DEVELOPER_DIR" not in env and xcode.is_dir():
+        env["DEVELOPER_DIR"] = str(xcode)
+    native_cmd = [
+        str(project / "gradlew"), "--console=plain", "-PkoTarget=" + target,
+        "checkStandards", "checkContractCompatibility",
+        ":server:linkDebugExecutable" + suffix,
+        ":client:compileKotlin" + suffix,
+    ]
+    native_result = subprocess.run(native_cmd, cwd=project, env=env, capture_output=True, text=True, timeout=900)
+    if native_result.returncode:
+        raise AssertionError(native_result.stdout + native_result.stderr)
+    jvm_cmd = [
+        str(project / "gradlew"), "--console=plain", "-PkoTarget=jvm",
+        "checkStandards", ":client:jvmTest",
+    ]
+    jvm_result = subprocess.run(jvm_cmd, cwd=project, env=env, capture_output=True, text=True, timeout=900)
+    if jvm_result.returncode:
+        raise AssertionError(jvm_result.stdout + jvm_result.stderr)
+    if target == "macosArm64":
+        ios_cmd = [
+            str(project / "gradlew"), "--console=plain", "-PkoTarget=iosSimulatorArm64",
+            ":client:compileKotlinIosSimulatorArm64",
+        ]
+        ios_result = subprocess.run(ios_cmd, cwd=project, env=env, capture_output=True, text=True, timeout=900)
+        if ios_result.returncode:
+            raise AssertionError(ios_result.stdout + ios_result.stderr)
 
 
 def host_target():
@@ -854,12 +960,14 @@ def main():
         check_sdk(project, parent)
         check_database_preflight(parent)
         check_soak_help()
+        mobile_project = check_presets_and_json(parent)
         if args.gradle:
             fresh = init_project(parent, "gradle-check")
             run(["generate", "feature", "user"], fresh)
             run(["generate", "repository", "User"], fresh)
             run(["migration", "create", "add_user_email"], fresh)
             check_gradle(fresh)
+            check_mobile_gradle(mobile_project)
         print("KoTandem CLI black-box checks passed")
 
 

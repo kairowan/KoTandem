@@ -40,9 +40,17 @@ internal fun planMigration(project: KoTandemProject, name: String): GenerationPl
         throw CliRuntimeException("Migration package does not follow <app>.<module>.<responsibility>: $migrationPackage")
     }
     var build = buildOriginal
+    val moduleBuildPath = "$module/build.gradle.kts"
+    val moduleBuildOriginal = readExisting(project.root, moduleBuildPath)
+    var moduleBuild = moduleBuildOriginal
     if (registrations.none { it.second == migrationPackage }) {
-        val (_, close) = kotandemBlock(build)
-        build = appendToBlock(build, close, "migrations(project(\":$module\"), \"$migrationPackage\")")
+        val serverLet = findServerLetBlock(build, module)
+        build = if (serverLet != null) {
+            appendToBlock(build, serverLet.second, "migrations($module, \"$migrationPackage\")")
+        } else {
+            val (_, close) = kotandemBlock(build)
+            appendToBlock(build, close, "migrations(project(\":$module\"), \"$migrationPackage\")")
+        }
     }
     if (!hasKotandemDataDependency(project.root, module, build)) {
         val version = Regex("\\bsdkVersion\\s*=\\s*\"([A-Za-z0-9_.+-]+)\"").find(build)?.groupValues?.get(1)
@@ -50,11 +58,18 @@ internal fun planMigration(project: KoTandemProject, name: String): GenerationPl
                 "Add io.kotandem:kotandem-data to the :$module commonMain dependencies and rerun " +
                     "(sdkVersion was not found in build.gradle.kts)"
             )
-        build = insertDataDependency(build, module, version)
+        if (moduleBuild != null) {
+            moduleBuild = insertModuleDataDependency(moduleBuild, version)
+        } else {
+            build = insertDataDependency(build, module, version)
+        }
     }
     val content = template("Migration.sql", mapOf("name" to name, "schema" to "kotandem"))
     val files = mutableListOf(PlannedFile(path, content))
     if (build != buildOriginal) files.add(PlannedFile("build.gradle.kts", build, buildOriginal))
+    if (moduleBuild != null && moduleBuildOriginal != null && moduleBuild != moduleBuildOriginal) {
+        files.add(PlannedFile(moduleBuildPath, moduleBuild, moduleBuildOriginal))
+    }
     val suffix = module.replaceFirstChar { it.uppercaseChar() }
     val nextSteps = mutableListOf("./build.sh")
     hostTargetOrNull()?.let { nextSteps.add("./gradlew -PkoTarget=$it generate${suffix}Migrations") }

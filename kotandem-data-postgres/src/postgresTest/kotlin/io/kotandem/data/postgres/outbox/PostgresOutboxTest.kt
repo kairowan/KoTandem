@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import platform.posix.getenv
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -27,24 +28,78 @@ class PostgresOutboxTest {
 
     private suspend fun prepare(db: io.kotandem.data.transaction.Database) {
         db.transaction {
-            query("CREATE SCHEMA IF NOT EXISTS kotandem")
-            query("DROP TABLE IF EXISTS kotandem.outbox_messages")
-            query(
-                """
-                CREATE TABLE kotandem.outbox_messages (
-                    id text PRIMARY KEY CHECK (char_length(id) BETWEEN 1 AND 128),
-                    topic text NOT NULL CHECK (char_length(topic) BETWEEN 1 AND 128),
-                    payload text NOT NULL,
-                    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-                    available_at timestamptz NOT NULL DEFAULT now(),
-                    leased_until timestamptz,
-                    created_at timestamptz NOT NULL DEFAULT now(),
-                    dead_lettered_at timestamptz,
-                    lease_id text CHECK (lease_id IS NULL OR char_length(lease_id) BETWEEN 1 AND 64),
-                    version bigint NOT NULL DEFAULT 0 CHECK (version >= 0)
-                )
-                """.trimIndent(),
-            )
+            query("TRUNCATE kotandem.outbox_messages, kotandem.inbox_messages, kotandem.inbox_archive, kotandem.outbox_archive")
+        }
+    }
+
+    @Test
+    fun inboxRollsBackWithBusinessWriteAndDeduplicatesAcrossConsumers(): Unit = runBlocking {
+        val db = postgres(info)
+        try {
+            prepare(db)
+            val inbox = PostgresInbox(db, "profiles")
+            val message = OutboxMessage("first", "user.changed", "old")
+            val store = PostgresOutboxStore(db, "mail.send")
+            val other = PostgresOutboxStore(db, "user.changed")
+            suspend fun write() = db.transaction {
+                store.enqueue(this, OutboxMessage("effect", "mail.send", "new", availableAtMillis = 1))
+            }
+            assertFailsWith<IllegalStateException> {
+                inbox.process(message) {
+                    write()
+                    error("rollback")
+                }
+            }
+            assertTrue(store.claim(1, 100, 1).isEmpty())
+            val results = List(2) {
+                async { PostgresInbox(db, "profiles").process(message) { write() } }
+            }.awaitAll()
+            assertEquals(1, results.count { it })
+            assertFalse(inbox.process(message) { error("duplicate") })
+            assertTrue(PostgresInbox(db, "audit").process(message) {})
+            assertTrue(other.claim(1, 100, 1).isEmpty())
+            val lease = store.claim(1, 100, 1).single()
+            assertFalse(other.acknowledge(lease, 2))
+            assertNull(other.renew(lease, 200, 2))
+            assertFalse(other.reschedule(lease, lease.message, 2))
+            assertFalse(other.deadLetter(lease, 2))
+            assertTrue(store.deadLetter(lease, 2))
+            assertFalse(other.requeueDeadLetter("effect", 3))
+            assertTrue(store.requeueDeadLetter("effect", 3))
+            assertTrue(store.acknowledge(store.claim(3, 100, 1).single(), 4))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun archivesOnlyExpiredTerminalMessagesAndReportsNoPayloads(): Unit = runBlocking {
+        val db = postgres(info)
+        try {
+            prepare(db)
+            val topic = "profiles"
+            val store = PostgresOutboxStore(db, topic)
+            val inbox = PostgresInbox(db, "client")
+            val ops = PostgresMessageMaintenance(db, topic)
+            val message = OutboxMessage("expired", topic, "data", availableAtMillis = 1)
+            db.transaction { store.enqueue(this, message) }
+            assertTrue(inbox.process(message) {})
+            assertEquals(1L, ops.statistics().due)
+            val lease = store.claim(1, 100, 1).single()
+            assertTrue(store.deadLetter(lease, 2))
+            assertEquals(1L, ops.statistics().dead)
+            val cutoff = kotlin.time.Clock.System.now().toEpochMilliseconds() + 10_000
+            assertEquals(0, inbox.archiveProcessed(cutoff))
+            assertEquals(0, PostgresMessageMaintenance(db, "other").archiveDeadLetters(cutoff))
+            assertEquals(0, ops.archiveDeadLetters(1))
+            assertEquals(1, ops.archiveDeadLetters(cutoff, 1))
+            assertEquals(1, inbox.archiveProcessed(cutoff))
+            assertEquals(0, inbox.archiveProcessed(cutoff))
+            assertFalse(store.requeueDeadLetter("expired", 200))
+            assertEquals(0L, ops.statistics().dead)
+            assertEquals("data", db.transaction { query("SELECT payload FROM kotandem.outbox_archive").single().single() })
+        } finally {
+            db.close()
         }
     }
 

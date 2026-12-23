@@ -1,17 +1,17 @@
 package io.kotandem.app.backend.bootstrap
 
+import io.kotandem.app.backend.config.BackendDatabase
+import io.kotandem.app.backend.config.BackendDriver
 import io.kotandem.app.backend.config.backendFields
-import io.kotandem.app.backend.migration.generatedMigrations
-import io.kotandem.app.backend.persistence.generatedSchema
-import io.kotandem.config.database.PostgresSettings
 import io.kotandem.core.config.InvalidSetting
-import io.kotandem.data.schema.MigrationConflict
+import io.kotandem.data.error.DatabaseException
+import io.kotandem.data.mysql.schema.MysqlSchemaMismatch
 import io.kotandem.data.postgres.schema.SchemaMismatch
-import io.kotandem.data.postgres.schema.migrate
-import io.kotandem.data.postgres.schema.migrationStatus
+import io.kotandem.data.schema.MigrationConflict
+import io.kotandem.data.sqlite.schema.SqliteSchemaMismatch
 import io.kotandem.server.application.kotandemApplication
-import kotlinx.coroutines.CancellationException
 import kotlin.system.exitProcess
+import kotlinx.coroutines.CancellationException
 
 /** 迁移入口只读取数据源，不启动服务、认证、缓存和监听任务。 */
 internal fun migrationCommand(args: Array<String>) {
@@ -22,13 +22,12 @@ internal fun migrationCommand(args: Array<String>) {
     }
     try {
         kotandemApplication(args.drop(1).toTypedArray(), backendFields) {
-            val datasource = PostgresSettings(configuration)
-            if (datasource.connection == null) throw InvalidSetting("POSTGRES")
+            val datasource = BackendDatabase(configuration)
+            if (datasource.driver == BackendDriver.MEMORY) throw InvalidSetting("POSTGRES")
             start {
                 val db = datasource.openDatabase(capacity = 1)
                 val result = try {
-                    if (apply) db.migrate("kotandem", generatedMigrations, generatedSchema)
-                    else db.migrationStatus("kotandem", generatedMigrations)
+                    datasource.migrations(db, apply)
                 } finally {
                     db.close()
                 }
@@ -40,9 +39,16 @@ internal fun migrationCommand(args: Array<String>) {
         throw error
     } catch (error: SchemaMismatch) {
         throw error
+    } catch (error: MysqlSchemaMismatch) {
+        throw error
+    } catch (error: SqliteSchemaMismatch) {
+        throw error
     } catch (error: MigrationConflict) {
         println("""{"event":"migration.conflict","reason":"${error.reason}"}""")
         exitProcess(3)
+    } catch (_: DatabaseException) {
+        println("""{"event":"migration.failed"}""")
+        exitProcess(4)
     } catch (_: IllegalStateException) {
         println("""{"event":"migration.failed"}""")
         exitProcess(4)

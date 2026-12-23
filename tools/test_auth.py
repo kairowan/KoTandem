@@ -1,4 +1,4 @@
-"""Account-mode checks using only the disposable PostgreSQL database from test_postgres.py."""
+"""Account-mode checks against disposable backend databases."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
@@ -11,8 +11,9 @@ import time
 from test_native import ROOT, binary, process_env, running_backend
 
 
-def verify_accounts(target, info, sql, check_revocation=None):
-    sql("-f", ROOT / "samples/backend/sql/002_auth.sql")
+def verify_accounts(target, info, sql, check_revocation=None, settings=None):
+    if info is not None:
+        sql("-f", ROOT / "samples/backend/sql/002_auth.sql")
     password = "琴" + secrets.token_hex(20)
     private = [password]
 
@@ -48,9 +49,13 @@ def verify_accounts(target, info, sql, check_revocation=None):
         return rpc("user.get", {"id": tokens["userId"]}, tokens["accessToken"], expected)
 
     def query(statement):
+        if info is None:
+            # The two polling backends use the current database and epoch milliseconds.
+            statement = statement.replace("kotandem.", "").replace("now() - interval '1 second'", "0")
+            return sql(statement).strip()
         return sql("-Atc", statement).strip()
 
-    with running_backend(target, None, postgres=info, sensitive=private) as port:
+    with running_backend(target, None, postgres=info, sensitive=private, settings=settings) as port:
         rpc("auth.register", credentials("alice", "short"), expected=400)
         injected = credentials("alice")
         injected["credentials"]["role"] = "admin"
@@ -82,7 +87,7 @@ def verify_accounts(target, info, sql, check_revocation=None):
         for token in private[1:]:
             assert token not in stored and hashlib.sha256(token.encode()).hexdigest() in stored
 
-    with running_backend(target, None, postgres=info, sensitive=private) as port:
+    with running_backend(target, None, postgres=info, sensitive=private, settings=settings) as port:
         assert read(alice)["username"] == "Member"
         rotated = refresh(alice)
         read(alice, 401)

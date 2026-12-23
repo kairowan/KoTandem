@@ -47,6 +47,7 @@ internal fun appendSwiftTransport(text: StringBuilder, manifest: ContractManifes
     line("private struct KotandemDeliveryEnvelope<Element: Decodable>: Decodable {")
     line("    let error: String?")
     line("    let revision: Int64?")
+    line("    let snapshot: Bool?")
     line("    let value: Element?")
     line("}")
     line()
@@ -101,6 +102,7 @@ internal fun appendSwiftTransport(text: StringBuilder, manifest: ContractManifes
     line("    public var baseURL: URL")
     line("    public var token: String?")
     line("    public var routePrefix: String")
+    line("    public var useWebSocket = false")
     line("    public var headers: [String: String]")
     line("    public init(baseURL: URL, token: String? = nil, routePrefix: String = \"\", headers: [String: String] = [:]) {")
     line("        self.baseURL = baseURL")
@@ -199,12 +201,58 @@ internal fun appendSwiftTransport(text: StringBuilder, manifest: ContractManifes
     line("    }")
     line()
     line("    public func stream<Request: Encodable, Element: Decodable>(route: String, request: Request) -> AsyncThrowingStream<Element, Error> {")
-    line("        AsyncThrowingStream { continuation in")
+    line("        AsyncThrowingStream(bufferingPolicy: options.useWebSocket ? .bufferingOldest(64) : .unbounded) { continuation in")
     line("            let task = Task {")
     line("                do {")
     line("                    guard let info = kotandemRouteInfo[route], info.streaming else { throw KotandemSDKError(code: \"unknown_route\") }")
     line("                    let encoded = try JSONEncoder().encode(request)")
     line("                    let object = (try? JSONSerialization.jsonObject(with: encoded)) as? [String: Any] ?? [:]")
+    line("""
+                    if self.options.useWebSocket {
+                        guard let token = self.options.token, !token.isEmpty else { throw KotandemSDKError(code: "unauthenticated") }
+                        let endpoint = self.options.baseURL.appendingPathComponent("sync").appendingPathComponent(route)
+                        guard var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
+                              parts.scheme == "https" || parts.scheme == "http" else { throw KotandemSDKError(code: "invalid_url") }
+                        parts.scheme = parts.scheme == "https" ? "wss" : "ws"
+                        guard let url = parts.url else { throw KotandemSDKError(code: "invalid_url") }
+                        var handshake = URLRequest(url: url)
+                        for (key, value) in self.options.headers { handshake.setValue(value, forHTTPHeaderField: key) }
+                        let socket = self.session.webSocketTask(with: handshake)
+                        socket.maximumMessageSize = 1_048_576
+                        socket.resume()
+                        defer { socket.cancel(with: .goingAway, reason: nil) }
+                        try await withTaskCancellationHandler(operation: {
+                            let start = try JSONSerialization.data(withJSONObject: ["token": token, "input": object])
+                            try await socket.send(.string(String(decoding: start, as: UTF8.self)))
+                            var revision: Int64?
+                            while !Task.isCancelled {
+                                guard case .string(let payload) = try await socket.receive() else {
+                                    throw KotandemSDKError(code: "invalid_delivery")
+                                }
+                                let frame = try JSONDecoder().decode(KotandemDeliveryEnvelope<Element>.self, from: Data(payload.utf8))
+                                if let error = frame.error { throw KotandemSDKError(code: error) }
+                                if let next = frame.revision {
+                                    guard let value = frame.value, next >= 0,
+                                          frame.snapshot == true || (next > 0 && revision == next - 1)
+                                    else { throw KotandemSDKError(code: "invalid_delivery") }
+                                    revision = next
+                                    switch continuation.yield(value) {
+                                    case .terminated: return
+                                    case .enqueued: break
+                                    case .dropped: throw KotandemSDKError(code: "slow_consumer")
+                                    @unknown default: throw KotandemSDKError(code: "invalid_delivery")
+                                    }
+                                    try await socket.send(.string("{\"revision\":" + String(next) + "}"))
+                                } else {
+                                    guard frame.value == nil && frame.snapshot != true else { throw KotandemSDKError(code: "invalid_delivery") }
+                                    try await socket.send(.string("{}"))
+                                }
+                            }
+                        }, onCancel: { socket.cancel(with: .goingAway, reason: nil) })
+                        continuation.finish()
+                        return
+                    }
+    """.trimEnd())
     line("                    var urlRequest = try self.urlRequest(info: info, object: object)")
     line("                    urlRequest.httpMethod = \"GET\"")
     line("                    urlRequest.setValue(\"text/event-stream\", forHTTPHeaderField: \"Accept\")")

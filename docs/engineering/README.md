@@ -4,7 +4,7 @@
 
 开发前阅读[强制代码与分包规范](coding.md)。仓库内的 [KoTandem 开发 Skill](../../.agents/skills/kotandem-development/SKILL.md) 和 [Gradle 检查](../../tools/standards.gradle.kts) 共用这套约定。
 
-**适用范围**　本文给出正式工程的建议规范。[根工程](../../README.md)已实现十九个运行时框架模块、`kotandem-bom`、CLI、Gradle 插件和构建期代码生成器；接入样例包含单次 RPC 与用户资料订阅，文件传输和客户端离线能力由独立框架模块提供。独立示例保留构建期生成与插件验证。请求上下文、声明式契约、异步 PostgreSQL、缓存策略、订阅多路复用、资源作用域与韧性端口、健康探针、类型化查询与映射、声明式运行期（含 `@Scheduled`）、文件传输、客户端离线、指标导出、配置重载和单进程调度见[框架通用能力](framework-capabilities.md)。用户仓储支持内存与 PostgreSQL；SQLite 与 MySQL 适配器已提供，SQLite 尚无迁移与目录校验，MySQL 的命名锁迁移和目录校验尚未经真实服务默认验收；账号认证和会话管理使用 PostgreSQL。后端已接入 PostgreSQL 提交通知和 JSON 运行日志，健康探针已接入 HTTP，配置重载与 OTLP 传输尚未接入服务入口。原生发布包和标签工作流已实现，集中采集与移动端发布流水线仍是设计目标。
+**适用范围**　本文给出正式工程的建议规范。[根工程](../../README.md)包含运行时框架模块、可选 Android Room 适配器、`kotandem-bom`、CLI、Gradle 插件和构建期代码生成器；接入样例包含单次 RPC、用户资料订阅和[可选离线资料仓储](../../README.md#离线资料与写队列)。文件传输与客户端离线能力由独立框架模块提供。独立示例保留构建期生成与插件验证。请求上下文、声明式契约、异步 PostgreSQL、缓存策略、订阅多路复用、资源作用域与韧性端口、健康探针、类型化查询与映射、声明式运行期（含 `@Scheduled`）、文件传输、客户端离线、指标导出、配置重载和单进程调度见[框架通用能力](framework-capabilities.md)。用户仓储支持内存、PostgreSQL、SQLite 和 MySQL，三个持久化后端均已验证迁移、账号会话与资料同步。后端已接入 PostgreSQL 提交通知、JSON 运行日志、HTTP 健康探针、OTLP 传输和可选的端点与连接池重载。参见[离线业务与运维](offline-operations.md)。原生发布包和标签工作流已实现，集中采集与移动端发布流水线仍是设计目标。
 
 | 图 | 主要决策 | 文件 |
 |---|---|---|
@@ -31,11 +31,11 @@ Gradle 工程按独立发布、目标平台或依赖隔离需求拆分。内部�
 | 数据 | `data`、`cache` | data 依赖 core 的类型化事件端口，提供事务、连接池、SQL 拦截、具名行映射、类型化仓储、查询条件、`TypedQuery`、`DataLoader`、发件箱和方言，cache 提供缓存端口、固定窗口策略及本地计数 |
 | 声明式 | `declarative` | 依赖 core、contract、cache、data、scheduler，为生成包装类提供授权、限流、缓存、事务与提交后失效、审计运行期；见[声明式业务开发](declarative.md) |
 | 适配 | `data-postgres`、`data-sqlite`、`data-mysql`、`cache-redis` | 分别依赖 data、cache，底层驱动类型不进入公有签名；SQLite／MySQL 的迁移、通知和生产验收范围见[数据库方言与适配器](database-adapters.md) |
-| 客户端离线 | `offline` | 依赖 sync 的变更类型、协程、JSON 与 Okio，提供缓存策略、写队列、游标与增量同步；不提供平台安全存储或后台调度 |
+| 客户端离线 | `offline` | 依赖 sync 的变更类型、协程、JSON 与 Okio，提供缓存策略、写队列、游标与增量同步，支持 Apple Keychain 和 Linux Secret Service，Android 的 Room 与 Keystore 由可选适配库提供 |
 | 身份 | `auth` | 依赖 core、contract、cache。由后端入口提供存储实现并注入认证回调，应用层维护公开接口与权限策略 |
 | 插件 | `monitoring`、`scheduler` | 监控实现 core 的 Plugin 和 EventSink，提供 Prometheus／OTLP JSON 导出。调度器提供单进程协程调度、Cron、可选 `JobLock` 和 `JobStore` 端口，并由应用持有生命周期；定义持久化和恢复循环仍需应用实现 |
 | 业务 | `user-contract`、`user-service` | 用户契约依赖 contract、sync。服务依赖业务契约和数据端口，实体与权限策略保持私有 |
-| 应用 | `backend`、各端 App | 后端装配 server、业务实现和选定插件。客户端只引入 client 和公开业务契约 |
+| 应用 | `backend`、各端 App | 后端装配 server、业务实现和选定插件。示例客户端引入 client、offline 和公开业务契约，桌面入口另接入 config |
 | 工具 | `cli`、`gradle-plugin`、`codegen` | 创建工程、注册任务、读取声明与生成文件。工具类和 Gradle API 不进入运行时依赖 |
 | 发布 | `bom` | `java-platform` 约束 BOM，管理当前根构建实际包含的框架模块版本，不含 Kotlin 源码；发布边界见[Maven 构件与 BOM](../release/README.md) |
 
@@ -158,7 +158,7 @@ cd examples/engineering
 | Web | 压缩 JS 或 Wasm 产物，保留外部调用的稳定导出名，Source Map 进入受控存储 | 浏览器回放契约，确认错误栈可还原且未公开私有映射 |
 | KMP 库与构建工具 | 保留消费者所需元数据和插件入口，避免整库重命名 | 由独立消费工程解析目标变体并编译最小调用 |
 
-**Android 规则示例**　仅当 Android 宿主确实通过全限定类名和无参构造器创建下述类时，才在对应适配库的 `consumer-rules.pro` 添加这一条。此类是假设的互操作入口，当前示例没有 Android 模块，故不启用任何 R8 例外。
+**Android 规则示例**　仅当 Android 宿主确实通过全限定类名和无参构造器创建下述类时，才在对应适配库的 `consumer-rules.pro` 添加这一条。此类是假设的互操作入口，Android 示例使用静态入口，故不启用任何 R8 例外。
 
 ```proguard
 # Android 宿主通过类名创建入口。移除动态加载后删除此例外。

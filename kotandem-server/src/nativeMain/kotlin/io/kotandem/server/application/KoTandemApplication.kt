@@ -24,6 +24,8 @@ import io.kotandem.server.transport.kotandem
 import io.kotandem.server.transport.toServerLimits
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -54,6 +56,9 @@ class KoTandemApplication internal constructor(
     var server: ServerSettings = initialServer
         private set
     private var serverConfigured = false
+    private var launched = false
+    private var pollingIntervalMillis: Long? = null
+    private var pollingApply: (suspend (ConfigurationSnapshot) -> Unit)? = null
 
     private val modules = mutableListOf<Modules.() -> Unit>()
     private val plugins = mutableListOf<Plugin>()
@@ -124,13 +129,30 @@ class KoTandemApplication internal constructor(
      * [apply] 在候选配置通过字段校验后、快照提交前运行，用于动态更新或构建新资源；抛
      * [InvalidSetting] 会在结果中返回安全字段名，抛其他异常返回 `CONFIG_APPLY`，两种情况都保留旧快照。
      * 该 API 只负责配置快照与回调事务，不自动重建监听器、数据库或线程池；这些资源由应用回调负责替换并在
-     * 失败时保留旧资源。当前正式入口没有自动文件轮询，调用方通过本方法、管理端点或自定义计划触发重载。
+     * 失败时保留旧资源。定时轮询由 [watchConfiguration] 显式启用。
      */
     suspend fun tryReloadConfiguration(
         apply: suspend (ConfigurationSnapshot) -> Unit = {},
     ): ConfigurationReloadResult {
         val current = reloadable ?: error("Configuration reload unavailable")
         return current.tryReload(apply)
+    }
+
+    /**
+     * 配置正式入口在运行期间按 [intervalMillis] 轮询并应用 [apply]；只能在启动前登记一次。
+     *
+     * 轮询只在正常启动路径启用，`--check-config` 不会启动后台任务。重载失败保留旧快照，下一轮继续；
+     * 应用回调仍需保证资源重建失败时旧资源可用。服务关闭时轮询协程随应用作用域退出。
+     */
+    fun watchConfiguration(
+        intervalMillis: Long,
+        apply: suspend (ConfigurationSnapshot) -> Unit = {},
+    ) {
+        require(intervalMillis in 1..3_600_000) { "Invalid configuration polling interval" }
+        check(!launched) { "Application already launched" }
+        check(pollingIntervalMillis == null) { "Duplicate configuration watch" }
+        pollingIntervalMillis = intervalMillis
+        pollingApply = apply
     }
 
     internal fun attachReloadable(source: ReloadableConfiguration) {
@@ -155,6 +177,7 @@ class KoTandemApplication internal constructor(
     }
 
     internal suspend fun launch(checkOnly: Boolean) {
+        launched = true
         val entry = checkNotNull(action) { "Missing application entry point" }
         val declare: Modules.() -> Unit = { modules.forEach { it() } }
         if (checkOnly) {
@@ -164,10 +187,31 @@ class KoTandemApplication internal constructor(
             withPlugins(plugins) {
                 withModules(declare) {
                     val services = this
-                    applicationResources.use(services) { entry(services) }
+                    applicationResources.use(services) {
+                        coroutineScope {
+                            val watcher = startWatcher(this)
+                            try {
+                                entry(services)
+                            } finally {
+                                watcher?.cancel()
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    private fun startWatcher(owner: CoroutineScope): Job? {
+        val interval = pollingIntervalMillis ?: return null
+        return checkNotNull(reloadable).startPolling(
+            owner,
+            interval,
+            onFailure = { failure ->
+                writeEvent("""{"event":"config.reload.failed","revision":${failure.revision},"key":"${failure.key}"}""")
+            },
+            apply = checkNotNull(pollingApply),
+        )
     }
 }
 

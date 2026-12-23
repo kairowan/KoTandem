@@ -2,6 +2,7 @@ package io.kotandem.server.transport
 
 import io.kotandem.contract.codec.responseJson
 import io.kotandem.contract.error.ErrorBody
+import io.kotandem.contract.error.RpcFailure
 import io.kotandem.core.context.Principal
 import io.kotandem.core.context.currentTenantOrNull
 import io.kotandem.core.logging.EventSink
@@ -18,6 +19,7 @@ import io.kotandem.file.transfer.FilePolicy
 import io.kotandem.file.transfer.ResumeState
 import io.kotandem.rpc.protocol.RpcHeaders
 import java.io.ByteArrayInputStream
+import java.io.RandomAccessFile
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -617,6 +619,8 @@ class FileRoutesTest {
                     responseJson.decodeFromString(ResumeState.serializer(), first.bodyText()).uploadedBytes,
                 )
             }
+            // 模拟进程在追加数据后、原子替换元数据前退出。
+            checkNotNull(directory.toFile().listFiles()).single { it.extension == "data" }.appendText("xy")
             withTestServer(
                 authenticate = { token -> if (token == "good") Principal("user") else null },
                 files = storage,
@@ -647,6 +651,116 @@ class FileRoutesTest {
             }
         } finally {
             directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun recoveryRejectsExcessiveTruncatedAndCorruptPrefixesBeforeTakingQuota(): Unit = runBlocking {
+        val directory = Files.createTempDirectory("kotandem-resume-bounds").toFile()
+        try {
+            val store = DirectoryFileResumeStore(directory.path)
+            val limits = FileResumeLimits(maxSessions = 1, maxBufferedBytes = 8)
+            val sessions = FileUploadSessions(FileResumeLimits(maxBufferedBytes = 32), store)
+            val key = UploadSessionKey(null, "user", "bounded")
+            val init = FileUploadInit("bounded.txt", "text/plain", 8)
+            sessions.create(key, init)
+            sessions.append(key, 0, "abcd".encodeToByteArray())
+            val data = checkNotNull(directory.listFiles()).single { it.extension == "data" }
+            RandomAccessFile(data, "rw").use { it.setLength(Int.MAX_VALUE.toLong() + 1) }
+            assertTrue(store.load(limits).isEmpty())
+            data.writeText("abc")
+            assertTrue(store.load(limits).isEmpty())
+            data.writeText("abce")
+            assertTrue(store.load(limits).isEmpty())
+            data.writeText("abcd")
+            sessions.create(key.copy(id = "too-large"), init.copy(totalSize = 9))
+            val restored = FileUploadSessions(limits, store)
+            restored.restore()
+            assertEquals(4L, restored.state(key)?.uploadedBytes)
+            restored.append(key, 4, "efgh".encodeToByteArray())
+            assertEquals(8L, store.load(limits).single().bytes.size.toLong())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun legacyMetadataCannotConfirmAPartialPrefix(): Unit = runBlocking {
+        val directory = Files.createTempDirectory("kotandem-resume-legacy").toFile()
+        try {
+            val store = DirectoryFileResumeStore(directory.path)
+            val limits = FileResumeLimits(maxBufferedBytes = 8)
+            val key = UploadSessionKey(null, "user", "legacy")
+            val bytes = "abcdefgh".encodeToByteArray()
+            val legacy = StoredResumeMeta(
+                subject = key.subject, id = key.id, name = "old.txt", contentType = "text/plain",
+                totalSize = 8, checksum = FileChecksum.fnv1a64(bytes), overwrite = false,
+                chunkSize = 4, updatedAtMillis = System.currentTimeMillis(),
+            )
+            store.create(key, legacy)
+            store.append(key, 0, bytes.copyOfRange(0, 4))
+            assertTrue(store.load(limits).isEmpty())
+            store.append(key, 4, bytes.copyOfRange(4, 8))
+            assertContentEquals(bytes, store.load(limits).single().bytes)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun metadataWriteFailureRestoresLastCommitAndAllowsRetry(): Unit = runBlocking {
+        val directory = Files.createTempDirectory("kotandem-resume-append").toFile()
+        try {
+            val store = DirectoryFileResumeStore(directory.path)
+            val limits = FileResumeLimits(maxBufferedBytes = 8)
+            val key = UploadSessionKey(null, "user", "append")
+            val sessions = FileUploadSessions(limits, object : FileResumeStore by store {
+                var fail = true
+
+                override suspend fun update(key: UploadSessionKey, meta: StoredResumeMeta) {
+                    if (fail && meta.confirmedBytes == 8L) {
+                        fail = false
+                        error("Metadata update interrupted")
+                    }
+                    store.update(key, meta)
+                }
+            })
+            sessions.create(key, FileUploadInit("append.txt", "text/plain", 8))
+            sessions.append(key, 0, "abcd".encodeToByteArray())
+            assertFailsWith<IllegalStateException> { sessions.append(key, 4, "xxxx".encodeToByteArray()) }
+            assertEquals(4L, sessions.state(key)?.uploadedBytes)
+            sessions.append(key, 4, "efgh".encodeToByteArray())
+            assertContentEquals("abcdefgh".encodeToByteArray(), store.load(limits).single().bytes)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedFinalSaveKeepsConfirmedBytesForRetryAfterRestart(): Unit = runBlocking {
+        val directory = Files.createTempDirectory("kotandem-resume-retry").toFile()
+        try {
+            val store = DirectoryFileResumeStore(directory.path)
+            val limits = FileResumeLimits(maxBufferedBytes = 4)
+            val sessions = FileUploadSessions(limits, store)
+            val key = UploadSessionKey(null, "user", "retry")
+            sessions.create(key, FileUploadInit("retry.txt", "text/plain", 4))
+            sessions.append(key, 0, "abcd".encodeToByteArray())
+            val storage = InMemoryFileStorage()
+            val failing = object : FileStorage by storage {
+                override suspend fun save(request: FileWriteRequest, source: FileSource): FileInfo {
+                    assertFailsWith<RpcFailure> { sessions.delete(key) }
+                    error("Storage unavailable")
+                }
+            }
+            assertFailsWith<IllegalStateException> { sessions.complete(key, failing) }
+            assertEquals(4L, sessions.state(key)?.uploadedBytes)
+            val restarted = FileUploadSessions(limits, store)
+            restarted.restore()
+            assertEquals(4L, restarted.complete(key, storage).size)
+            assertTrue(store.load(limits).isEmpty())
+        } finally {
+            directory.deleteRecursively()
         }
     }
 

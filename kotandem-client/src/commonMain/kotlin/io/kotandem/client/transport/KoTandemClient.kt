@@ -34,6 +34,7 @@ import io.kotandem.rpc.protocol.Traceparent
 import io.kotandem.rpc.protocol.gzipAvailable
 import io.kotandem.rpc.protocol.gzipDecode
 import io.kotandem.rpc.protocol.gzipEncode
+import io.kotandem.sync.delivery.resumeVersionedChanges
 import io.kotandem.sync.delivery.resumeWithHeartbeat
 import io.kotandem.sync.subscription.Ack
 import io.kotandem.sync.subscription.Change
@@ -77,6 +78,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -89,6 +91,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -514,12 +517,24 @@ class KoTandemClient private constructor(
         }
     }
 
-    override fun <I, O> observe(method: Procedure<I, O>, request: I): Flow<O> = flow {
+    override fun <I, O> observe(method: Procedure<I, O>, request: I): Flow<O> =
+        observeChanges(method, request).map { it.value }
+
+    /**
+     * 单订阅 WebSocket 从 [initialCursor] 后继续，保留每条变更的版本与快照标记。
+     * 需要持久化进度时，在直接收集回调内保存数据和游标，返回后才会向服务端确认。
+     */
+    fun <I, O> observeChanges(
+        method: Procedure<I, O>,
+        request: I,
+        initialCursor: Long? = null,
+    ): Flow<Change<O>> = flow {
         val tenantId = tenantContextOrNull()?.tenantId
         var refreshed = false
         var reconnect: RpcFailure? = null
         val tracker = SubscriptionTracker(subscriptions)
-        val updates = resumeWithHeartbeat<O>(
+        val updates = resumeVersionedChanges<O>(
+            initialCursor = initialCursor,
             recoverable = { (it !is CharacterCodingException && it is IOException) || it === reconnect },
             onRetry = { tracker.moveTo(ConnectionState.RECONNECTING) },
         ) { after, heartbeatConfirmed ->
@@ -535,10 +550,8 @@ class KoTandemClient private constructor(
                 try {
                     socket.send(requestJson.encodeToString(start))
                     while (true) {
-                        val received = withTimeoutOrNull(15_000) { socket.incoming.receiveCatching() }
+                        val message = withTimeoutOrNull(15_000) { socket.incoming.receiveSubscriptionFrame() }
                             ?: throw SocketTimeoutException("Subscription receive timeout")
-                        received.exceptionOrNull()?.let { throw it }
-                        val message = received.getOrNull() ?: throw IOException("Subscription disconnected")
                         if (message !is Frame.Text) throw RpcFailure(RpcError.UNKNOWN)
                         if (message.data.size > MAX_MESSAGE_BYTES) throw RpcFailure(RpcError.TOO_LARGE)
                         val frame = responseJson.decodeFromString<Delivery>(
@@ -1042,3 +1055,12 @@ class BatchCallResult<T> internal constructor(
     val failure: KoTandemException?,
     val replayed: Boolean,
 )
+
+/** Darwin 远端断开时可能取消入站通道。收集协程仍活动时按断线恢复，调用方取消则原样传播。 */
+internal suspend fun ReceiveChannel<Frame>.receiveSubscriptionFrame(): Frame {
+    val result = receiveCatching()
+    val cause = result.exceptionOrNull()
+    if (cause != null && cause !is CancellationException) throw cause
+    currentCoroutineContext().ensureActive()
+    return result.getOrNull() ?: throw IOException("Subscription disconnected")
+}

@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
 import kotlin.random.Random
 
@@ -31,8 +32,20 @@ fun <T> resumeWithHeartbeat(
     recoverable: (Throwable) -> Boolean,
     onRetry: () -> Unit,
     connect: (after: Long?, heartbeatConfirmed: () -> Unit) -> Flow<Change<T>>,
-): Flow<T> = flow {
-    var cursor: Long? = null
+): Flow<T> = resumeVersionedChanges(null, recoverable, onRetry, connect).map { it.value }
+
+/**
+ * 从已持久化的 [initialCursor] 继续订阅，保留版本和快照标记。每次收集独立恢复，
+ * 只有下游成功处理后才推进重连位置。无游标时第一条必须是快照。
+ */
+fun <T> resumeVersionedChanges(
+    initialCursor: Long?,
+    recoverable: (Throwable) -> Boolean,
+    onRetry: () -> Unit = {},
+    connect: (after: Long?, heartbeatConfirmed: () -> Unit) -> Flow<Change<T>>,
+): Flow<Change<T>> = flow {
+    require(initialCursor == null || initialCursor >= 0) { "Invalid initial cursor" }
+    var cursor = initialCursor
     var failures = 0
     flow {
         connect(cursor) { failures = 0 }.collect { change ->
@@ -43,7 +56,7 @@ fun <T> resumeWithHeartbeat(
                 if (change.revision <= previous) return@collect
                 check(change.revision == previous + 1) { "Missing revision" }
             }
-            emit(change.value)
+            emit(change)
             cursor = change.revision
             failures = 0
         }

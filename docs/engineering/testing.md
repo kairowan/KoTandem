@@ -19,4 +19,16 @@ withKoTandemTestServer(
 - 可传入 `idempotency`、`plugins`、`limits`、`health`、`files`、`fileAccess`、`tenantAccess`、`events`、`onTrace`、`onCompleted` 和路由 `configure` 块。
 - `RecordingPlugin(id)` 记录 `start`／`close` 生命周期事件，可用于断言插件资源被释放。
 
-当前提供单服务启动、测试身份、客户端工厂、基础扩展选项和插件生命周期记录。临时数据库与事务回滚、Repository 替身、WebSocket/SSE 断言及契约兼容性断言尚未纳入该模块。
+## 订阅断言
+
+[订阅助手](../../kotandem-test/src/commonMain/kotlin/io/kotandem/test/server/SubscriptionAssertions.kt)默认等待 10 秒。预期列表不能为空。收到指定数量后取消上游，流提前结束或内容不匹配时仅报告位置，避免在断言中暴露资料。以下示例假设服务已经注册了返回连续整数的订阅。
+
+```kotlin
+server.withClient { client ->
+    client.assertWebSocket(method, 7, listOf(Change(1, 7, snapshot = true), Change(2, 8)))
+    client.assertWebSocket(method, 7, listOf(Change(2, 8)), after = 1)
+    client.assertSse(method, 7, listOf(7, 8))
+}
+```
+
+通用 Flow 可调用 `assertStreamPrefix(expected, timeoutMillis)`。数据库兼容性用例位于 `io.kotandem.test.database`。通用临时数据库、Repository 替身和契约兼容性断言仍待实现。

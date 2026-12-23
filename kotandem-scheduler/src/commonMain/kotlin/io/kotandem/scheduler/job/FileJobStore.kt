@@ -14,6 +14,8 @@ import okio.buffer
 @Serializable
 private class JobStoreFile(val version: Int = 1, val definitions: List<JobDefinition> = emptyList())
 
+internal expect fun localFileSystem(): FileSystem
+
 /**
  * Project Name: KoTandem
  * Class Name: FileJobStore
@@ -24,7 +26,7 @@ private class JobStoreFile(val version: Int = 1, val definitions: List<JobDefini
  */
 class FileJobStore(
     private val path: Path,
-    private val fileSystem: FileSystem = FileSystem.SYSTEM,
+    private val fileSystem: FileSystem = localFileSystem(),
 ) : JobStore {
     private val mutex = Mutex()
     private val json = Json {

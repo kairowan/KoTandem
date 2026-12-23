@@ -31,9 +31,9 @@ private val applicationKeys = setOf(
     "datasource.default.password", "datasource.default.monitoring.enabled",
     "datasource.default.monitoring.slowQueryMillis", "datasource.default.monitoring.logStatements",
     "datasource.default.monitoring.traceTransactions", "datasource.default.transaction.timeoutMillis",
-    "datasource.default.pool.maximumSize", "datasource.default.pool.acquireTimeoutMillis",
+    "datasource.default.pool.reloadIntervalMillis", "datasource.default.pool.maximumSize", "datasource.default.pool.acquireTimeoutMillis",
     "datasource.default.pool.idleTimeoutMillis", "datasource.default.pool.maxLifetimeMillis",
-    "redis.enabled", "redis.profileCache", "redis.transport", "redis.socket", "redis.host",
+    "redis.enabled", "redis.profileCache", "redis.profileInvalidation", "redis.transport", "redis.socket", "redis.host",
     "redis.port", "redis.namespace", "redis.password", "redis.database",
 )
 private val sensitiveKeys = setOf(
@@ -107,14 +107,17 @@ internal fun validateConfig(text: String, kind: String): ConfigValidation {
             "server.timeout.queueMillis" -> integer(0..2_147_483_647)
             "auth.mode" -> if (value !in setOf("demo", "accounts")) errors.add("$key: expected demo or accounts")
             "logging.capacity" -> integer(1..65536)
-            "datasource.default.driver" -> if (value != "postgresql") errors.add("$key: expected postgresql")
+            "datasource.default.driver" -> if (value !in setOf("postgresql", "sqlite", "mysql")) {
+                errors.add("$key: expected postgresql, sqlite or mysql")
+            }
             "datasource.default.port" -> integer(1..65535)
             "datasource.default.monitoring.enabled",
             "datasource.default.monitoring.logStatements",
             "datasource.default.monitoring.traceTransactions",
-            "redis.enabled", "redis.profileCache" -> flag()
+            "redis.enabled", "redis.profileCache", "redis.profileInvalidation" -> flag()
             "datasource.default.monitoring.slowQueryMillis" -> integer(0..2_147_483_647)
             "datasource.default.transaction.timeoutMillis" -> integer(0..2_147_483_647)
+            "datasource.default.pool.reloadIntervalMillis" -> integer(0..3_600_000)
             "datasource.default.pool.maximumSize" -> integer(1..256)
             "datasource.default.pool.acquireTimeoutMillis" -> integer(1..60_000)
             "datasource.default.pool.idleTimeoutMillis" -> integer(0..2_147_483_647)

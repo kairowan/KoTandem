@@ -5,6 +5,7 @@ import io.kotandem.contract.codec.Idempotent
 import io.kotandem.contract.codec.ReadOnly
 import io.kotandem.contract.validation.Length
 import io.kotandem.contract.validation.NotBlank
+import io.kotandem.feature.user.contract.dto.ProfileSnapshot
 import io.kotandem.feature.user.contract.dto.UserDto
 import io.kotandem.feature.user.contract.request.UpdateUserRequest
 
@@ -23,6 +24,15 @@ interface UserApi {
         id: String,
     ): UserDto
 
+    /** 提供离线编辑所需的版本与资料。 */
+    @RpcMethod("v1.user.snapshot")
+    @ReadOnly
+    suspend fun snapshotUser(
+        @NotBlank
+        @Length(min = 1, max = 64)
+        id: String,
+    ): ProfileSnapshot
+
     /** 更新自身用户名，返回服务端确认的公开资料。 */
     @RpcMethod("v1.user.update")
     @Idempotent
@@ -31,5 +41,16 @@ interface UserApi {
         @Length(min = 1, max = 64)
         id: String,
         request: UpdateUserRequest,
+    ): UserDto
+
+    /** 在服务端持有写锁时校验版本，失败时可用 snapshotUser 重新取得权威快照。 */
+    @RpcMethod("v1.user.update.versioned")
+    @Idempotent
+    suspend fun updateVersioned(
+        @NotBlank
+        @Length(min = 1, max = 64)
+        id: String,
+        request: UpdateUserRequest,
+        expectedVersion: Long,
     ): UserDto
 }

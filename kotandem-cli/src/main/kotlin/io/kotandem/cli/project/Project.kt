@@ -4,11 +4,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
-/**
- * Project Name: KoTandem
- * Class Name: KoTandemProject
- * Description: 保存从现有工程构建与目录推断出的应用包、模块和可用 SDK。
- */
+/** 保存从现有工程构建与目录推断出的应用包、模块和可用 SDK。 */
 internal data class KoTandemProject(
     val root: Path,
     val appPackage: String,
@@ -16,8 +12,48 @@ internal data class KoTandemProject(
     val contractModule: String?,
     val clientModule: String?,
     val serverModule: String,
-    val sdk: Path,
+    val sdk: Path?,
+    val sdkMode: SdkMode = SdkMode.LOCAL,
+    val clientKind: ClientKind = ClientKind.NATIVE_CLI,
 )
+
+/** 从可选的 kotandem.yaml 清单读取到的轻量工程元数据。 */
+internal data class ProjectManifestInfo(
+    val sdkMode: SdkMode,
+    val clientKind: ClientKind,
+)
+
+/** 从工程根目录的可选 kotandem.yaml 读取 SDK 模式与客户端形态，缺省时按本地原生工程处理。 */
+internal fun readProjectManifest(root: Path): ProjectManifestInfo {
+    val path = root.resolve("kotandem.yaml")
+    if (!Files.isRegularFile(path)) return ProjectManifestInfo(SdkMode.LOCAL, ClientKind.NATIVE_CLI)
+    val text = try {
+        Files.readString(path)
+    } catch (_: IOException) {
+        return ProjectManifestInfo(SdkMode.LOCAL, ClientKind.NATIVE_CLI)
+    }
+    var section = ""
+    var mode: SdkMode? = null
+    var client: ClientKind? = null
+    for (raw in text.lines()) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+        val indent = raw.indexOfFirst { it != ' ' }
+        when {
+            indent == 2 && trimmed.endsWith(":") -> section = trimmed.removeSuffix(":")
+            indent == 4 && section == "sdk" && trimmed.startsWith("mode:") -> {
+                mode = SdkMode.parse(trimmed.substringAfter(':').trim().trim('"', '\''))
+            }
+            indent == 4 && section == "client" && trimmed.startsWith("kind:") -> {
+                client = ClientKind.parse(trimmed.substringAfter(':').trim().trim('"', '\''))
+            }
+        }
+    }
+    return ProjectManifestInfo(
+        sdkMode = mode ?: SdkMode.LOCAL,
+        clientKind = client ?: ClientKind.NATIVE_CLI,
+    )
+}
 
 private val packageLine = Regex("(?m)^\\s*package\\s+([a-z][a-z0-9.]*)\\s*$")
 private val entryPoint = Regex("entryPoint\\s*=\\s*\"([^\"]+)\"")
@@ -57,7 +93,8 @@ internal fun loadProject(start: Path): KoTandemProject {
     val modules = moduleDirectories(root)
     val server = "server".takeIf { it in modules } ?: "backend".takeIf { it in modules }
         ?: throw CliRuntimeException("No server or backend module with a src directory was found")
-    val sdk = requireSdk(root)
+    val manifest = readProjectManifest(root)
+    val sdk = if (manifest.sdkMode == SdkMode.MAVEN) inspectSdk(root).selected else requireSdk(root)
     return KoTandemProject(
         root = root,
         appPackage = inferApplicationPackage(root, build, settings, modules),
@@ -66,6 +103,8 @@ internal fun loadProject(start: Path): KoTandemProject {
         clientModule = "client".takeIf { it in modules },
         serverModule = server,
         sdk = sdk,
+        sdkMode = manifest.sdkMode,
+        clientKind = manifest.clientKind,
     )
 }
 

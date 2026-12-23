@@ -65,10 +65,10 @@ class FileJobStoreTest {
             assertFalse(reopened.remove("cleanup"))
             assertEquals(listOf("nightly"), FileJobStore(path).list().map { it.id })
 
-            FileSystem.SYSTEM.write(path) { writeUtf8("not valid job json") }
+            localFileSystem().write(path) { writeUtf8("not valid job json") }
             assertFailsWith<IllegalStateException> { reopened.list() }
         } finally {
-            FileSystem.SYSTEM.deleteRecursively(root, mustExist = false)
+            localFileSystem().deleteRecursively(root, mustExist = false)
         }
     }
 }

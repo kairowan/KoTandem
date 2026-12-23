@@ -137,8 +137,22 @@ private fun openSqlite(path: String): COpaquePointer = memScoped {
 private fun COpaquePointer.code(): Int = sqliteLibrary.extendedErrcode(this)
 
 /** 一条独占 SQLite 连接；连接池保证同一时刻只有一个协程使用它。 */
-private class SqliteConnection(path: String) : SqlConnection, SavepointConnection {
+private class SqliteConnection(path: String, foreignKeys: Boolean) : SqlConnection, SavepointConnection {
     private var handle: COpaquePointer? = openSqlite(path)
+
+    init {
+        if (foreignKeys) {
+            try {
+                control("PRAGMA foreign_keys = ON")
+                check(query("PRAGMA foreign_keys", emptyList()).single().single() == "1") {
+                    "SQLite foreign key enforcement unavailable"
+                }
+            } catch (failure: Throwable) {
+                close()
+                throw failure
+            }
+        }
+    }
 
     private fun database(): COpaquePointer = handle ?: error("SQLite connection is closed")
 
@@ -240,6 +254,21 @@ fun sqlite(
     maxLifetimeMillis: Long = 1_800_000,
     transactionTimeoutMillis: Long = 0,
     telemetry: SqlTelemetry? = null,
+): Database = sqlite(
+    path, capacity, acquireTimeoutMillis, idleTimeoutMillis, maxLifetimeMillis, transactionTimeoutMillis,
+    telemetry, foreignKeys = false,
+)
+
+/** 在每个物理连接第一次事务前配置外键强制检查，并验证驱动实际启用该能力。 */
+fun sqlite(
+    path: String,
+    capacity: Int = 1,
+    acquireTimeoutMillis: Long = 5_000,
+    idleTimeoutMillis: Long = 600_000,
+    maxLifetimeMillis: Long = 1_800_000,
+    transactionTimeoutMillis: Long = 0,
+    telemetry: SqlTelemetry? = null,
+    foreignKeys: Boolean,
 ): Database {
     require(capacity > 0) { "Invalid SQLite pool capacity" }
     val databasePath = sqlitePath(path)
@@ -252,5 +281,5 @@ fun sqlite(
         transactionTimeoutMillis = transactionTimeoutMillis,
         telemetry = telemetry,
         dialect = SqliteDialect,
-    ) { SqliteConnection(databasePath) }
+    ) { SqliteConnection(databasePath, foreignKeys) }
 }

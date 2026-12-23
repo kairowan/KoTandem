@@ -12,7 +12,7 @@ import io.kotandem.offline.store.requireOfflineIdentifier
  * save/load/clear 每次调用是存储层的原子读写，其他并发策略由调用方或 `OfflineSync` 的订阅锁保证。
  * 空账户或空订阅被拒绝；读取到无法解析或负数游标时抛出 IllegalStateException，不静默当作无游标。
  */
-class OfflineCursorStore(private val store: LocalStore) {
+class OfflineCursorStore(internal val store: LocalStore) {
     /** 保存账户下某个订阅的最新游标，覆盖旧值；[cursor] 必须非负。 */
     suspend fun save(account: String, subscription: String, cursor: Long) {
         validate(account, subscription)

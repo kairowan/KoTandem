@@ -6,6 +6,7 @@ import io.kotandem.core.context.TenantId
 import io.kotandem.core.context.withTenant
 import io.kotandem.core.logging.EventSink
 import io.kotandem.core.logging.RpcCompleted
+import io.kotandem.sync.subscription.Change
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -17,6 +18,29 @@ import kotlin.test.assertEquals
  * Description: 验证测试服务助手可启动、按测试身份调用并在退出时自动关闭。
  */
 class KoTandemTestServerTest {
+    @Test
+    fun checksSnapshotAndResumeOnRealTransports() = runBlocking {
+        val method = procedure<Int, Int>("v1.test.changes")
+        withKoTandemTestServer(
+            authenticate = testTokenAuthenticator(testPrincipal()),
+            configure = {
+                bindStream(method) { _, input, after ->
+                    when (after) {
+                        null -> Change(1, input, snapshot = true)
+                        1L -> Change(2, input + 1)
+                        else -> null
+                    }
+                }
+            },
+        ) { server ->
+            server.withClient { client ->
+                client.assertWebSocket(method, 7, listOf(Change(1, 7, snapshot = true), Change(2, 8)))
+                client.assertWebSocket(method, 7, listOf(Change(2, 8)), after = 1)
+                client.assertSse(method, 7, listOf(7, 8))
+            }
+        }
+    }
+
     @Test
     fun recordsPluginLifecycleAndAcceptsExtendedTestOptions() = runBlocking {
         val plugin = RecordingPlugin("recorder")

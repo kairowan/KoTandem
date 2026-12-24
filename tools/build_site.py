@@ -13,11 +13,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 DOC_ENTRIES: list[tuple[str, str, str, str]] = [
     # (doc_id, repo_relative_path, group, fallback_title)
-    ("README.md", "README.md", "入门与总览", "KoTandem 总览"),
-    ("docs/README.md", "docs/README.md", "入门与总览", "文档中心导览"),
-    ("kotandem-cli/README.md", "kotandem-cli/README.md", "入门与总览", "KoTandem CLI 手册"),
-    ("samples/README.md", "samples/README.md", "入门与总览", "接入示例导览"),
-    ("engineering/roadmap-status.md", "docs/engineering/roadmap-status.md", "入门与总览", "路线图实现状态"),
+    ("tutorials/01-quickstart.md", "docs/tutorials/01-quickstart.md", "实战教程（从零到上线）", "01 · 5 分钟跑通全栈应用"),
+    ("tutorials/02-shared-contract.md", "docs/tutorials/02-shared-contract.md", "实战教程（从零到上线）", "02 · 只写一份契约"),
+    ("tutorials/03-database-and-cache.md", "docs/tutorials/03-database-and-cache.md", "实战教程（从零到上线）", "03 · 三库持久化与 Redis"),
+    ("tutorials/04-realtime-sync.md", "docs/tutorials/04-realtime-sync.md", "实战教程（从零到上线）", "04 · 实时订阅与多实例同步"),
+    ("tutorials/05-mobile-offline.md", "docs/tutorials/05-mobile-offline.md", "实战教程（从零到上线）", "05 · 移动端离线优先与自动续期"),
+    ("tutorials/06-production-ops.md", "docs/tutorials/06-production-ops.md", "实战教程（从零到上线）", "06 · 可观测性与无 JVM 部署"),
+    ("guide/reference.md", "docs/guide/reference.md", "参考手册与总览", "完整技术参考手册"),
+    ("kotandem-cli/README.md", "kotandem-cli/README.md", "参考手册与总览", "KoTandem CLI 手册"),
+    ("samples/README.md", "samples/README.md", "参考手册与总览", "接入示例导览"),
+    ("engineering/roadmap-status.md", "docs/engineering/roadmap-status.md", "参考手册与总览", "路线图实现状态"),
+    ("README.md", "README.md", "参考手册与总览", "项目首页 README"),
+    ("docs/README.md", "docs/README.md", "参考手册与总览", "文档总目录"),
     ("architecture/README.md", "docs/architecture/README.md", "架构与工程规范", "目标架构图册说明"),
     ("engineering/README.md", "docs/engineering/README.md", "架构与工程规范", "工程架构与分层规范"),
     ("engineering/coding.md", "docs/engineering/coding.md", "架构与工程规范", "强制代码与分包规范"),

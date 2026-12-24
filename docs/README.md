@@ -2,12 +2,24 @@
 
 本目录汇集 KoTandem 的目标架构、工程规范、框架能力说明、发布指南与路线图状态。阅读前请注意区分**长期架构规划**与**当前已验证实现**。
 
-## 1. 入门与总览
+## 1. 实战教程（推荐按顺序阅读）
+
+| 章节 | 内容 |
+|---|---|
+| [教程 01：5 分钟跑通全栈应用](tutorials/01-quickstart.md) | 一次性创建原生后端 + KMP 共享库 + Android App + iOS SwiftUI 壳并完成首次调用 |
+| [教程 02：只写一份契约](tutorials/02-shared-contract.md) | `@RpcMethod`、HTTP `@Group`/`@Get`、零反射校验、`BusinessError`、契约门禁与 OpenAPI/SDK |
+| [教程 03：三库持久化与 Redis](tutorials/03-database-and-cache.md) | `@Entity`/`@Repository`、显式 SQL 迁移、异步流式查询与原生 Redis 跨实例失效 |
+| [教程 04：实时订阅与多实例同步](tutorials/04-realtime-sync.md) | `@StreamMethod`、WebSocket/SSE 协议、游标续传、ACK 背压与 PostgreSQL 分区通知 |
+| [教程 05：移动端离线优先与自动续期](tutorials/05-mobile-offline.md) | `OfflineRepository`、`OfflineWriteQueue`、Room 批量查询、Refresh Token 单飞轮换与 WorkManager 恢复 |
+| [教程 06：可观测性与无 JVM 原生部署](tutorials/06-production-ops.md) | 配置预检、连接池热重载、结构化日志/OTLP、诊断台与单二进制原生发布 |
+
+## 2. 总览与参考手册
 
 | 文档 | 内容 |
 |---|---|
-| [根项目 README](../README.md) | 项目定位、快速开始、完整示例演练、模块一览与验证命令 |
-| [KoTandem CLI](../kotandem-cli/README.md) | 脚手架预设（`minimal` / `backend` / `kmp-mobile`）、代码生成、离线诊断、OpenAPI 与 TS/Swift SDK |
+| [根项目 README](../README.md) | 项目定位、核心亮点、30 秒全栈起步与在线门户入口 |
+| [完整技术参考手册](guide/reference.md) | 全部配置项、环境变量、手动命令演练、数据库/Redis/账号/协议扩展与验收命令 |
+| [KoTandem CLI](../kotandem-cli/README.md) | 脚手架预设（`minimal` / `backend` / `kmp-mobile` / `fullstack`）、代码生成、离线诊断、OpenAPI 与 TS/Swift SDK |
 | [接入示例导览](../samples/README.md) | `user-contract`、`user-service`、`backend`、`user-client`、`android-client` 五个样例模块说明 |
 | [路线图实现状态](engineering/roadmap-status.md) | 六阶段能力落地进展、实测范围与待验收清单 |
 

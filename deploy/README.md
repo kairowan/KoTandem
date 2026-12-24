@@ -50,7 +50,7 @@ sudo ln -sfn /opt/kotandem/releases/0.1.0 /opt/kotandem/current
 
 ## 配置、结构校验与迁移
 
-从发布包的 `config/application.yaml` 开始写 `/etc/kotandem/application.yaml`，设置 `kotandem.application.environment: production`，按[环境配置](../README.md#环境配置与启动预检)填写数据源、Redis、监听地址与监控。生产环境会用 `application-production.yaml` 的 `auth.mode: accounts`；凭证放在 `/etc/kotandem/kotandem.env`（建议 `0600`，由 systemd 读取）或主机密钥管理中，不要写进发布包。`/etc/kotandem` 需允许服务用户读取，例如 `root:kotandem` 和 `0750`。
+从发布包的 `config/application.yaml` 开始写 `/etc/kotandem/application.yaml`，设置 `kotandem.application.environment: production`，按[环境配置](../docs/guide/reference.md#环境配置与启动预检)填写数据源、Redis、监听地址与监控。生产环境会用 `application-production.yaml` 的 `auth.mode: accounts`；凭证放在 `/etc/kotandem/kotandem.env`（建议 `0600`，由 systemd 读取）或主机密钥管理中，不要写进发布包。`/etc/kotandem` 需允许服务用户读取，例如 `root:kotandem` 和 `0750`。
 
 至少需要准备数据库连接与监听设置，例如通过环境文件提供 `KOTANDEM_POSTGRES`、`KOTANDEM_REDIS_HOST`、`KOTANDEM_REDIS_NAMESPACE` 等。完整键名和默认值见根 README 的配置表。改动后用新包里的二进制做离线预检：
 

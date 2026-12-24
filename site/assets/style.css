@@ -249,6 +249,14 @@ code, pre { font-family: var(--font-mono); }
 }
 .copy-btn:hover { color: #ffffff; border-color: #38bdf8; }
 
+/* Lightweight Code Syntax Highlighting */
+.tok-com { color: #64748b; font-style: italic; }
+.tok-str { color: #86efac; }
+.tok-ann { color: #fbbf24; font-weight: 600; }
+.tok-kw  { color: #c4b5fd; font-weight: 600; }
+.tok-num { color: #fb923c; }
+.tok-type { color: #7dd3fc; }
+
 /* Tabs */
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin-bottom: 16px; padding-bottom: 8px; }
 .tab-btn {

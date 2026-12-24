@@ -4,7 +4,7 @@
 
 开发前阅读[强制代码与分包规范](coding.md)。仓库内的 [KoTandem 开发 Skill](../../.agents/skills/kotandem-development/SKILL.md) 和 [Gradle 检查](../../tools/standards.gradle.kts) 共用这套约定。
 
-**适用范围**　本文给出正式工程的建议规范。[根工程](../../README.md)包含运行时框架模块、可选 Android Room 适配器、`kotandem-bom`、CLI、Gradle 插件和构建期代码生成器；接入样例包含单次 RPC、用户资料订阅和[可选离线资料仓储](../../README.md#离线资料与写队列)。文件传输与客户端离线能力由独立框架模块提供。独立示例保留构建期生成与插件验证。请求上下文、声明式契约、异步 PostgreSQL、缓存策略、订阅多路复用、资源作用域与韧性端口、健康探针、类型化查询与映射、声明式运行期（含 `@Scheduled`）、文件传输、客户端离线、指标导出、配置重载和单进程调度见[框架通用能力](framework-capabilities.md)。用户仓储支持内存、PostgreSQL、SQLite 和 MySQL，三个持久化后端均已验证迁移、账号会话与资料同步。后端已接入 PostgreSQL 提交通知、JSON 运行日志、HTTP 健康探针、OTLP 传输和可选的端点与连接池重载。参见[离线业务与运维](offline-operations.md)。原生发布包和标签工作流已实现，集中采集与移动端发布流水线仍是设计目标。
+**适用范围**　本文给出正式工程的建议规范。[根工程](../../README.md)包含运行时框架模块、可选 Android Room 适配器、`kotandem-bom`、CLI、Gradle 插件和构建期代码生成器；接入样例包含单次 RPC、用户资料订阅和[可选离线资料仓储](../guide/reference.md#离线资料与写队列)。文件传输与客户端离线能力由独立框架模块提供。独立示例保留构建期生成与插件验证。请求上下文、声明式契约、异步 PostgreSQL、缓存策略、订阅多路复用、资源作用域与韧性端口、健康探针、类型化查询与映射、声明式运行期（含 `@Scheduled`）、文件传输、客户端离线、指标导出、配置重载和单进程调度见[框架通用能力](framework-capabilities.md)。用户仓储支持内存、PostgreSQL、SQLite 和 MySQL，三个持久化后端均已验证迁移、账号会话与资料同步。后端已接入 PostgreSQL 提交通知、JSON 运行日志、HTTP 健康探针、OTLP 传输和可选的端点与连接池重载。参见[离线业务与运维](offline-operations.md)。原生发布包和标签工作流已实现，集中采集与移动端发布流水线仍是设计目标。
 
 | 图 | 主要决策 | 文件 |
 |---|---|---|
@@ -43,9 +43,9 @@ Gradle 工程按独立发布、目标平台或依赖隔离需求拆分。内部�
 
 **可见性**　默认使用 `internal` 和 `implementation`。公有函数、泛型上界、继承关系等暴露依赖类型时，显式使用 `api` 或重新设计接口。公共模块不暴露 SQL 驱动、服务器引擎和构建插件。新增依赖时检查反向依赖、循环、传递暴露和新增包体。
 
-**数据库访问**　应用服务只依赖仓储接口。服务端用 `@Entity` 声明投影、主键与可写字段，用 `@Repository` 限定生成的操作。[事务默认按 REQUIRED 传播](../../README.md#事务传播与声明式事务)，同池同一协程 Job 内共用提交边界。只有显式 NESTED 可回滚到保存点，REQUIRES_NEW 另借连接独立提交。事务超时和隔离级别由新事务确定。自定义数据库可显式传入当前 `SqlSession`。手写表映射遵循同一写入白名单规则。多表等值关联、筛选和投影共用列映射。左连接右表的逻辑删除条件放入 ON，避免丢失左表记录。聚合按投影中的普通列分组，分页按分组列补足顺序。批量写入在执行前验证全部行，批量更新要求主键唯一。版本表只允许携带旧版本逐行更新或删除。版本、逻辑删除和时间字段由仓储控制，禁止标为可写。命名 SQL 须自行维护这些约束。复杂查询通过[命名 SQL](../../README.md#类型化查询与-sql-生成)在构建时生成 `SqlSession` 扩展。驱动必须复制真实列名并保留 NULL。禁止将多行当作空结果、让调用方拼接表名或将凭证映射到公共 DTO。集成测试的两个驱动单独使用各自 `build/integration`，避免和普通 Native 测试争用产物。
+**数据库访问**　应用服务只依赖仓储接口。服务端用 `@Entity` 声明投影、主键与可写字段，用 `@Repository` 限定生成的操作。[事务默认按 REQUIRED 传播](../guide/reference.md#事务传播与声明式事务)，同池同一协程 Job 内共用提交边界。只有显式 NESTED 可回滚到保存点，REQUIRES_NEW 另借连接独立提交。事务超时和隔离级别由新事务确定。自定义数据库可显式传入当前 `SqlSession`。手写表映射遵循同一写入白名单规则。多表等值关联、筛选和投影共用列映射。左连接右表的逻辑删除条件放入 ON，避免丢失左表记录。聚合按投影中的普通列分组，分页按分组列补足顺序。批量写入在执行前验证全部行，批量更新要求主键唯一。版本表只允许携带旧版本逐行更新或删除。版本、逻辑删除和时间字段由仓储控制，禁止标为可写。命名 SQL 须自行维护这些约束。复杂查询通过[命名 SQL](../guide/reference.md#类型化查询与-sql-生成)在构建时生成 `SqlSession` 扩展。驱动必须复制真实列名并保留 NULL。禁止将多行当作空结果、让调用方拼接表名或将凭证映射到公共 DTO。集成测试的两个驱动单独使用各自 `build/integration`，避免和普通 Native 测试争用产物。
 
-**结构与版本**　[实体校验与迁移](../../README.md#结构校验与版本迁移) 分开执行。离线配置预检不访问数据库，后端实际启动检查实体投影，显式迁移命令在事务锁内验证历史、应用新增版本并检查实体。已受管的脚本只能追加新版本。测试必须覆盖旧库、空库、并发迁移、摘要变化和失败回滚。
+**结构与版本**　[实体校验与迁移](../guide/reference.md#结构校验与版本迁移) 分开执行。离线配置预检不访问数据库，后端实际启动检查实体投影，显式迁移命令在事务锁内验证历史、应用新增版本并检查实体。已受管的脚本只能追加新版本。测试必须覆盖旧库、空库、并发迁移、摘要变化和失败回滚。
 
 **新增一个存储驱动**　复用 [data 事务接口](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/transaction/Database.kt) 和有界连接池。驱动适配器负责同步连接、参数绑定、错误映射及会话重置。需要检测空闲连接的驱动实现 `SqlConnection.prepareForReuse()`，仅在执行任何业务操作前允许返回 false 更换连接。检测抛错时丢弃连接并上报原异常。池统一按单调时钟计算空闲期限和总寿命，不中断借用中的事务。驱动按能力实现 `begin(isolation)` 和 `SavepointConnection`。回滚到保存点或释放失败时，必须保留原始异常并阻止该层提交。应用入口选择仓储并持有数据库，业务服务只依赖仓储端口。PostgreSQL 驱动只面向 Native 服务端，运行 `./build.sh postgres` 验证真实数据库。连接归还、取消及资源回收由 [共享测试](../../kotandem-data/src/commonTest/kotlin/io/kotandem/data/pool/ConnectionPoolTest.kt) 验证。
 
@@ -86,7 +86,7 @@ withModules({
 - `provide(key, dependency, close = { it.close() }) { … }` 登记一个工厂及其可挂起的释放动作。工厂只可访问声明的直接依赖。显式替换使用原键和 `replace = true`，被替换工厂不会执行。别名绑定不重复关闭同一资源。
 - `withModules` 为本次调用创建独立实例，退出时禁用查找并按实际启动顺序逆序释放。取消时仍等待清理完成。工厂尚未交付的资源由工厂自己清理。首个失败保留为主异常，其余清理失败作为附加异常。释放操作由实现方控制等待上限。
 - [后端入口](../../samples/backend/src/nativeMain/kotlin/io/kotandem/app/backend/bootstrap/Main.kt)在外层启动监控插件，然后装配数据库、仓储和可选适配器。服务和订阅监听任务退出后，先释放 Redis 和数据库池，再关闭监控队列。业务方法只接收构造参数，不保存 `Services`、配置源或请求身份到全局变量。
-- [配置优先级与预检](../../README.md#环境配置与启动预检)在后端启动时生效。[静态装配](../../README.md#编译期模块装配)在编译前解析显式依赖并生成工厂注册。账号服务接收数据库和限流器两个外部输入，运行时由应用配置决定其实现。
+- [配置优先级与预检](../guide/reference.md#环境配置与启动预检)在后端启动时生效。[静态装配](../guide/reference.md#编译期模块装配)在编译前解析显式依赖并生成工厂注册。账号服务接收数据库和限流器两个外部输入，运行时由应用配置决定其实现。
 - **写接口幂等**　入口显式声明哪些已认证过程接受 `Idempotency-Key`；传输层只校验请求头，不在日志记录键或请求体。[存储端口](../../kotandem-server/src/commonMain/kotlin/io/kotandem/server/transport/Idempotency.kt)按过程、已认证主体和键隔离成功响应，应用负责提供实现。PostgreSQL 适配器把幂等记录与业务写入放在同一事务内，并以事务级咨询锁串行化并发的同键调用；业务失败或取消会回滚记录。演示内存实现只保证单进程。需要跨系统副作用时采用同事务发件箱，不能用幂等表替代原子写入。
 
 ### 插件与适配器
@@ -119,7 +119,7 @@ cd examples/engineering
 | 生成任务 | 输入 | 产物与消费者 |
 |---|---|---|
 | 已实现的 `generateBuildInfo` | 白名单校验的 buildId，默认 local | `backend/build/generated/buildInfo/BuildInfo.kt`，由 commonMain 编译，日志输出携带标识 |
-| [generateContractManifest 和 checkContractCompatibility](../../README.md#契约兼容性检查) | 已登记的接口与匿名路由、序列化描述、受版本管理的结构基线 | `samples/user-contract/build/reports/contract.json` 和不兼容路径，另需回放已发布样本 |
+| [generateContractManifest 和 checkContractCompatibility](../guide/reference.md#契约兼容性检查) | 已登记的接口与匿名路由、序列化描述、受版本管理的结构基线 | `samples/user-contract/build/reports/contract.json` 和不兼容路径，另需回放已发布样本 |
 | 根工程的 [generateRpc.接口全名](../../build.gradle.kts)，短命令聚合同名接口 | 各接口源文件、接口全名、输出包、生成器类路径 | `build/generated/kotandem/<接口全名>/` 下的 contract、client、server 分别接入对应模块的 commonMain |
 | 根工程的 [generateBackendAssembly](../../kotandem-codegen/src/jvmMain/kotlin/io/kotandem/codegen/generator/Assembly.kt) | 外部输入、类型、稳定 ID、工厂与依赖、显式替换项 | 生成的 `GeneratedModules.kt` 接入 backend 的 nativeMain，生产端无运行时类扫描 |
 | [generate〈模块〉Transactions](../../kotandem-codegen/src/jvmMain/kotlin/io/kotandem/codegen/generator/Transactions.kt)（按需登记） | 指定服务包的接口、方法签名及 `@Transactional` 选项 | 目标模块 `build/generated/kotandem/transactions/GeneratedTransactions.kt`，在装配入口注入生成的服务包装类 |
@@ -220,9 +220,9 @@ class UserService(private val repository: UserRepository) {
 
 ## 6　日志收集、事件审计和异常追踪
 
-**根工程现状**　[监控插件](../../kotandem-monitoring)由入口传入插件列表和事件出口。应用作用域持有单一写入协程，插件关闭时停止接收入队，协程排空现有日志。队列默认容纳 256 条事件，满时记录丢弃数，出口写入失败单独计数。事件类型只允许稳定枚举和数值。详见[字段与计数口径](../../README.md#日志与监控)。`core.audit` 已提供 `AuditEvent`／`AuditLog` 端口，声明式运行期可经 `@Audit` 记录；下文为目标规范，集中采集和样例业务审计接线尚未完成。
+**根工程现状**　[监控插件](../../kotandem-monitoring)由入口传入插件列表和事件出口。应用作用域持有单一写入协程，插件关闭时停止接收入队，协程排空现有日志。队列默认容纳 256 条事件，满时记录丢弃数，出口写入失败单独计数。事件类型只允许稳定枚举和数值。详见[字段与计数口径](../guide/reference.md#日志与监控)。`core.audit` 已提供 `AuditEvent`／`AuditLog` 端口，声明式运行期可经 `@Audit` 记录；下文为目标规范，集中采集和样例业务审计接线尚未完成。
 
-**数据库事件**　[数据层](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/statement/SqlTelemetry.kt)在驱动调用边界计时，通过 core 的 EventSink 发送枚举和数值。禁止拦截器取得 SQL 原文、参数值、异常正文、行内容和连接配置。后端入口根据数据源配置装配，数据层不依赖监控实现。[监控插件](../../kotandem-monitoring/src/commonMain/kotlin/io/kotandem/monitoring/lifecycle/DatabaseMetrics.kt)先累计 SQL、事务与连接池指标，再按策略入队。事务编号限进程内关联，独立主键读不伪造事务编号，保存点与物理提交分开计数。参见[配置与统计口径](../../README.md#数据库监控)。
+**数据库事件**　[数据层](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/statement/SqlTelemetry.kt)在驱动调用边界计时，通过 core 的 EventSink 发送枚举和数值。禁止拦截器取得 SQL 原文、参数值、异常正文、行内容和连接配置。后端入口根据数据源配置装配，数据层不依赖监控实现。[监控插件](../../kotandem-monitoring/src/commonMain/kotlin/io/kotandem/monitoring/lifecycle/DatabaseMetrics.kt)先累计 SQL、事务与连接池指标，再按策略入队。事务编号限进程内关联，独立主键读不伪造事务编号，保存点与物理提交分开计数。参见[配置与统计口径](../guide/reference.md#数据库监控)。
 
 **CI 验收**　[工作流](../../.github/workflows/ci.yml)在 Linux x64 与 macOS ARM64 上运行同一入口 `./build.sh ci`，覆盖规范、JVM、Native、PostgreSQL、同步、Redis、脚手架及调试发布包的打包与启动验收。测试只使用临时集群、独立 Redis 实例和私有临时目录；不读取开发者配置，也不使用生产凭证。[发布工作流](../../.github/workflows/release.yml)在 `v*` 标签上让三个原生目标各自构建同一发布包并上传 GitHub Release，手工触发只上传构建产物。CI 成功不能代替发布目标矩阵、Linux ARM64、移动真机和外部服务的实测。
 

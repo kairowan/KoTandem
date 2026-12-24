@@ -121,7 +121,7 @@ Gradle 插件提供 `compatibility(project(":contract"), baseline = "contract.js
 
 [Outbox](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/outbox/Outbox.kt) 提供消息、带 `leaseId`／`leaseUntilMillis`／`version` 的 `OutboxLease`、存储端口、`OutboxRelay`、可选 `Inbox` 去重和内存测试实现。`enqueue(session, message)` 必须加入调用方业务事务；中继领取会签发新租约，跳过已领取行，在投递期间按 `renewalMillis` 续租，失败按退避重排，达到 `maxAttempts` 后转死信并保留可显式重新投递的能力。确认、重排、转死信和续租都核对消息 ID、`leaseId`、`version` 与过期时间；租约丢失计入 `OutboxDispatch.leaseLost`，迟到写入不会改动新租约。至少一次投递，消费方按消息 ID 去重。PostgreSQL 实现是 [PostgresOutboxStore](../../kotandem-data-postgres/src/nativeMain/kotlin/io/kotandem/data/postgres/outbox/PostgresOutboxStore.kt)，对应 [007_outbox.sql](../../samples/backend/sql/007_outbox.sql) 和 [008_outbox_leases.sql](../../samples/backend/sql/008_outbox_leases.sql)。指定 `topic` 后，入队、领取、租约操作和死信重投仅限指定主题。
 
-[PostgresInbox](../../kotandem-data-postgres/src/nativeMain/kotlin/io/kotandem/data/postgres/outbox/PostgresInbox.kt) 使用 [010_inbox.sql](../../samples/backend/sql/010_inbox.sql) 的联合主键按消费者与消息 ID 去重。同一协程 Job 在同一数据库的 REQUIRED 事务内写入业务数据时，收件记录与业务写入一起提交或回滚。示例后端可启用[资料缓存失效](../../README.md#可选的跨实例资料缓存失效)，在资料更新事务内入队。Redis 删除和发布是可重复的外部操作，无法随数据库事务回滚。
+[PostgresInbox](../../kotandem-data-postgres/src/nativeMain/kotlin/io/kotandem/data/postgres/outbox/PostgresInbox.kt) 使用 [010_inbox.sql](../../samples/backend/sql/010_inbox.sql) 的联合主键按消费者与消息 ID 去重。同一协程 Job 在同一数据库的 REQUIRED 事务内写入业务数据时，收件记录与业务写入一起提交或回滚。示例后端可启用[资料缓存失效](../guide/reference.md#可选的跨实例资料缓存失效)，在资料更新事务内入队。Redis 删除和发布是可重复的外部操作，无法随数据库事务回滚。
 
 ## 4. 缓存与 Redis
 
@@ -276,12 +276,12 @@ Gradle 插件用 `kotandem { mappers(project(":server"), "demo.mapping", "src/co
 
 [kotandem-offline](../../kotandem-offline/README.md) 是以 `commonMain` 为主、平台文件访问分开实现的 KMP 客户端模块，依赖 `kotandem-sync` 的 `Change<T>`、协程、JSON 树和 Okio；不引入 serialization 编译器插件。入口需由应用按账户隔离命名空间并在登录／登出／切换账户时清理。完整 API 与限制见[模块说明](../../kotandem-offline/README.md)。
 
-- 存储：`LocalStore` 端口有 `InMemoryLocalStore` 和 `JsonFileLocalStore(path)`；后者把全部命名空间写成一个版本化 JSON 文件，先写 `.tmp` 再原子移动，损坏会报错，明文且只支持单实例互斥，没有跨进程文件锁。`SecureCredentialStore` 在 macOS ARM64 提供 `MacKeychainCredentialStore`，供[账号客户端](../../README.md#macos-钥匙串与离线登录)保存短期访问凭证。`InMemorySecureCredentialStore` 仅供测试。iOS、Linux 和 Android 也提供平台凭证适配器。Android 使用 Room，桌面可选 SQLite。共享事务存储时每条变更的缓存和游标一起提交，详见[离线业务与运维](offline-operations.md)。
+- 存储：`LocalStore` 端口有 `InMemoryLocalStore` 和 `JsonFileLocalStore(path)`；后者把全部命名空间写成一个版本化 JSON 文件，先写 `.tmp` 再原子移动，损坏会报错，明文且只支持单实例互斥，没有跨进程文件锁。`SecureCredentialStore` 在 macOS ARM64 提供 `MacKeychainCredentialStore`，供[账号客户端](../guide/reference.md#macos-钥匙串与离线登录)保存短期访问凭证。`InMemorySecureCredentialStore` 仅供测试。iOS、Linux 和 Android 也提供平台凭证适配器。Android 使用 Room，桌面可选 SQLite。共享事务存储时每条变更的缓存和游标一起提交，详见[离线业务与运维](offline-operations.md)。
 - 读取：`OfflineRepository<T>` 以 `OfflineCodec<T>` 编码（`StringOfflineCodec`、`JsonOfflineCodec`），`FetchPolicy` 五种策略（`NETWORK_ONLY`、`CACHE_ONLY`、`CACHE_FIRST`、`NETWORK_FIRST`、`CACHE_AND_NETWORK`）区分 `observe` 与 `read` 的回退、去重和异常语义；有 TTL、版本、缓存损坏处理、`writeThrough` 和 `optimisticUpdate`（提交／回滚，且回滚只恢复仍等于预期值的条目）。
 - 写队列：`OfflineWriteQueue` 持久化 `OfflineMutation`，`enqueue` 保留调用方原始 `idempotencyKey` 并对同账户／操作／键去重；`flush` 串行提交 `PENDING`／`RETRY`，先保存 `attempts+1`，结果区分 Applied／Conflict／Retryable／Rejected。取消和异常保留 PENDING 并停止本轮，必须用原键重试；`CONFLICT` 不自动重试，需显式 `KEEP_SERVER`／`DISCARD`／`REAPPLY`。队列是至少一次提交，不启动后台调度。
 - 游标：`OfflineCursorStore` 按账户和订阅保存游标；`OfflineSync.applyChanges` 把快照视为授权重置，非快照要求连续 revision（否则 `OfflineSyncGapException`，不推进游标），缓存版本较新时保留较新值。整批不是事务，跨实例同时消费需要上层分区或租约。
 
-[桌面资料示例](../../README.md#离线资料与写队列)显式启用文件持久化。连续改名使用 `flushInOrder`，任何未成功项都会阻止后续项越过它。单订阅 `KoTandemClient.observeChanges` 接受起始游标，保留 `Change` 元数据。客户端保存资料和游标后再返回上游确认。普通 `observe` 仍只返回值。
+[桌面资料示例](../guide/reference.md#离线资料与写队列)显式启用文件持久化。连续改名使用 `flushInOrder`，任何未成功项都会阻止后续项越过它。单订阅 `KoTandemClient.observeChanges` 接受起始游标，保留 `Change` 元数据。客户端保存资料和游标后再返回上游确认。普通 `observe` 仍只返回值。
 
 已验证 macOS ARM64、JVM、临时 PostgreSQL 和 Android API 35 模拟器。Chrome Headless 159 已运行[离线模块和资料客户端测试](offline-operations.md#浏览器离线测试)。Linux ARM64 和 QEMU 用户模式下的 x64 已在隔离的 D-Bus 会话中验证 [Secret Service 跨进程存取与离线登录](offline-operations.md#平台凭证存储验收)。iOS 27.2 模拟器已验证钥匙串读写和隔离。GitHub Linux x64 运行器已通过凭证联调。浏览器可用 `BrowserLocalStore` 恢复缓存、队列和游标。移动真机仍需验证。多设备冲突由用户确认。宿主负责后台调度，Android 示例提供[WorkManager 后台提交、会话轮换与启动恢复](offline-operations.md#android-后台提交)。
 

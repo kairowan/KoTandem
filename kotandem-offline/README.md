@@ -26,7 +26,7 @@ Okio。接入口应在应用层选择 `LocalStore`、凭证存储和时钟实现
   不应在运行时构造它。互斥锁只覆盖同一实例：不支持多个进程同时写同一文件，也没有文件锁。文件内容为明文，
   不能保存凭证。实例首次访问时读取文件，损坏或格式不匹配会抛异常而不是悄悄清空数据。
 - `SecureCredentialStore` 是独立于普通 `LocalStore` 的凭证端口，提供 `get`/`put`/`remove`。
-  macOS ARM64 的 `MacKeychainCredentialStore(service, keychainPath = null)` 按服务和账号隔离凭证。默认使用当前用户的默认钥匙串，可指定已有钥匙串的绝对路径。系统拒绝访问时操作失败。见[账号客户端示例](../README.md#macos-钥匙串与离线登录)。
+  macOS ARM64 的 `MacKeychainCredentialStore(service, keychainPath = null)` 按服务和账号隔离凭证。默认使用当前用户的默认钥匙串，可指定已有钥匙串的绝对路径。系统拒绝访问时操作失败。见[账号客户端示例](../docs/guide/reference.md#macos-钥匙串与离线登录)。
   `InMemorySecureCredentialStore` 仅用于测试，明文保存在进程内，重启丢失。
   iOS 提供 `IosKeychainCredentialStore`，Linux 桌面提供 `LinuxSecretStore`。Android 使用可选的 [Room 与 Keystore 适配器](../kotandem-offline-room)。Web 需由宿主提供。
 - `TransactionalLocalStore` 支持在共享实例内事务提交缓存和游标，见[接入与验收](../docs/engineering/offline-operations.md)。
@@ -120,7 +120,7 @@ JSON 包装中保存 `writtenAt`、`version`、可选 `ttlMillis` 和 `payload`�
 - 同一实例内按账户和订阅串行应用，避免并发消费推进同一游标。跨实例同时消费同一订阅需要上层分区或租约；
   `LocalStore` 不提供跨进程事务或 CAS。
 
-[桌面客户端的资料示例](../README.md#离线资料与写队列)将 `OfflineRepository`、`flushInOrder` 和
+[桌面客户端的资料示例](../docs/guide/reference.md#离线资料与写队列)将 `OfflineRepository`、`flushInOrder` 和
 `OfflineSync` 接入实际 RPC 和单订阅 WebSocket。重新连接前比对缓存版本与持久化游标，普通 RPC 不推测服务端版本。
 
 ## 验证范围

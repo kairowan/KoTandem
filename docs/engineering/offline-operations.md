@@ -1,6 +1,6 @@
 # 离线业务与运维
 
-[路线图](roadmap-status.md) · [账号与桌面客户端](../../README.md#离线资料与写队列) · [Android 示例](../../samples/android-client)
+[路线图](roadmap-status.md) · [账号与桌面客户端](../guide/reference.md#离线资料与写队列) · [Android 示例](../../samples/android-client)
 
 ## 1. 写队列与重放窗口
 

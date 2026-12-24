@@ -64,8 +64,15 @@ DOC_ENTRIES: list[tuple[str, str, str, str, str, str | None]] = [
 
 
 def extract_title(markdown: str, fallback: str) -> str:
+    in_fence = False
     for line in markdown.splitlines():
-        match = re.match(r"^#\s+(.+)$", line.strip())
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        match = re.match(r"^#\s+(.+)$", stripped)
         if match:
             return match.group(1).strip()
     return fallback

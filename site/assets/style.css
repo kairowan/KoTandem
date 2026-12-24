@@ -430,6 +430,8 @@ code, pre { font-family: var(--font-mono); }
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   border: 1px solid var(--border);
   background: var(--bg-subtle);
   color: var(--text-muted);

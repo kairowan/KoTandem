@@ -553,10 +553,12 @@
         ? `<div class="code-bar"><span>${esc(title)}</span><span style="font-size:11.5px;text-transform:uppercase">${esc(lang)}</span></div>`
         : "";
 
+      const isEn = window.KoTandemSite.getLang() === "en";
+      const copyLabel = isEn ? "Copy code" : "复制代码";
       return (
         `<div class="code-wrap">${headerHtml}` +
         `<div class="code-body">` +
-        `<button class="code-copy-floating" data-raw-copy="${id}" type="button" title="复制代码">${window.KoTandemSite.COPY_SVG}</button>` +
+        `<button class="code-copy-floating" data-raw-copy="${id}" type="button" title="${copyLabel}" aria-label="${copyLabel}">${window.KoTandemSite.COPY_SVG}</button>` +
         `<pre id="${id}" data-clean-code="${esc(cleanText)}"><code>${renderedLines.join("\n")}</code></pre>` +
         `</div></div>`
       );

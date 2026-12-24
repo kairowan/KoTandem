@@ -14,6 +14,20 @@ from test_postgres import isolated_postgres
 APP = "io.kotandem.app.android.test"
 
 
+def failure_summary(output):
+    # Keep test names, exception classes and project frames, never exception messages or argument values.
+    for raw in output.splitlines():
+        line = raw.strip()
+        case = re.fullmatch(r"\d+\) (\w+)\(io\.kotandem\.[\w.]+\)", line)
+        error = re.match(r"(?:Caused by: )?([\w.]+(?:Exception|Error|Failure))(?::|$)", line)
+        if case:
+            yield "Failed test: " + case[1]
+        elif error:
+            yield "Failure type: " + error[1]
+        elif re.fullmatch(r"at io\.kotandem\.[\w.$<>]+\([\w.]+:\d+\)|Tests run: \d+,\s+Failures: \d+", line):
+            yield line
+
+
 def check_devices(primary, peer, adb, instrument, sql):
     password = secrets.token_hex(24)
     pipe = "cache/ko-device-pipe"
@@ -113,7 +127,7 @@ def verify(target, serial, idle=False, peer=None, physical=False):
                                  "-e", "class", "io.kotandem.app.android.repository." + test, *extras,
                                  APP + "/androidx.test.runner.AndroidJUnitRunner", device=device)
                     if not re.search(rf"OK \({count} tests?\)", output):
-                        print(*[line for line in output.splitlines() if line.startswith(("at io.kotandem", "Tests run:"))])
+                        print(*failure_summary(output), sep="\n", flush=True)
                         raise AssertionError(f"{test} failed")
 
                 instrument("AndroidProfilesTest", 6)

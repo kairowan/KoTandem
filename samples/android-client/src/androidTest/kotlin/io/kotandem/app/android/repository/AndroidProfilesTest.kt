@@ -1,9 +1,12 @@
 package io.kotandem.app.android.repository
 
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.await
 import io.kotandem.app.client.proxy.RemoteAccountApi
 import io.kotandem.app.client.repository.offlineProfiles
 import io.kotandem.offline.store.InMemoryLocalStore
@@ -11,6 +14,7 @@ import io.kotandem.client.transport.KoTandemClient
 import io.kotandem.feature.user.contract.request.Credentials
 import io.kotandem.feature.user.contract.dto.SessionTokens
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -235,7 +239,7 @@ class AndroidProfilesTest {
     }
 
     @Test
-    fun startupRecoveryCompensatesUnscheduledRoomWritesAndScheduleRollback() = runBlocking {
+    fun startupRecoveryReusesWaitingWorkAndRollsBackFailedReplacement() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val endpoint = "https://example.invalid"
         val login = "recover_user"
@@ -245,21 +249,26 @@ class AndroidProfilesTest {
             client.access.login({ SessionTokens(subject, "b".repeat(64), "c".repeat(64)) }) {}
             assertNull(client.recoverBackgroundSync())
 
-            // 模拟 Room 入队成功后、WorkManager 尚未调度前应用进程终止。
             client.withProfiles { profiles, _ -> profiles.enqueue("QueuedBeforeCrash") }
-            val recovered = checkNotNull(client.recoverBackgroundSync())
-            // 再次恢复检查应复用已有活动任务，不重复替换。
+            val sessionId = checkNotNull(client.access.sessionId())
+            val scope = syncScope(endpoint, login)
+            val manager = WorkManager.getInstance(context)
+            // 延迟前置任务，确保真实同步任务在模拟调度失败和取消前不会抢先执行完毕。
+            val gate = OneTimeWorkRequestBuilder<ProfileSyncWorker>().setInitialDelay(1, TimeUnit.HOURS).build()
+            val recovered = scheduleSync(context, scope, endpoint, login, sessionId) { request ->
+                manager.beginUniqueWork(scope, ExistingWorkPolicy.REPLACE, gate).then(request).enqueue().await()
+            }
+            assertEquals(WorkInfo.State.BLOCKED, manager.getWorkInfoByIdFlow(recovered).first()?.state)
             assertEquals(recovered, client.recoverBackgroundSync())
 
             // 模拟新任务调度失败：不应破坏原有有效任务描述。
-            val sessionId = checkNotNull(client.access.sessionId())
             val failed = runCatching {
-                scheduleSync(context, syncScope(endpoint, login), endpoint, login, sessionId) {
+                scheduleSync(context, scope, endpoint, login, sessionId) {
                     throw IllegalStateException("simulated enqueue failure")
                 }
             }
             assertTrue(failed.isFailure)
-            assertEquals(recovered, activeSyncId(context, syncScope(endpoint, login), sessionId))
+            assertEquals(recovered, activeSyncId(context, scope, sessionId))
 
             client.clearLocalAccountData()
             assertEquals(WorkInfo.State.CANCELLED, awaitFinished(recovered).state)

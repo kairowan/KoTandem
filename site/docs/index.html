@@ -3,166 +3,327 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>文档中心 · KoTandem</title>
+  <title>教程与文档 · KoTandem</title>
   <link rel="stylesheet" href="../assets/style.css" />
   <style>
+    /* Exact 1280px 3-column Starlight / Pydantic editorial layout */
     .docs-shell {
-      max-width: 1400px;
+      max-width: var(--page-width);
       margin: 0 auto;
       display: grid;
-      grid-template-columns: 270px minmax(0, 1fr) 220px;
-      gap: 24px;
-      padding: 20px 22px 64px;
+      grid-template-columns: 244px minmax(0, 1fr) 220px;
+      gap: 0;
+      padding: 0 24px;
       align-items: start;
     }
+
+    /* Left Collapsible Accordion Sidebar */
     .docs-sidebar {
       position: sticky;
-      top: 78px;
-      max-height: calc(100vh - 96px);
-      overflow-y: auto;
-      padding-right: 6px;
+      top: var(--nav-height);
+      height: calc(100vh - var(--nav-height));
+      display: flex;
+      flex-direction: column;
+      padding: 20px 16px 16px 0;
+      border-right: 1px solid var(--border);
     }
-    .doc-group { margin-top: 16px; }
-    .doc-group-title {
+    .sidebar-scroll { flex: 1; overflow-y: auto; padding-right: 4px; }
+    .acc-group { margin-bottom: 6px; }
+    .acc-trigger {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 4px;
+      border: none;
+      background: transparent;
+      color: var(--text-strong);
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+    }
+    .acc-trigger:hover { color: var(--brand); }
+    .acc-chevron {
       font-size: 12px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--text-muted);
-      margin-bottom: 6px;
-      padding: 0 8px;
+      color: var(--text-faint);
+      transition: transform 0.15s;
     }
+    .acc-group.open .acc-chevron { transform: rotate(90deg); }
+    .acc-items { display: none; padding: 2px 0 8px 10px; border-left: 1px solid var(--border); margin-left: 6px; }
+    .acc-group.open .acc-items { display: block; }
     .doc-link {
       display: block;
-      padding: 6px 10px;
-      border-radius: 8px;
-      color: var(--text);
+      padding: 4.5px 8px;
+      border-radius: 6px;
+      color: var(--text-muted);
       font-size: 13.5px;
-      margin-bottom: 2px;
+      line-height: 1.45;
+      margin-bottom: 1px;
     }
-    .doc-link:hover { background: color-mix(in srgb, var(--sky) 10%, transparent); text-decoration: none; }
-    .doc-link.active {
-      background: color-mix(in srgb, var(--sky) 16%, transparent);
-      color: var(--text-strong);
-      font-weight: 600;
+    .doc-link:hover { color: var(--text-strong); text-decoration: none; }
+    .doc-link.active { color: var(--accent); font-weight: 600; }
+
+    .sidebar-foot {
+      padding-top: 12px;
+      margin-top: 10px;
+      border-top: 1px solid var(--border);
     }
-    .doc-article {
-      background: var(--bg-card);
+    .version-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 10px;
       border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 28px 34px;
-      min-width: 0;
+      border-radius: 8px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      background: var(--bg-subtle);
     }
-    .doc-meta-bar {
+
+    /* Main Editorial Reading Column (no heavy card border!) */
+    .doc-main {
+      min-width: 0;
+      padding: 32px 44px 72px;
+      max-width: 820px;
+      width: 100%;
+    }
+    .doc-eyebrow {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding-bottom: 14px;
-      margin-bottom: 20px;
-      border-bottom: 1px solid var(--border);
       font-size: 13px;
-      color: var(--text-muted);
+      color: var(--text-faint);
+      margin-bottom: 12px;
       flex-wrap: wrap;
     }
-    .markdown h1 { font-size: 30px; margin: 0 0 16px; color: var(--text-strong); letter-spacing: -0.5px; }
-    .markdown h2 { font-size: 22px; margin: 30px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--border); color: var(--text-strong); }
-    .markdown h3 { font-size: 17px; margin: 22px 0 10px; color: var(--text-strong); }
-    .markdown h4 { font-size: 15px; margin: 18px 0 8px; color: var(--text-strong); }
-    .markdown p { margin: 10px 0; }
-    .markdown ul, .markdown ol { padding-left: 22px; margin: 10px 0; }
-    .markdown li { margin: 5px 0; }
-    .markdown code {
-      background: color-mix(in srgb, var(--sky) 13%, transparent);
+    .doc-eyebrow-group { color: var(--brand); font-weight: 600; }
+
+    /* Prose typography */
+    .markdown h1 {
+      font-size: 34px;
+      line-height: 1.2;
+      font-weight: 700;
+      margin: 0 0 18px;
       color: var(--text-strong);
-      padding: 2px 6px;
+      letter-spacing: -0.03em;
+    }
+    .markdown h2 {
+      font-size: 23px;
+      line-height: 1.3;
+      font-weight: 700;
+      margin: 38px 0 14px;
+      color: var(--text-strong);
+      letter-spacing: -0.02em;
+      scroll-margin-top: 84px;
+    }
+    .markdown h3 {
+      font-size: 18px;
+      font-weight: 600;
+      margin: 26px 0 10px;
+      color: var(--text-strong);
+      scroll-margin-top: 84px;
+    }
+    .markdown h4 { font-size: 15.5px; font-weight: 600; margin: 20px 0 8px; color: var(--text-strong); }
+    .markdown p { margin: 12px 0; color: var(--text); }
+    .markdown ul, .markdown ol { padding-left: 22px; margin: 12px 0; }
+    .markdown li { margin: 6px 0; }
+    .markdown strong { color: var(--text-strong); font-weight: 600; }
+    .markdown code {
+      background: var(--inline-code-bg);
+      border: 1px solid var(--inline-code-border);
+      color: var(--text-strong);
+      padding: 1.5px 5.5px;
       border-radius: 5px;
-      font-size: 0.88em;
+      font-size: 0.86em;
     }
-    .markdown pre code { background: none; color: inherit; padding: 0; font-size: 13px; }
+    .markdown pre code { background: none; border: none; color: inherit; padding: 0; font-size: 13.5px; }
+
+    /* Minimalist 1px full-perimeter callouts (Pydantic Starlight style) */
+    .markdown .callout {
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: transparent;
+    }
+    .markdown .callout-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      color: var(--text-strong);
+    }
+    .markdown .callout-note { border-color: var(--accent-border); }
+    .markdown .callout-note .callout-title { color: var(--accent); }
+    .markdown .callout-tip { border-color: var(--brand-border); }
+    .markdown .callout-tip .callout-title { color: var(--brand); }
+    .markdown .callout-warning { border-color: rgba(217, 119, 6, 0.35); }
+    .markdown .callout-warning .callout-title { color: var(--amber); }
+    .markdown .callout p:last-child { margin-bottom: 0; }
+
     .markdown blockquote {
-      margin: 14px 0;
-      padding: 12px 16px;
-      border-left: 3px solid var(--sky);
-      background: color-mix(in srgb, var(--sky) 7%, transparent);
-      border-radius: 0 10px 10px 0;
-      color: var(--text);
+      margin: 18px 0;
+      padding: 4px 0 4px 16px;
+      border-left: 2px solid var(--border-strong);
+      color: var(--text-muted);
     }
-    .markdown .alert-note { border-left-color: var(--sky); }
-    .markdown .alert-tip { border-left-color: var(--teal); background: color-mix(in srgb, var(--teal) 8%, transparent); }
-    .markdown .alert-warning { border-left-color: var(--amber); background: color-mix(in srgb, var(--amber) 8%, transparent); }
-    .markdown .table-wrap { overflow-x: auto; margin: 14px 0; border: 1px solid var(--border); border-radius: 10px; }
-    .markdown img { border-radius: 10px; background: #ffffff; padding: 6px; margin: 10px 0; }
-    .markdown hr { border: none; border-top: 1px solid var(--border); margin: 24px 0; }
-    .toc-panel {
-      position: sticky;
-      top: 78px;
-      max-height: calc(100vh - 96px);
-      overflow-y: auto;
+    .markdown .table-wrap { overflow-x: auto; margin: 18px 0; border: 1px solid var(--border); border-radius: 9px; }
+    .markdown img { border-radius: 10px; border: 1px solid var(--border); background: #ffffff; margin: 14px 0; }
+    .markdown hr { border: none; border-top: 1px solid var(--border); margin: 32px 0; }
+
+    /* Tabbed Code Panels inside Markdown */
+    .md-tabs { margin: 20px 0; border: 1px solid var(--code-border); border-radius: 10px; overflow: visible; background: var(--code-bg); }
+    .md-tabs-bar {
+      display: flex;
+      gap: 2px;
+      padding: 6px 10px 0;
+      background: var(--code-header-bg);
+      border-bottom: 1px solid var(--code-border);
+      border-radius: 9px 9px 0 0;
+      overflow-x: auto;
+    }
+    .md-tab-btn {
+      border: none;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: inherit;
       font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 11px 8px;
+      cursor: pointer;
+      white-space: nowrap;
+      margin-bottom: -1px;
     }
-    .toc-title { font-weight: 700; color: var(--text-muted); margin-bottom: 8px; }
-    .toc-item { display: block; color: var(--text-muted); padding: 4px 0; line-height: 1.4; }
-    .toc-item.lvl-3 { padding-left: 12px; }
-    .toc-item:hover { color: var(--text-strong); text-decoration: none; }
-    .doc-pager {
-      margin-top: 32px;
-      padding-top: 18px;
+    .md-tab-btn.active { color: var(--brand); border-bottom-color: var(--brand); }
+    .md-tab-pane { display: none; }
+    .md-tab-pane.active { display: block; }
+    .md-tab-pane .code-wrap { margin: 0; border: none; border-radius: 0 0 9px 9px; }
+
+    /* Bottom Feedback + Prev/Next Pagination */
+    .feedback-row {
+      margin-top: 40px;
+      padding-top: 20px;
       border-top: 1px solid var(--border);
       display: flex;
+      align-items: center;
       justify-content: space-between;
       gap: 12px;
       flex-wrap: wrap;
+      font-size: 13.5px;
+      color: var(--text-muted);
     }
+    .doc-pager {
+      margin-top: 22px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .pager-card {
+      display: block;
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      transition: border-color 0.14s;
+    }
+    .pager-card:hover { border-color: var(--accent); text-decoration: none; }
+    .pager-card.next { text-align: right; }
+    .pager-dir { font-size: 12px; color: var(--text-faint); }
+    .pager-title { font-size: 14.5px; font-weight: 600; color: var(--text-strong); margin-top: 3px; }
+
+    /* Right Sticky TOC ("On this page") */
+    .toc-panel {
+      position: sticky;
+      top: var(--nav-height);
+      max-height: calc(100vh - var(--nav-height));
+      overflow-y: auto;
+      padding: 28px 0 24px 20px;
+      font-size: 13px;
+    }
+    .toc-title { font-weight: 600; color: var(--text-strong); margin-bottom: 10px; font-size: 13px; }
+    .toc-item {
+      display: block;
+      color: var(--text-faint);
+      padding: 4px 0;
+      line-height: 1.45;
+      transition: color 0.14s;
+    }
+    .toc-item.lvl-3 { padding-left: 14px; }
+    .toc-item:hover { color: var(--text-strong); text-decoration: none; }
+    .toc-item.active { color: var(--accent); font-weight: 600; }
+
     @media (max-width: 1120px) {
-      .docs-shell { grid-template-columns: 240px minmax(0, 1fr); }
+      .docs-shell { grid-template-columns: 230px minmax(0, 1fr); }
       .toc-panel { display: none; }
+      .doc-main { padding: 28px 24px 56px; }
     }
     @media (max-width: 820px) {
-      .docs-shell { grid-template-columns: 1fr; }
-      .docs-sidebar { position: static; max-height: none; }
-      .doc-article { padding: 18px; }
+      .docs-shell { grid-template-columns: 1fr; padding: 0 16px; }
+      .docs-sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); padding: 14px 0; }
+      .doc-main { padding: 22px 0 48px; }
+      .doc-pager { grid-template-columns: 1fr; }
     }
   </style>
 </head>
-<body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="../"><span class="brand-mark">K</span> KoTandem</a>
-      <nav class="nav-links">
-        <a href="../">首页</a>
-        <a class="active" href="./">教程与文档</a>
-        <a href="../debugger/">在线调试台</a>
-        <a href="../initializer/">初始化向导</a>
-        <a href="../architecture/">架构图册</a>
-      </nav>
-      <div class="nav-actions">
-        <button id="themeToggleBtn" class="icon-btn" type="button">☀️ 亮色</button>
-        <a class="icon-btn" href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">GitHub ↗</a>
-      </div>
-    </div>
-  </header>
+<body data-base=".." data-nav="docs">
+  <div id="siteHeader"></div>
 
   <div class="docs-shell">
     <aside class="docs-sidebar">
-      <input id="docSearch" type="text" placeholder="搜索文档标题或关键字..." autocomplete="off" />
-      <div id="docNav"></div>
+      <div class="sidebar-scroll" id="docNav"></div>
+      <div class="sidebar-foot">
+        <div class="version-pill">
+          <span>Version</span>
+          <strong>v0.1.0-SNAPSHOT</strong>
+        </div>
+      </div>
     </aside>
 
-    <article class="doc-article">
-      <div class="doc-meta-bar">
-        <span id="docBreadcrumb">加载中...</span>
-        <a id="docSourceLink" href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">在 GitHub 上查看原文件 ↗</a>
+    <main class="doc-main">
+      <div class="doc-eyebrow">
+        <span id="docBreadcrumb"><span class="doc-eyebrow-group">加载中...</span></span>
+        <a id="docSourceLink" href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">编辑此页 (GitHub) ↗</a>
       </div>
-      <div id="docContent" class="markdown">正在加载文档...</div>
-      <div id="docPager" class="doc-pager"></div>
-    </article>
+      <article id="docContent" class="markdown">正在加载文档...</article>
+
+      <div class="feedback-row">
+        <span>这页教程对你有帮助吗？</span>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button id="fbYes" class="btn btn-sm" type="button">👍 有帮助</button>
+          <button id="fbNo" class="btn btn-sm" type="button">👎 待改进</button>
+          <span id="fbThanks" style="color:var(--brand);font-weight:600"></span>
+        </div>
+      </div>
+
+      <nav id="docPager" class="doc-pager" aria-label="Pagination"></nav>
+    </main>
 
     <aside class="toc-panel">
-      <div class="toc-title">本页目录</div>
+      <div class="toc-title">On this page</div>
       <div id="docToc"></div>
     </aside>
   </div>
+
+  <!-- Shared Floating Popover for inline '+' code annotations -->
+  <div id="codeAnnPopover" class="code-ann-popover" role="tooltip"></div>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>KoTandem Docs · Native Backend. Shared Kotlin. No JVM.</span>
+      <div class="footer-links">
+        <a href="../">首页</a>
+        <a href="../debugger/">在线调试台</a>
+        <a href="../initializer/">初始化向导</a>
+        <a href="../architecture/">架构图册</a>
+      </div>
+    </div>
+  </footer>
 
   <script src="../assets/common.js"></script>
   <script>
@@ -170,6 +331,9 @@
     let MANIFEST = [];
     let DOC_MAP = new Map();
     let CURRENT_DOC = null;
+    let OPEN_GROUPS = new Set(["实战教程（从零到上线）"]);
+    let ACTIVE_ANN_BTN = null;
+    let TOC_OBSERVER = null;
 
     function slugify(text) {
       return text.trim().toLowerCase()
@@ -196,15 +360,10 @@
       if (!resolved) return rawHref;
       const target = resolved.path;
       if (isImage) {
-        if (target.startsWith("docs/architecture/")) {
-          return "../assets/diagrams/architecture/" + target.slice("docs/architecture/".length);
-        }
-        if (target.startsWith("docs/engineering/")) {
-          return "../assets/diagrams/engineering/" + target.slice("docs/engineering/".length);
-        }
-        if (target === "docs/assets/banner.svg") {
-          return "../assets/banner.svg";
-        }
+        if (target.startsWith("docs/architecture/")) return "../assets/diagrams/architecture/" + target.slice("docs/architecture/".length);
+        if (target.startsWith("docs/engineering/")) return "../assets/diagrams/engineering/" + target.slice("docs/engineering/".length);
+        if (target === "docs/assets/banner.svg") return "../assets/banner.svg";
+        if (target === "docs/assets/hero.jpg") return "../assets/hero.jpg";
         return "https://raw.githubusercontent.com/kairowan/KoTandem/main/" + target;
       }
       if (DOC_MAP.has(target)) {
@@ -212,56 +371,12 @@
         return "?doc=" + encodeURIComponent(entry.id) + (resolved.hash ? "#" + encodeURIComponent(resolved.hash) : "");
       }
       if (DOC_MAP.has(target + "/README.md")) {
-        const entry = DOC_MAP.get(target + "/README.md");
-        return "?doc=" + encodeURIComponent(entry.id);
+        return "?doc=" + encodeURIComponent(DOC_MAP.get(target + "/README.md").id);
       }
       if (target === "debugger" || target === "initializer" || target === "architecture") {
         return "../" + target + "/";
       }
       return "https://github.com/kairowan/KoTandem/blob/main/" + target + (resolved.hash ? "#" + resolved.hash : "");
-    }
-
-    function highlightCode(raw, lang) {
-      const l = (lang || "").toLowerCase();
-      const escaped = esc(raw);
-      if (l === "text" || l === "plain") return escaped;
-      const tokens = [];
-      const stash = (cls, text) => {
-        const idx = tokens.length;
-        tokens.push(`<span class="${cls}">${text}</span>`);
-        return `\u0001T${idx}\u0001`;
-      };
-      let s = escaped;
-      // Comments
-      if (["kotlin", "kt", "swift", "ts", "typescript", "js", "javascript"].includes(l)) {
-        s = s.replace(/(\/\/[^\n]*)/g, (m) => stash("tok-com", m));
-      } else if (["sh", "bash", "shell", "yaml", "yml", "python", "py"].includes(l)) {
-        s = s.replace(/(^|\s)(#[^\n]*)/g, (_, pre, c) => pre + stash("tok-com", c));
-      } else if (l === "sql") {
-        s = s.replace(/(--[^\n]*)/g, (m) => stash("tok-com", m));
-      }
-      // Double-quoted strings
-      s = s.replace(/(&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;)/g, (m) => stash("tok-str", m));
-      // Annotations
-      if (["kotlin", "kt", "swift"].includes(l)) {
-        s = s.replace(/(@[A-Za-z_][A-Za-z0-9_]*)/g, (m) => stash("tok-ann", m));
-      }
-      // Keywords
-      const kwMap = {
-        kotlin: /\b(package|import|interface|class|data|object|enum|sealed|fun|suspend|val|var|override|private|internal|return|if|else|when|try|catch|finally|throw|for|while|in|is|as|true|false|null)\b/g,
-        kt: /\b(package|import|interface|class|data|object|enum|sealed|fun|suspend|val|var|override|private|internal|return|if|else|when|try|catch|finally|throw|for|while|in|is|as|true|false|null)\b/g,
-        swift: /\b(import|struct|final|class|func|async|await|try|catch|do|let|var|private|return|if|else|true|false|nil|deinit)\b/g,
-        sql: /\b(BEGIN|COMMIT|ROLLBACK|SELECT|INSERT|UPDATE|DELETE|FROM|WHERE|CREATE|TABLE|INDEX|IF|NOT|EXISTS|PRIMARY|KEY|ORDER|BY|AND|OR|NULL|TEXT|INT|BIGINT)\b/g,
-        sh: /\b(export|cd|unset|kill|wait|echo|curl)\b/g,
-      };
-      const kw = kwMap[l];
-      if (kw) s = s.replace(kw, (m) => stash("tok-kw", m));
-      if (l === "yaml" || l === "yml") {
-        s = s.replace(/^([ \t]*[A-Za-z0-9_.-]+)(:)/gm, (_, k, colon) => stash("tok-type", k) + colon);
-      }
-      // Numbers
-      s = s.replace(/\b(\d+(?:_\d+)*)\b/g, (m) => stash("tok-num", m));
-      return s.replace(/\u0001T(\d+)\u0001/g, (_, idx) => tokens[Number(idx)]);
     }
 
     function renderInline(text, repoPath) {
@@ -272,19 +387,95 @@
         return "\u0000CODE" + idx + "\u0000";
       });
       s = esc(s);
-      s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, href) => {
-        const src = rewriteUrl(repoPath, href, true);
-        return `<img src="${esc(src)}" alt="${alt}" loading="lazy" />`;
-      });
+      s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, href) => `<img src="${esc(rewriteUrl(repoPath, href, true))}" alt="${alt}" loading="lazy" />`);
       s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, href) => {
         const url = rewriteUrl(repoPath, href, false);
-        const external = /^https?:/.test(url) ? ' target="_blank" rel="noopener"' : "";
-        return `<a href="${esc(url)}"${external}>${label}</a>`;
+        const ext = /^https?:/.test(url) ? ' target="_blank" rel="noopener"' : "";
+        return `<a href="${esc(url)}"${ext}>${label}</a>`;
       });
       s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
       s = s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
       s = s.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeTokens[Number(idx)]);
       return s;
+    }
+
+    function highlightLine(raw, lang) {
+      const l = (lang || "").toLowerCase();
+      const escaped = esc(raw);
+      if (l === "text" || l === "plain") return escaped;
+      const tokens = [];
+      const stash = (cls, text) => {
+        const idx = tokens.length;
+        tokens.push(`<span class="${cls}">${text}</span>`);
+        return `\u0001T${idx}\u0001`;
+      };
+      let s = escaped;
+      if (["kotlin", "kt", "swift", "ts", "typescript", "js", "javascript"].includes(l)) {
+        s = s.replace(/(\/\/[^\n]*)/g, (m) => stash("tok-com", m));
+      } else if (["sh", "bash", "shell", "yaml", "yml", "python", "py"].includes(l)) {
+        s = s.replace(/(^|\s)(#[^\n]*)/g, (_, pre, c) => pre + stash("tok-com", c));
+      } else if (l === "sql") {
+        s = s.replace(/(--[^\n]*)/g, (m) => stash("tok-com", m));
+      }
+      s = s.replace(/(&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;)/g, (m) => stash("tok-str", m));
+      if (["kotlin", "kt", "swift"].includes(l)) {
+        s = s.replace(/(@[A-Za-z_][A-Za-z0-9_]*)/g, (m) => stash("tok-ann", m));
+      }
+      const kwMap = {
+        kotlin: /\b(package|import|interface|class|data|object|enum|sealed|fun|suspend|val|var|override|private|internal|return|if|else|when|try|catch|finally|throw|for|while|in|is|as|true|false|null)\b/g,
+        kt: /\b(package|import|interface|class|data|object|enum|sealed|fun|suspend|val|var|override|private|internal|return|if|else|when|try|catch|finally|throw|for|while|in|is|as|true|false|null)\b/g,
+        swift: /\b(import|struct|final|class|func|async|await|try|catch|do|let|var|private|return|if|else|true|false|nil|deinit)\b/g,
+        sql: /\b(BEGIN|COMMIT|ROLLBACK|SELECT|INSERT|UPDATE|DELETE|FROM|WHERE|CREATE|TABLE|INDEX|IF|NOT|EXISTS|PRIMARY|KEY|ORDER|BY|AND|OR|NULL|TEXT|INT|BIGINT)\b/g,
+        sh: /\b(export|cd|unset|kill|wait|echo|curl)\b/g,
+      };
+      if (kwMap[l]) s = s.replace(kwMap[l], (m) => stash("tok-kw", m));
+      if (["kotlin", "kt", "swift"].includes(l)) {
+        s = s.replace(/\b([A-Z][A-Za-z0-9_]*)\b/g, (m) => stash("tok-type", m));
+      }
+      if (l === "yaml" || l === "yml") {
+        s = s.replace(/^([ \t]*[A-Za-z0-9_.-]+)(:)/gm, (_, k, colon) => stash("tok-type", k) + colon);
+      }
+      s = s.replace(/\b(\d+(?:_\d+)*)\b/g, (m) => stash("tok-num", m));
+      return s.replace(/\u0001T(\d+)\u0001/g, (_, idx) => tokens[Number(idx)]);
+    }
+
+    function renderCodeBlock(codeLines, meta, id) {
+      const langMatch = meta.match(/^([A-Za-z0-9_-]+)/);
+      const lang = langMatch ? langMatch[1] : "text";
+      const titleMatch = meta.match(/title="([^"]+)"/);
+      const title = titleMatch ? titleMatch[1] : "";
+
+      const cleanLines = [];
+      const renderedLines = [];
+      const annPattern = /\s*(?:\/\/|#|--)\s*@tip:\s*(.+)$/;
+
+      for (const rawLine of codeLines) {
+        const ann = rawLine.match(annPattern);
+        if (ann) {
+          const codePart = rawLine.slice(0, ann.index);
+          cleanLines.push(codePart);
+          renderedLines.push(
+            highlightLine(codePart, lang) +
+            `<button type="button" class="code-ann-btn" data-tip="${esc(ann[1].trim())}" aria-label="查看行内原理解析">+</button>`
+          );
+        } else {
+          cleanLines.push(rawLine);
+          renderedLines.push(highlightLine(rawLine, lang));
+        }
+      }
+
+      const cleanText = cleanLines.join("\n");
+      const headerHtml = title
+        ? `<div class="code-bar"><span>${esc(title)}</span><span style="font-size:11.5px;text-transform:uppercase">${esc(lang)}</span></div>`
+        : "";
+
+      return (
+        `<div class="code-wrap">${headerHtml}` +
+        `<div class="code-body">` +
+        `<button class="code-copy-floating" data-raw-copy="${id}" type="button" title="复制代码">${window.KoTandemSite.COPY_SVG}</button>` +
+        `<pre id="${id}" data-clean-code="${esc(cleanText)}"><code>${renderedLines.join("\n")}</code></pre>` +
+        `</div></div>`
+      );
     }
 
     function renderMarkdown(md, repoPath) {
@@ -297,10 +488,39 @@
       while (i < lines.length) {
         const line = lines[i];
         const trimmed = line.trim();
-
         if (!trimmed) { i++; continue; }
 
-        // Pass through raw HTML hero blocks cleanly (e.g. <p align="center"> / <details>)
+        // Tabbed code groups: :::tabs ... === Tab Name ... :::
+        if (trimmed === ":::tabs") {
+          i++;
+          const tabs = [];
+          let currentTab = null;
+          while (i < lines.length && lines[i].trim() !== ":::") {
+            const t = lines[i].trim();
+            if (t.startsWith("=== ")) {
+              currentTab = { label: t.slice(4).trim(), lines: [] };
+              tabs.push(currentTab);
+            } else if (currentTab) {
+              currentTab.lines.push(lines[i]);
+            }
+            i++;
+          }
+          i++; // skip closing :::
+          if (tabs.length) {
+            const groupId = "md-tabs-" + (++codeSeq);
+            const bar = tabs.map((tab, idx) =>
+              `<button type="button" class="md-tab-btn${idx === 0 ? " active" : ""}" data-tab-group="${groupId}" data-tab-idx="${idx}">${esc(tab.label)}</button>`
+            ).join("");
+            const panes = tabs.map((tab, idx) => {
+              const inner = renderMarkdown(tab.lines.join("\n"), repoPath).html;
+              return `<div class="md-tab-pane${idx === 0 ? " active" : ""}" data-tab-group="${groupId}" data-tab-idx="${idx}">${inner}</div>`;
+            }).join("");
+            out.push(`<div class="md-tabs"><div class="md-tabs-bar">${bar}</div>${panes}</div>`);
+          }
+          continue;
+        }
+
+        // Raw HTML blocks
         if (/^<(p|details|summary|\/details|a |img |div|br|hr)/i.test(trimmed)) {
           let htmlBlock = line;
           if (/^<p\b/i.test(trimmed) && !/<\/p>/i.test(trimmed)) {
@@ -309,11 +529,10 @@
               if (/<\/p>/i.test(lines[i])) break;
             }
           }
-          htmlBlock = htmlBlock.replace(/src="docs\/assets\/banner\.svg"/g, 'src="../assets/banner.svg"')
-            .replace(/src="docs\/architecture\//g, 'src="../assets/diagrams/architecture/')
-            .replace(/href="docs\/architecture\/01-architecture\.svg"/g, 'href="../assets/diagrams/architecture/01-architecture.svg"')
-            .replace(/href="docs\/engineering\/roadmap-status\.md"/g, 'href="?doc=engineering/roadmap-status.md"')
-            .replace(/href="docs\/architecture\/README\.md"/g, 'href="?doc=architecture/README.md"');
+          htmlBlock = htmlBlock
+            .replace(/src="docs\/assets\/banner\.svg"/g, 'src="../assets/banner.svg"')
+            .replace(/src="docs\/assets\/hero\.jpg"/g, 'src="../assets/hero.jpg"')
+            .replace(/src="docs\/architecture\//g, 'src="../assets/diagrams/architecture/');
           out.push(htmlBlock);
           i++;
           continue;
@@ -323,7 +542,7 @@
         const fence = line.match(/^(`{3,})(.*)$/);
         if (fence) {
           const delim = fence[1];
-          const lang = fence[2].trim() || "text";
+          const meta = fence[2].trim();
           const codeLines = [];
           i++;
           while (i < lines.length && !lines[i].startsWith(delim)) {
@@ -331,23 +550,12 @@
             i++;
           }
           i++;
-          const id = "md-code-" + (++codeSeq);
-          out.push(
-            `<div class="code-wrap"><div class="code-bar"><span>${esc(lang)}</span>` +
-            `<button class="copy-btn" data-copy-target="${id}" type="button">复制</button></div>` +
-            `<pre id="${id}"><code>${highlightCode(codeLines.join("\n"), lang)}</code></pre></div>`
-          );
+          out.push(renderCodeBlock(codeLines, meta, "md-code-" + (++codeSeq)));
           continue;
         }
 
-        // Horizontal rule
-        if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-          out.push("<hr />");
-          i++;
-          continue;
-        }
+        if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) { out.push("<hr />"); i++; continue; }
 
-        // Headings
         const heading = line.match(/^(#{1,4})\s+(.+)$/);
         if (heading) {
           const level = heading[1].length;
@@ -359,18 +567,33 @@
           continue;
         }
 
-        // Blockquotes & GitHub Alerts
+        // Minimalist Callouts & Blockquotes
         if (trimmed.startsWith(">")) {
           const quoteLines = [];
           while (i < lines.length && lines[i].trim().startsWith(">")) {
             quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
             i++;
           }
-          let cls = "";
-          if (/^\[!NOTE\]/i.test(quoteLines[0] || "")) { cls = "alert-note"; quoteLines.shift(); }
-          else if (/^\[!TIP\]/i.test(quoteLines[0] || "")) { cls = "alert-tip"; quoteLines.shift(); }
-          else if (/^\[!(WARNING|IMPORTANT|CAUTION)\]/i.test(quoteLines[0] || "")) { cls = "alert-warning"; quoteLines.shift(); }
-          out.push(`<blockquote class="${cls}">${quoteLines.map((l) => `<p>${renderInline(l, repoPath)}</p>`).join("")}</blockquote>`);
+          const first = quoteLines[0] || "";
+          if (/^\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\]/i.test(first)) {
+            const kind = first.match(/^\[!([A-Z]+)\]/i)[1].toLowerCase();
+            quoteLines.shift();
+            const map = {
+              note: ["callout-note", "ⓘ Note"],
+              tip: ["callout-tip", "✦ Tip"],
+              warning: ["callout-warning", "▲ Warning"],
+              important: ["callout-note", "◆ Important"],
+              caution: ["callout-warning", "▲ Caution"],
+            };
+            const [cls, label] = map[kind] || map.note;
+            out.push(
+              `<aside class="callout ${cls}"><div class="callout-title">${label}</div>` +
+              quoteLines.map((l) => `<p>${renderInline(l, repoPath)}</p>`).join("") +
+              `</aside>`
+            );
+          } else {
+            out.push(`<blockquote>${quoteLines.map((l) => `<p>${renderInline(l, repoPath)}</p>`).join("")}</blockquote>`);
+          }
           continue;
         }
 
@@ -415,7 +638,7 @@
         while (
           i < lines.length &&
           lines[i].trim() &&
-          !/^(#{1,4}\s|`{3,}|>|\s*[-*+]\s|\s*\d+\.\s|-{3,}|<(p|details|\/details))/i.test(lines[i].trim())
+          !/^(#{1,4}\s|`{3,}|>|\s*[-*+]\s|\s*\d+\.\s|-{3,}|:::tabs|<(p|details|\/details))/i.test(lines[i].trim())
         ) {
           para.push(lines[i]);
           i++;
@@ -426,26 +649,68 @@
       return { html: out.join("\n"), headings };
     }
 
-    function renderSidebar(filterText) {
-      const q = (filterText || "").trim().toLowerCase();
+    // Popover for interactive '+' inline code annotations
+    function closeAnnotation() {
+      const pop = document.getElementById("codeAnnPopover");
+      pop.classList.remove("open");
+      if (ACTIVE_ANN_BTN) {
+        ACTIVE_ANN_BTN.classList.remove("open");
+        ACTIVE_ANN_BTN = null;
+      }
+    }
+
+    function openAnnotation(btn) {
+      if (ACTIVE_ANN_BTN === btn) { closeAnnotation(); return; }
+      closeAnnotation();
+      ACTIVE_ANN_BTN = btn;
+      btn.classList.add("open");
+      const pop = document.getElementById("codeAnnPopover");
+      pop.innerHTML = renderInline(btn.getAttribute("data-tip") || "", CURRENT_DOC ? CURRENT_DOC.repoPath : "README.md");
+      pop.classList.add("open");
+      const rect = btn.getBoundingClientRect();
+      const top = Math.min(window.innerHeight - pop.offsetHeight - 16, rect.bottom + 8);
+      const left = Math.max(16, Math.min(window.innerWidth - pop.offsetWidth - 16, rect.left - 24));
+      pop.style.top = Math.max(72, top) + "px";
+      pop.style.left = left + "px";
+    }
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".code-ann-btn") && !e.target.closest("#codeAnnPopover")) closeAnnotation();
+    });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAnnotation(); });
+    window.addEventListener("scroll", closeAnnotation, { passive: true });
+
+    function renderSidebar() {
       const groups = new Map();
       for (const item of MANIFEST) {
-        const hay = `${item.title} ${item.group} ${item.id} ${item.summary || ""}`.toLowerCase();
-        if (q && !hay.includes(q)) continue;
         if (!groups.has(item.group)) groups.set(item.group, []);
         groups.get(item.group).push(item);
       }
+      if (CURRENT_DOC) OPEN_GROUPS.add(CURRENT_DOC.group);
+
       const nav = document.getElementById("docNav");
       let html = "";
       for (const [group, items] of groups.entries()) {
-        html += `<div class="doc-group"><div class="doc-group-title">${esc(group)}</div>`;
+        const isOpen = OPEN_GROUPS.has(group);
+        html += `<div class="acc-group${isOpen ? " open" : ""}" data-group="${esc(group)}">`;
+        html += `<button type="button" class="acc-trigger"><span>${esc(group)}</span><span class="acc-chevron">›</span></button>`;
+        html += `<div class="acc-items">`;
         for (const item of items) {
           const active = CURRENT_DOC && CURRENT_DOC.id === item.id ? " active" : "";
           html += `<a class="doc-link${active}" href="?doc=${encodeURIComponent(item.id)}" data-doc-id="${esc(item.id)}">${esc(item.title)}</a>`;
         }
-        html += "</div>";
+        html += `</div></div>`;
       }
-      nav.innerHTML = html || '<p style="color:var(--text-muted);padding:12px 8px;font-size:13px">未找到匹配文档</p>';
+      nav.innerHTML = html;
+
+      nav.querySelectorAll(".acc-trigger").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const grp = btn.parentElement;
+          const name = grp.getAttribute("data-group");
+          if (grp.classList.toggle("open")) OPEN_GROUPS.add(name);
+          else OPEN_GROUPS.delete(name);
+        });
+      });
       nav.querySelectorAll(".doc-link").forEach((a) => {
         a.addEventListener("click", (e) => {
           e.preventDefault();
@@ -454,54 +719,101 @@
       });
     }
 
+    function bindScrollSpy(headings) {
+      if (TOC_OBSERVER) TOC_OBSERVER.disconnect();
+      if (!headings.length || !("IntersectionObserver" in window)) return;
+      const tocLinks = new Map();
+      document.querySelectorAll("#docToc .toc-item").forEach((el) => {
+        tocLinks.set(el.getAttribute("href").slice(1), el);
+      });
+      TOC_OBSERVER = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            tocLinks.forEach((el) => el.classList.remove("active"));
+            const active = tocLinks.get(entry.target.id);
+            if (active) active.classList.add("active");
+          }
+        }
+      }, { rootMargin: "-76px 0px -70% 0px", threshold: 0.1 });
+      for (const h of headings) {
+        const target = document.getElementById(h.id);
+        if (target) TOC_OBSERVER.observe(target);
+      }
+    }
+
     async function loadDoc(docId, pushState) {
+      closeAnnotation();
       const entry = MANIFEST.find((d) => d.id === docId) || MANIFEST[0];
       if (!entry) return;
       CURRENT_DOC = entry;
+      OPEN_GROUPS.add(entry.group);
       if (pushState) {
         const url = new URL(window.location.href);
         url.searchParams.set("doc", entry.id);
         url.hash = "";
         history.pushState({ doc: entry.id }, "", url);
       }
-      document.title = `${entry.title} · KoTandem 文档中心`;
-      document.getElementById("docBreadcrumb").textContent = `${entry.group} / ${entry.repoPath}`;
+      document.title = `${entry.title} · KoTandem Docs`;
       document.getElementById("docSourceLink").href = `https://github.com/kairowan/KoTandem/blob/main/${entry.repoPath}`;
-      renderSidebar(document.getElementById("docSearch").value);
+      document.getElementById("fbThanks").textContent = "";
+      renderSidebar();
 
       const contentEl = document.getElementById("docContent");
-      contentEl.innerHTML = "<p>加载中...</p>";
+      contentEl.innerHTML = "<p style='color:var(--text-faint)'>正在加载...</p>";
       try {
         const resp = await fetch("content/" + entry.contentPath);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const md = await resp.text();
         const mins = Math.max(1, Math.round(md.replace(/\s+/g, "").length / 450));
-        document.getElementById("docBreadcrumb").textContent = `${entry.group} · 约 ${mins} 分钟阅读 · ${entry.repoPath}`;
+        document.getElementById("docBreadcrumb").innerHTML =
+          `<span class="doc-eyebrow-group">${esc(entry.group)}</span> · 约 ${mins} 分钟阅读`;
+
         const { html, headings } = renderMarkdown(md, entry.repoPath);
         contentEl.innerHTML = html;
 
-        contentEl.querySelectorAll("[data-copy-target]").forEach((btn) => {
+        // Bind floating copy buttons
+        contentEl.querySelectorAll("[data-raw-copy]").forEach((btn) => {
           btn.addEventListener("click", () => {
-            const target = document.getElementById(btn.getAttribute("data-copy-target"));
-            if (target) window.KoTandemSite.copyText(target.textContent || "", btn);
+            const pre = document.getElementById(btn.getAttribute("data-raw-copy"));
+            if (pre) window.KoTandemSite.copyText(pre.getAttribute("data-clean-code") || pre.textContent || "", btn);
           });
         });
 
+        // Bind interactive '+' code annotations
+        contentEl.querySelectorAll(".code-ann-btn").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            openAnnotation(btn);
+          });
+        });
+
+        // Bind tabbed code panels
+        contentEl.querySelectorAll(".md-tab-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const grp = btn.getAttribute("data-tab-group");
+            const idx = btn.getAttribute("data-tab-idx");
+            contentEl.querySelectorAll(`.md-tab-btn[data-tab-group="${grp}"]`).forEach((b) => b.classList.toggle("active", b === btn));
+            contentEl.querySelectorAll(`.md-tab-pane[data-tab-group="${grp}"]`).forEach((p) => p.classList.toggle("active", p.getAttribute("data-tab-idx") === idx));
+          });
+        });
+
+        // Right TOC + Scroll Spy
         const tocEl = document.getElementById("docToc");
         tocEl.innerHTML = headings.length
-          ? headings.map((h) => `<a class="toc-item lvl-${h.level}" href="#${esc(h.id)}">${esc(h.text)}</a>`).join("")
-          : '<span style="color:var(--text-muted)">本页无子标题</span>';
+          ? headings.map((h, i) => `<a class="toc-item lvl-${h.level}${i === 0 ? " active" : ""}" href="#${esc(h.id)}">${esc(h.text)}</a>`).join("")
+          : '<span style="color:var(--text-faint)">本页无子标题</span>';
+        bindScrollSpy(headings);
 
+        // Prev / Next Pagination Cards
         const idx = MANIFEST.indexOf(entry);
         const prev = idx > 0 ? MANIFEST[idx - 1] : null;
         const next = idx + 1 < MANIFEST.length ? MANIFEST[idx + 1] : null;
         document.getElementById("docPager").innerHTML =
-          (prev ? `<a class="btn btn-sm" href="?doc=${encodeURIComponent(prev.id)}">← ${esc(prev.title)}</a>` : "<span></span>") +
-          (next ? `<a class="btn btn-sm" href="?doc=${encodeURIComponent(next.id)}">${esc(next.title)} →</a>` : "");
+          (prev ? `<a class="pager-card prev" href="?doc=${encodeURIComponent(prev.id)}"><div class="pager-dir">← Previous</div><div class="pager-title">${esc(prev.title)}</div></a>` : "<div></div>") +
+          (next ? `<a class="pager-card next" href="?doc=${encodeURIComponent(next.id)}"><div class="pager-dir">Next →</div><div class="pager-title">${esc(next.title)}</div></a>` : "<div></div>");
 
         if (window.location.hash) {
-          const targetId = decodeURIComponent(window.location.hash.slice(1));
-          const anchor = document.getElementById(targetId);
+          const anchor = document.getElementById(decodeURIComponent(window.location.hash.slice(1)));
           if (anchor) anchor.scrollIntoView();
         } else {
           window.scrollTo({ top: 0 });
@@ -511,13 +823,19 @@
       }
     }
 
+    document.getElementById("fbYes").addEventListener("click", () => {
+      document.getElementById("fbThanks").textContent = "感谢反馈！";
+    });
+    document.getElementById("fbNo").addEventListener("click", () => {
+      document.getElementById("fbThanks").textContent = "感谢反馈，欢迎在 GitHub 提 Issue 帮助我们完善！";
+    });
+
     async function boot() {
       const resp = await fetch("manifest.json");
       MANIFEST = await resp.json();
       DOC_MAP = new Map(MANIFEST.map((d) => [d.repoPath, d]));
       const params = new URLSearchParams(window.location.search);
       const requested = params.get("doc") || "tutorials/01-quickstart.md";
-      document.getElementById("docSearch").addEventListener("input", (e) => renderSidebar(e.target.value));
       window.addEventListener("popstate", () => {
         const p = new URLSearchParams(window.location.search);
         loadDoc(p.get("doc") || "tutorials/01-quickstart.md", false);

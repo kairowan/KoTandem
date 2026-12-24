@@ -6,7 +6,7 @@ KoTandem 的核心设计理念是 **Contract-First（契约优先）**：接口�
 
 默认风格使用 `@RpcMethod("v1.<domain>.<action>")`，配合策略注解把接口语义直接声明在契约上：
 
-```kotlin
+```kotlin title="OrderApi.kt · RPC 契约示例"
 package dev.example.shop.contract.api
 
 import dev.example.shop.contract.dto.OrderDto
@@ -21,9 +21,9 @@ interface OrderApi {
     @ReadOnly
     suspend fun getOrder(id: String): OrderDto
 
-    @RpcMethod("v1.order.create")
-    @Idempotent
-    @RequireRole("member")
+    @RpcMethod("v1.order.create") // @tip: 生成 `POST /rpc/v1.order.create` 与强类型客户端方法
+    @Idempotent // @tip: 客户端自动附带并复用 `Idempotency-Key`，服务端在事务内去重防止重复下单
+    @RequireRole("member") // @tip: 声明式角色门禁，未持有 `member` 角色的调用直接返回 `403 FORBIDDEN`
     suspend fun createOrder(request: CreateOrderRequest): OrderDto
 }
 ```
@@ -60,13 +60,13 @@ interface CatalogApi {
 
 在 DTO 和 Request 上直接声明校验注解，编译期会生成无反射校验器——服务端在进入业务前自动拦截非法请求，客户端（如离线队列入队前）也能复用同一套校验规则：
 
-```kotlin
+```kotlin title="CreateOrderRequest.kt · 编译期零反射校验"
 @Serializable
 data class CreateOrderRequest(
-    @Length(min = 3, max = 64)
-    @Matches("[a-zA-Z0-9_-]+")
+    @Length(min = 3, max = 64) // @tip: 服务端入口与客户端离线入队前共用同一份长度校验规则
+    @Matches("[a-zA-Z0-9_-]+") // @tip: 严格限制标识符字符集，防止异常输入进入业务层
     val skuId: String,
-    @Range(min = 1, max = 99)
+    @Range(min = 1, max = 99) // @tip: 数值区间校验失败直接返回结构化字段违规列表 `FieldViolation`
     val quantity: Int,
 )
 ```

@@ -12,14 +12,14 @@ KoTandem 的数据层采用**“共享抽象 + 原生驱动适配器”**设计�
 
 生成的实体与仓储位于 `server/src/commonMain/kotlin/.../persistence/`：
 
-```kotlin
-@Entity(table = "products", schema = "kotandem")
+```kotlin title="ProductEntity.kt · 声明式三库仓储"
+@Entity(table = "products", schema = "kotandem") // @tip: 同一套实体定义在 PostgreSQL、SQLite 与 MySQL 适配器下按方言自动生成 SQL
 data class ProductEntity(
-    @Id val id: String,
-    @Writable val name: String,
+    @Id val id: String, // @tip: 主键列，用于生成 `findById` / `deleteById` 与版本条件更新
+    @Writable val name: String, // @tip: 显式标记允许更新的列，未标记列不会被批量写入意外覆盖
 )
 
-@Repository
+@Repository // @tip: 编译期生成具体仓储实现，零反射且完全兼容 Kotlin/Native
 interface ProductRepository {
     suspend fun findById(id: String): ProductEntity?
     suspend fun insert(entity: ProductEntity): ProductEntity
@@ -71,12 +71,12 @@ KoTandem **拒绝在业务日常启动时悄悄自动改表**。所有表结构�
 
 导出报表或批量扫描时，如果一次性 `SELECT` 全部行容易撑爆内存并占满普通业务连接池。PostgreSQL 适配器提供独立的流式连接池和 `libpq` 单行模式：
 
-```kotlin
+```kotlin title="AsyncPostgresStreaming.kt · 异步单行流式查询"
 database.stream(
     sql = "SELECT id, name FROM kotandem.products ORDER BY id",
-    batchSize = 64,
-    maxRows = 10_000,
-).collect { row ->
+    batchSize = 64, // @tip: 每批在释放原生 `PGresult` 前复制到 Kotlin 对象，内存占用恒定
+    maxRows = 10_000, // @tip: 达到行数上限自动发送 `PQcancel` 并排空连接，避免拖垮数据库
+).collect { row -> // @tip: 借用独立流式连接池，绝不阻塞普通在线业务事务池
     process(row.text("id"), row.text("name"))
 }
 ```

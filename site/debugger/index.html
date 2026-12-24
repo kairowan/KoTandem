@@ -15,24 +15,24 @@
     .route-list { max-height: 68vh; overflow-y: auto; margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
     .route-item {
       padding: 10px 12px;
-      border-radius: 10px;
+      border-radius: 9px;
       border: 1px solid var(--border);
-      background: var(--bg-elevated);
+      background: var(--bg-subtle);
       cursor: pointer;
       transition: border-color 0.14s, background 0.14s;
     }
     .route-item:hover, .route-item.active {
-      border-color: var(--sky);
-      background: color-mix(in srgb, var(--sky) 11%, var(--bg-elevated));
+      border-color: var(--accent);
+      background: var(--accent-soft);
     }
     .route-name { font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: var(--text-strong); word-break: break-all; }
     .route-badges { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
     .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
     .field label { display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 5px; }
     .stream-log {
-      background: var(--bg-code);
-      color: #e2e8f0;
-      border: 1px solid var(--border);
+      background: var(--code-bg);
+      color: var(--code-text);
+      border: 1px solid var(--code-border);
       border-radius: 10px;
       padding: 12px;
       height: 290px;
@@ -51,23 +51,8 @@
     }
   </style>
 </head>
-<body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="../"><span class="brand-mark">K</span> KoTandem</a>
-      <nav class="nav-links">
-        <a href="../">首页</a>
-        <a href="../docs/">教程与文档</a>
-        <a class="active" href="./">在线调试台</a>
-        <a href="../initializer/">初始化向导</a>
-        <a href="../architecture/">架构图册</a>
-      </nav>
-      <div class="nav-actions">
-        <button id="themeToggleBtn" class="icon-btn" type="button">☀️ 亮色</button>
-        <a class="icon-btn" href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">GitHub ↗</a>
-      </div>
-    </div>
-  </header>
+<body data-base=".." data-nav="debugger">
+  <div id="siteHeader"></div>
 
   <main class="container-wide">
     <div class="section-header">

@@ -76,10 +76,13 @@ def build_site(out_dir: Path) -> None:
         shutil.rmtree(out_dir)
     shutil.copytree(ROOT / "site", out_dir)
 
-    # Copy banner SVG
+    # Copy banner SVG and hero illustration
     banner_src = ROOT / "docs/assets/banner.svg"
     assert banner_src.is_file(), f"Missing {banner_src}"
     shutil.copy2(banner_src, out_dir / "assets/banner.svg")
+    hero_src = ROOT / "docs/assets/hero.jpg"
+    assert hero_src.is_file(), f"Missing {hero_src}"
+    shutil.copy2(hero_src, out_dir / "assets/hero.jpg")
 
     # Copy architecture and engineering SVG diagrams
     for subdir in ("architecture", "engineering"):

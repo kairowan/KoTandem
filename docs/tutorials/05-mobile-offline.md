@@ -58,13 +58,13 @@ queue.flushInOrder(account) { mutation ->
 
 短生命周期访问令牌（14 分钟）在移动端离线数小时后会过期。在 `RememberedAccess` 中开启 `allowRefresh = true`（`AndroidProfiles` 默认开启）：
 
-```kotlin
+```kotlin title="RememberedAccess.kt · Refresh Token 单飞自动轮换"
 val access = RememberedAccess(
-    store = AndroidCredentialStore(context, "io.kotandem.app"),
+    store = AndroidCredentialStore(context, "io.kotandem.app"), // @tip: 密文由 Android Keystore 硬件/系统密钥保护，与 Room 分离存储
     endpoint = endpoint,
     login = username,
     file = context.getDatabasePath("kotandem-profiles.db").absolutePath,
-    allowRefresh = true,
+    allowRefresh = true, // @tip: 启用后持久化刷新令牌；多个并发请求过期时自动合并为一次单飞刷新，避免重放吊销会话
 )
 ```
 
@@ -76,16 +76,33 @@ val access = RememberedAccess(
 
 在 Android 端使用 [AndroidProfiles](../../samples/android-client/src/main/kotlin/io/kotandem/app/android/repository/AndroidProfiles.kt) 与 [ProfileSyncWorker](../../samples/android-client/src/main/kotlin/io/kotandem/app/android/repository/ProfileSyncWorker.kt) 时，针对四大中断窗口做了完整防护：
 
-```kotlin
-// 1. 应用冷启动 / 回到前台时自动核对 Room 积压队列与 WorkManager 活动任务，补调崩溃窗口遗漏的任务
-profiles.recoverBackgroundSync()
+:::tabs
+=== Android (Room + WorkManager)
+```kotlin title="AndroidProfiles.kt · 崩溃恢复与后台同步"
+// 1. 应用冷启动 / 回到前台时自动核对 Room 积压队列与 WorkManager 活动任务
+profiles.recoverBackgroundSync() // @tip: 若上次入队后进程被杀导致任务未注册，此处自动补调；已有匹配活动任务则直接复用
 
-// 2. 写入 Room 并调度联网后台同步（若系统调度抛错，自动回滚任务描述，不遗留孤立状态）
-profiles.enqueueAndSchedule("NewName")
+// 2. 写入 Room 并调度联网后台同步
+profiles.enqueueAndSchedule("NewName") // @tip: 若 WorkManager 调度抛错，自动回滚任务描述，不遗留孤立状态
 
-// 3. 多账号退出 / 切换时彻底清理该账号的 Room 缓存、游标、队列与凭证（不影响其他账号）
-profiles.clearLocalAccountData()
+// 3. 多账号退出 / 切换时彻底隔离清理
+profiles.clearLocalAccountData() // @tip: 事务性清除当前账号的缓存、游标、队列与凭证，不影响同设备其他账号
 ```
+=== iOS (SwiftUI + XCFramework)
+```swift title="ios/Sources/GreetingViewModel.swift"
+import MyShopClient // @tip: 直接导入 `./build.sh xcframework` 产出的静态 XCFramework
+
+@MainActor
+final class GreetingViewModel: ObservableObject {
+    @Published var status: String = "Ready"
+    private let client = GreetingClient(baseUrl: "http://127.0.0.1:8080", tokenProvider: { nil })
+
+    func load() async {
+        status = (try? await client.hello(name: "iOS")) ?? "Offline" // @tip: Kotlin suspend 函数直接映射为原生 Swift async/await
+    }
+}
+```
+:::
 
 当用户停留在前台持续订阅（长期持有账号仓储锁）时，后台 Worker 等待短暂窗口后以 `foreground_active` 礼让退出而**不会消耗重试次数**，待前台释放后自动补调。
 

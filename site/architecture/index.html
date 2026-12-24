@@ -62,23 +62,8 @@
     .lightbox-body img { max-width: 100%; max-height: 100%; object-fit: contain; }
   </style>
 </head>
-<body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="../"><span class="brand-mark">K</span> KoTandem</a>
-      <nav class="nav-links">
-        <a href="../">首页</a>
-        <a href="../docs/">教程与文档</a>
-        <a href="../debugger/">在线调试台</a>
-        <a href="../initializer/">初始化向导</a>
-        <a class="active" href="./">架构图册</a>
-      </nav>
-      <div class="nav-actions">
-        <button id="themeToggleBtn" class="icon-btn" type="button">☀️ 亮色</button>
-        <a class="icon-btn" href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">GitHub ↗</a>
-      </div>
-    </div>
-  </header>
+<body data-base=".." data-nav="architecture">
+  <div id="siteHeader"></div>
 
   <main class="container-wide">
     <div class="section-header">

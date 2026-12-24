@@ -35,16 +35,16 @@ my-shop/
 
 打开刚生成的 `contract/src/commonMain/kotlin/dev/example/shop/contract/api/GreetingApi.kt`，整个接口契约只有几行纯 Kotlin 代码：
 
-```kotlin
+```kotlin title="contract/src/commonMain/kotlin/dev/example/shop/contract/api/GreetingApi.kt"
 package dev.example.shop.contract.api
 
 import io.kotandem.contract.codec.ReadOnly
 import io.kotandem.contract.codec.RpcMethod
 
 interface GreetingApi {
-    @RpcMethod("v1.greeting.hello")
-    @ReadOnly
-    suspend fun hello(name: String): String
+    @RpcMethod("v1.greeting.hello") // @tip: 稳定路由名同时写入 `contract.json`，客户端与服务端共享此路径 `POST /rpc/v1.greeting.hello`
+    @ReadOnly // @tip: 声明该接口无业务副作用，供契约清单、OpenAPI 与调用策略读取
+    suspend fun hello(name: String): String // @tip: 编译期零反射生成 `RemoteGreetingApi` 客户端挂起函数与 `bindGreetingApi` 服务端绑定
 }
 ```
 
@@ -56,11 +56,11 @@ interface GreetingApi {
 
 再看服务端入口 `server/src/nativeMain/kotlin/dev/example/shop/server/bootstrap/Main.kt`，同样没有繁琐的框架样板：
 
-```kotlin
-fun main(args: Array<String>) = kotandemApplication(args) {
-    val token = configuration.demoToken(server)
-    install { installGeneratedModules() }
-    routes(authenticate = { if (it == token) Principal("demo") else null }) { services ->
+```kotlin title="server/src/nativeMain/kotlin/dev/example/shop/server/bootstrap/Main.kt"
+fun main(args: Array<String>) = kotandemApplication(args) { // @tip: 原生应用入口：自动加载 `config/application.yaml`、执行启动预检并管理优雅停机
+    val token = configuration.demoToken(server) // @tip: 从环境变量 `KOTANDEM_TOKEN` 读取演示令牌，不会出现在日志中
+    install { installGeneratedModules() } // @tip: 编译期静态生成的 DI 模块装配，无运行时反射扫描
+    routes(authenticate = { if (it == token) Principal("demo") else null }) { services -> // @tip: 默认拒绝未认证请求，认证回调在信任边界独立执行
         bindGreetingApi { services[greetingKey] }
     }
 }
@@ -87,16 +87,20 @@ fun main(args: Array<String>) = kotandemApplication(args) {
 
 在 `my-shop/` 目录直接运行内置的 `./build.sh`：
 
-```sh
-# 1. 构建无 JVM 原生服务端可执行文件 + 契约兼容检查 + KMP 客户端单测
-./build.sh
-
-# 2. 打包可安装的 Android 调试 APK（android/build/outputs/apk/debug/android-debug.apk）
-./build.sh android
-
-# 3. 在 macOS 上导出 iOS XCFramework（client/build/XCFrameworks/release/MyShopClient.xcframework）
-./build.sh xcframework
+:::tabs
+=== 构建原生后端 + 测试
+```sh title="macOS / Linux 开发机"
+./build.sh # @tip: 链接无 JVM 原生二进制 `server.kexe`、运行契约兼容检查并执行 KMP 客户端单测
 ```
+=== 打包 Android APK
+```sh title="需要已配置 Android SDK"
+./build.sh android # @tip: 仅在传入 `-PkoAndroid=true` 时加载 AGP，产出 `android/build/outputs/apk/debug/android-debug.apk`
+```
+=== 导出 iOS XCFramework
+```sh title="macOS + Xcode"
+./build.sh xcframework # @tip: 编译 `iosArm64` + `iosSimulatorArm64` 并打包静态 `MyShopClient.xcframework`
+```
+:::
 
 ## 第五步：启动原生后端并测试调用
 

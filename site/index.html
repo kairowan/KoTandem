@@ -3,298 +3,351 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>KoTandem — Native Backend. Shared Kotlin. No JVM.</title>
+  <title>KoTandem Docs — Native Backend. Shared Kotlin. No JVM.</title>
   <link rel="stylesheet" href="assets/style.css" />
   <style>
-    .hero { text-align: center; padding: 28px 0 14px; }
-    .hero-banner { border-radius: 20px; border: 1px solid var(--border); box-shadow: var(--shadow); max-width: 1060px; width: 100%; }
-    .hero-desc { max-width: 780px; margin: 22px auto 0; font-size: 17px; color: var(--text-muted); }
-    .hero-cta { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 24px; }
-    .metrics-strip {
+    .hub-hero {
+      max-width: var(--page-width);
+      margin: 0 auto;
+      padding: 44px 24px 36px;
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-      gap: 12px;
-      margin-top: 34px;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+      gap: 40px;
+      align-items: center;
     }
-    .metric-card {
+    .hub-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--brand);
+      background: var(--brand-soft);
+      border: 1px solid var(--brand-border);
+      padding: 4px 11px;
+      border-radius: 999px;
+      margin-bottom: 16px;
+    }
+    .hub-hero h1 {
+      margin: 0;
+      font-size: 42px;
+      line-height: 1.16;
+      font-weight: 800;
+      letter-spacing: -0.035em;
+      color: var(--text-strong);
+    }
+    .hub-hero h1 .grad {
+      background: linear-gradient(120deg, var(--brand) 0%, var(--accent) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .hub-hero p {
+      margin: 16px 0 0;
+      font-size: 16.5px;
+      color: var(--text-muted);
+      max-width: 560px;
+    }
+    .hub-cta {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 24px;
+    }
+    .hub-hero-art {
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      box-shadow: var(--shadow-md);
+    }
+    .hub-hero-art img { display: block; width: 100%; height: auto; }
+
+    /* Pydantic-style Bento Suite Cards with embedded macOS-chrome dark code previews */
+    .bento-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .bento-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+      transition: border-color 0.16s, box-shadow 0.16s;
+    }
+    .bento-card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); }
+    .bento-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .bento-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--text-strong);
+      margin: 0;
+    }
+    .bento-desc { margin: 10px 0 0; font-size: 14px; color: var(--text-muted); line-height: 1.6; }
+    .bento-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--accent);
+      margin-top: 12px;
+    }
+
+    /* macOS chrome mini code preview */
+    .mini-window {
+      background: #181825;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid #2a2b3d;
+      font-family: var(--font-mono);
+    }
+    .mini-window-bar {
+      background: #1e1e2e;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      font-size: 11.5px;
+      color: #a6adc8;
+    }
+    .dots { display: inline-flex; gap: 6px; }
+    .dot { width: 9px; height: 9px; border-radius: 999px; display: inline-block; }
+    .dot-r { background: #ff5f56; }
+    .dot-y { background: #ffbd2e; }
+    .dot-g { background: #27c93f; }
+    .mini-window pre {
+      margin: 0;
+      padding: 13px 14px;
+      font-size: 12px;
+      line-height: 1.6;
+      color: #cdd6f4;
+      overflow-x: auto;
+    }
+    .mw-kw { color: #cba6f7; }
+    .mw-ann { color: #2dd4bf; }
+    .mw-str { color: #a6e3a1; }
+    .mw-type { color: #89b4fa; }
+    .mw-com { color: #6c7086; }
+
+    /* Tutorial path cards */
+    .tut-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .tut-card {
+      display: block;
       background: var(--bg-card);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 16px;
-      text-align: center;
+      padding: 18px 20px;
+      color: var(--text);
+      transition: border-color 0.15s, transform 0.15s;
     }
-    .metric-val { font-size: 22px; font-weight: 800; background: var(--accent-grad); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
-    .metric-lbl { font-size: 13px; color: var(--text-muted); margin-top: 4px; }
-    .feature-card h3 { margin: 10px 0 8px; font-size: 17px; color: var(--text-strong); }
-    .feature-card p { margin: 0; font-size: 14px; color: var(--text-muted); }
-    .feature-icon { font-size: 24px; }
-    .arch-preview {
+    .tut-card:hover { border-color: var(--brand); transform: translateY(-2px); text-decoration: none; }
+    .tut-num { font-size: 12px; font-weight: 700; color: var(--brand); letter-spacing: 0.04em; text-transform: uppercase; }
+    .tut-card h3 { margin: 6px 0 6px; font-size: 16px; color: var(--text-strong); }
+    .tut-card p { margin: 0; font-size: 13.5px; color: var(--text-muted); line-height: 1.55; }
+
+    .arch-frame {
       background: #ffffff;
-      border-radius: 14px;
-      padding: 14px;
       border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
     }
-    .code-pane { display: none; }
-    .code-pane.active { display: block; }
+
+    @media (max-width: 1020px) {
+      .hub-hero { grid-template-columns: 1fr; padding-top: 28px; }
+      .hub-hero h1 { font-size: 34px; }
+      .bento-grid, .tut-grid { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
-<body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="./"><span class="brand-mark">K</span> KoTandem</a>
-      <nav class="nav-links">
-        <a class="active" href="./">首页</a>
-        <a href="docs/">教程与文档</a>
-        <a href="debugger/">在线调试台</a>
-        <a href="initializer/">初始化向导</a>
-        <a href="architecture/">架构图册</a>
-      </nav>
-      <div class="nav-actions">
-        <button id="themeToggleBtn" class="icon-btn" type="button">☀️ 亮色</button>
-        <a class="icon-btn" href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">GitHub ↗</a>
+<body data-base="." data-nav="home">
+  <div id="siteHeader"></div>
+
+  <main>
+    <section class="hub-hero">
+      <div>
+        <div class="hub-eyebrow">Kotlin 2.4.10 · Kotlin/Native · KMP Full-Stack</div>
+        <h1><span class="grad">Native Backend.</span><br />Shared Kotlin. No JVM.</h1>
+        <p>
+          用一份 Kotlin 共享契约同时驱动无 JVM 原生后端与全平台客户端（Android · iOS · Native · Web）。
+          编译期生成代码、零运行时反射，开箱提供离线优先、Room/WorkManager、三库持久化与实时同步。
+        </p>
+        <div class="hub-cta">
+          <a class="btn btn-primary" href="docs/?doc=tutorials/01-quickstart.md">开始交互式教程 →</a>
+          <a class="btn" href="initializer/">全栈项目向导</a>
+          <a class="btn" href="debugger/">在线调试台</a>
+        </div>
       </div>
+      <div class="hub-hero-art">
+        <img src="assets/hero.jpg" alt="KoTandem — Shared Kotlin contract bridging Native Server, Mobile Clients, and Databases" />
+      </div>
+    </section>
+
+    <div class="container" style="padding-top:12px">
+      <!-- Bento Suite Cards -->
+      <section>
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">一条链路，覆盖全栈核心场景</h2>
+            <p class="section-sub">每个模块都遵循强类型、无反射、默认拒绝安全的工程边界。</p>
+          </div>
+          <a class="btn btn-sm" href="docs/?doc=guide/reference.md">查看完整参考手册 →</a>
+        </div>
+
+        <div class="bento-grid">
+          <article class="bento-card">
+            <div>
+              <div class="bento-head">
+                <h3 class="bento-title">⚡ 共享契约与零 JVM 后端</h3>
+                <span class="badge badge-teal">Zero JVM</span>
+              </div>
+              <p class="bento-desc">在 <code>contract</code> 定义一次 RPC/HTTP/流式接口与校验约束，服务端直接编译为独立原生二进制，客户端自动生成强类型代理。</p>
+              <a class="bento-link" href="docs/?doc=tutorials/02-shared-contract.md">阅读契约与服务端教程 →</a>
+            </div>
+            <div class="mini-window">
+              <div class="mini-window-bar">
+                <span class="dots"><i class="dot dot-r"></i><i class="dot dot-y"></i><i class="dot dot-g"></i></span>
+                <span>ProductApi.kt</span>
+              </div>
+              <pre><span class="mw-kw">interface</span> <span class="mw-type">ProductApi</span> {
+  <span class="mw-ann">@RpcMethod</span>(<span class="mw-str">"v1.product.get"</span>)
+  <span class="mw-ann">@ReadOnly</span>
+  <span class="mw-kw">suspend fun</span> get(id: <span class="mw-type">String</span>): <span class="mw-type">ProductDto</span>
+}</pre>
+            </div>
+          </article>
+
+          <article class="bento-card">
+            <div>
+              <div class="bento-head">
+                <h3 class="bento-title">📱 离线优先与移动后台同步</h3>
+                <span class="badge badge-violet">Room + iOS</span>
+              </div>
+              <p class="bento-desc">批量化 <code>RoomLocalStore</code>、有序幂等写队列、Refresh Token 单飞轮换、WorkManager 崩溃恢复与静态 <code>XCFramework</code>。</p>
+              <a class="bento-link" href="docs/?doc=tutorials/05-mobile-offline.md">阅读移动端离线教程 →</a>
+            </div>
+            <div class="mini-window">
+              <div class="mini-window-bar">
+                <span class="dots"><i class="dot dot-r"></i><i class="dot dot-y"></i><i class="dot dot-g"></i></span>
+                <span>AndroidProfiles.kt</span>
+              </div>
+              <pre><span class="mw-com">// 冷启动自动核对 Room 与 WorkManager</span>
+profiles.recoverBackgroundSync()
+<span class="mw-com">// 断网先入队，联网按幂等键顺序提交</span>
+profiles.enqueueAndSchedule(<span class="mw-str">"Han"</span>)</pre>
+            </div>
+          </article>
+
+          <article class="bento-card">
+            <div>
+              <div class="bento-head">
+                <h3 class="bento-title">🛠️ 全栈脚手架与在线调试</h3>
+                <span class="badge badge-emerald">1-Command</span>
+              </div>
+              <p class="bento-desc">一条命令生成契约 + Native 后端 + KMP + Android + iOS 工程；自带契约浏览器、RPC/WebSocket 调试与日志诊断台。</p>
+              <a class="bento-link" href="initializer/">打开项目初始化向导 →</a>
+            </div>
+            <div class="mini-window">
+              <div class="mini-window-bar">
+                <span class="dots"><i class="dot dot-r"></i><i class="dot dot-y"></i><i class="dot dot-g"></i></span>
+                <span>Terminal</span>
+              </div>
+              <pre>$ ./kotandem init my-shop \
+    --preset <span class="mw-str">fullstack</span>
+$ ./kotandem generate feature \
+    product <span class="mw-ann">--full</span></pre>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- 6-Chapter Tutorial Path -->
+      <section class="section">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">交互式实战教程（代码 + 行内注解）</h2>
+            <p class="section-sub">每章均为文字与可运行代码穿插讲解，点击代码块中的蓝色 <code>+</code> 按钮可展开逐行原理解析。</p>
+          </div>
+          <a class="btn btn-sm" href="docs/?doc=tutorials/01-quickstart.md">从第 01 章开始 →</a>
+        </div>
+
+        <div class="tut-grid">
+          <a class="tut-card" href="docs/?doc=tutorials/01-quickstart.md">
+            <div class="tut-num">Chapter 01 · 快速开始</div>
+            <h3>5 分钟跑通全栈应用</h3>
+            <p>一次性初始化后端 + Android + iOS 工程，生成首个全栈业务并完成构建调用。</p>
+          </a>
+          <a class="tut-card" href="docs/?doc=tutorials/02-shared-contract.md">
+            <div class="tut-num">Chapter 02 · 共享契约</div>
+            <h3>RPC、HTTP 分组与业务错误</h3>
+            <p>用注解驱动双端代理、参数校验、契约兼容门禁与 OpenAPI / TS / Swift 导出。</p>
+          </a>
+          <a class="tut-card" href="docs/?doc=tutorials/03-database-and-cache.md">
+            <div class="tut-num">Chapter 03 · 数据与缓存</div>
+            <h3>三库仓储、显式迁移与 Redis</h3>
+            <p>PostgreSQL / SQLite / MySQL 共享仓储、异步流式查询与 Outbox 跨实例失效。</p>
+          </a>
+          <a class="tut-card" href="docs/?doc=tutorials/04-realtime-sync.md">
+            <div class="tut-num">Chapter 04 · 实时同步</div>
+            <h3>WebSocket / SSE 与分区通知</h3>
+            <p>Flow 增量消费、安全首帧握手、游标续传、ACK 背压与 PostgreSQL 分区唤醒。</p>
+          </a>
+          <a class="tut-card" href="docs/?doc=tutorials/05-mobile-offline.md">
+            <div class="tut-num">Chapter 05 · 移动离线</div>
+            <h3>Room 批量队列与自动续期</h3>
+            <p>OfflineRepository、幂等队列、单飞 Refresh Token 轮换与 WorkManager 恢复。</p>
+          </a>
+          <a class="tut-card" href="docs/?doc=tutorials/06-production-ops.md">
+            <div class="tut-num">Chapter 06 · 生产运维</div>
+            <h3>热重载、观测与无 JVM 部署</h3>
+            <p>配置预检、连接池在线重载、脱敏 OTLP/JSON 指标与单文件原生发布包。</p>
+          </a>
+        </div>
+      </section>
+
+      <!-- Architecture Preview -->
+      <section class="section">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">总体架构一目了然</h2>
+            <p class="section-sub">点击浏览全部 14 页高清矢量架构与工程分层图册。</p>
+          </div>
+          <a class="btn btn-sm" href="architecture/">打开 14 页架构图册 →</a>
+        </div>
+        <div class="arch-frame">
+          <a href="architecture/">
+            <img src="assets/diagrams/architecture/01-architecture.svg" alt="KoTandem 总体架构图" />
+          </a>
+        </div>
+      </section>
     </div>
-  </header>
-
-  <main class="container">
-    <section class="hero">
-      <img class="hero-banner" src="assets/banner.svg" alt="KoTandem — Native Backend. Shared Kotlin. No JVM." />
-      <p class="hero-desc">
-        用一份 <strong>Kotlin 共享契约</strong> 驱动 <strong>无 JVM 原生后端</strong>（Kotlin/Native + Ktor CIO）与
-        <strong>全平台客户端</strong>（Android / iOS / Native / Web）。编译期生成双端代码、零运行时反射，开箱即带离线优先、三库持久化与可观测性。
-      </p>
-      <div class="hero-cta">
-        <a class="btn btn-primary" href="docs/?doc=tutorials/01-quickstart.md">📖 从教程 01 开始上手</a>
-        <a class="btn" href="initializer/">🚀 生成全栈项目向导</a>
-        <a class="btn" href="debugger/">🧪 在线调试台 &amp; 契约浏览器</a>
-        <a class="btn" href="architecture/">🗺️ 14 页矢量架构图册</a>
-      </div>
-
-      <div class="metrics-strip">
-        <div class="metric-card"><div class="metric-val">0 JVM</div><div class="metric-lbl">生产后端纯 Kotlin/Native 可执行文件</div></div>
-        <div class="metric-card"><div class="metric-val">5 端共享</div><div class="metric-lbl">Android · iOS · macOS · Linux · JS</div></div>
-        <div class="metric-card"><div class="metric-val">3 大数据库</div><div class="metric-lbl">PostgreSQL · SQLite · MySQL + Redis</div></div>
-        <div class="metric-card"><div class="metric-val">1 条命令</div><div class="metric-lbl">init --preset fullstack 全栈拉起</div></div>
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="section-header">
-        <div>
-          <h2 class="section-title">交互式实战教程（6 步从零到上线）</h2>
-          <p class="section-sub">文字与可运行代码穿插讲解，带你按顺序打通共享契约、原生后端、三库持久化、实时订阅与移动离线同步。</p>
-        </div>
-        <a class="btn btn-sm" href="docs/?doc=tutorials/01-quickstart.md">进入第 1 章 →</a>
-      </div>
-      <div class="grid-3">
-        <a class="card feature-card" href="docs/?doc=tutorials/01-quickstart.md" style="display:block;text-decoration:none">
-          <span class="badge badge-teal">第 01 章 · 快速上手</span>
-          <h3>5 分钟跑通全栈应用</h3>
-          <p>一条命令创建契约 + 原生后端 + KMP + Android + iOS 工程，生成首个业务并完成首次调用。</p>
-        </a>
-        <a class="card feature-card" href="docs/?doc=tutorials/02-shared-contract.md" style="display:block;text-decoration:none">
-          <span class="badge">第 02 章 · 共享契约</span>
-          <h3>RPC、HTTP、校验与业务错误</h3>
-          <p>用 @RpcMethod / @Get、无反射校验注解与 BusinessError 统一双端协议，并导出 OpenAPI 与 TS/Swift SDK。</p>
-        </a>
-        <a class="card feature-card" href="docs/?doc=tutorials/03-database-and-cache.md" style="display:block;text-decoration:none">
-          <span class="badge badge-violet">第 03 章 · 持久化</span>
-          <h3>三库仓储、迁移与 Redis</h3>
-          <p>编写 @Entity / @Repository、事务保存点、显式 SQL 迁移、异步流式查询及原生 Redis 跨实例缓存失效。</p>
-        </a>
-        <a class="card feature-card" href="docs/?doc=tutorials/04-realtime-sync.md" style="display:block;text-decoration:none">
-          <span class="badge badge-amber">第 04 章 · 实时同步</span>
-          <h3>WebSocket / SSE 与分区通知</h3>
-          <p>用 Flow 消费增量变更，理解安全首帧握手、游标续传、ACK 背压与 PostgreSQL 分区 LISTEN/NOTIFY。</p>
-        </a>
-        <a class="card feature-card" href="docs/?doc=tutorials/05-mobile-offline.md" style="display:block;text-decoration:none">
-          <span class="badge badge-emerald">第 05 章 · 移动离线</span>
-          <h3>Room 批量队列与自动续期</h3>
-          <p>接入 OfflineRepository、有序幂等写队列、Refresh Token 单飞轮换、WorkManager 崩溃恢复与 iOS XCFramework。</p>
-        </a>
-        <a class="card feature-card" href="docs/?doc=tutorials/06-production-ops.md" style="display:block;text-decoration:none">
-          <span class="badge badge-rose">第 06 章 · 生产运维</span>
-          <h3>可观测性与无 JVM 部署</h3>
-          <p>配置预检、数据库连接池热重载、脱敏 JSON/OTLP 指标、Dev Console 诊断与单文件原生发布。</p>
-        </a>
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="section-header">
-        <div>
-          <h2 class="section-title">一份契约，贯通服务端与移动端</h2>
-          <p class="section-sub">编译期静态生成代理、路由、校验器、DI 装配与仓储实现，彻底消除手写胶水代码。</p>
-        </div>
-        <a class="btn btn-sm" href="docs/?doc=engineering/framework-capabilities.md">查看框架能力详解 →</a>
-      </div>
-      <div class="card">
-        <div class="tabs" id="codeTabs">
-          <button class="tab-btn active" data-pane="pane-contract">1. 共享契约 (contract)</button>
-          <button class="tab-btn" data-pane="pane-server">2. 原生服务端 (server)</button>
-          <button class="tab-btn" data-pane="pane-android">3. KMP &amp; Android (Room + WorkManager)</button>
-          <button class="tab-btn" data-pane="pane-ios">4. iOS SwiftUI (XCFramework)</button>
-        </div>
-
-        <div id="pane-contract" class="code-pane active">
-          <div class="code-wrap">
-            <div class="code-bar"><span>contract/src/commonMain/kotlin/.../ProductApi.kt</span><button class="copy-btn" data-copy-target="code-contract">复制</button></div>
-            <pre id="code-contract">interface ProductApi {
-    @RpcMethod("v1.product.get")
-    @ReadOnly
-    suspend fun getProduct(id: String): ProductDto
-
-    @RpcMethod("v1.product.update")
-    @Idempotent
-    suspend fun updateProduct(id: String, name: String): ProductDto
-}</pre>
-          </div>
-        </div>
-
-        <div id="pane-server" class="code-pane">
-          <div class="code-wrap">
-            <div class="code-bar"><span>server/src/nativeMain/kotlin/.../Main.kt</span><button class="copy-btn" data-copy-target="code-server">复制</button></div>
-            <pre id="code-server">fun main(args: Array&lt;String&gt;) = kotandemApplication(args) {
-    install { installGeneratedModules() }
-    routes(authenticate = ::verifySession) { services -&gt;
-        bindProductApi { services[productKey] }
-    }
-}</pre>
-          </div>
-        </div>
-
-        <div id="pane-android" class="code-pane">
-          <div class="code-wrap">
-            <div class="code-bar"><span>android/src/main/kotlin/.../AppContainer.kt</span><button class="copy-btn" data-copy-target="code-android">复制</button></div>
-            <pre id="code-android">val localStore = RoomLocalStore(database)
-val productClient = ProductClient(
-    baseUrl = "https://api.example.com",
-    tokenProvider = { session.accessToken() },
-    store = localStore,
-)
-// 断网自动回退 Room 缓存；写入按幂等键持久化并交由 WorkManager 联网补发
-val item = productClient.cachedProduct(account = "alice", id = "sku-1", policy = FetchPolicy.NETWORK_FIRST)</pre>
-          </div>
-        </div>
-
-        <div id="pane-ios" class="code-pane">
-          <div class="code-wrap">
-            <div class="code-bar"><span>ios/Sources/GreetingViewModel.swift</span><button class="copy-btn" data-copy-target="code-ios">复制</button></div>
-            <pre id="code-ios">import MyShopClient
-
-@MainActor
-final class GreetingViewModel: ObservableObject {
-    @Published var status = "Ready"
-    private let client = GreetingClient(baseUrl: "http://127.0.0.1:8080", tokenProvider: { nil })
-
-    func load() async {
-        status = (try? await client.hello(name: "iOS")) ?? "Offline"
-    }
-}</pre>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="section-header">
-        <div>
-          <h2 class="section-title">30 秒全栈起步</h2>
-          <p class="section-sub">一条命令创建后端 + 契约 + KMP 离线共享库 + Android App + iOS SwiftUI 壳。</p>
-        </div>
-        <a class="btn btn-sm" href="initializer/">可视化配置向导 →</a>
-      </div>
-      <div class="code-wrap">
-        <div class="code-bar"><span>Shell · KoTandem CLI</span><button class="copy-btn" data-copy-target="code-quickstart">复制</button></div>
-        <pre id="code-quickstart"># 1. 一次性初始化全栈后端 + Android/iOS 移动端工程
-./kotandem init ../my-shop --package dev.example.shop --preset fullstack
-cd ../my-shop
-
-# 2. 一条命令生成完整业务切片（契约 + Service/Entity/Repository/SQL + KMP 离线客户端 + 测试）
-../KoTandem/kotandem generate feature product --full
-
-# 3. 分别构建原生服务端、Android 调试 APK 与 iOS XCFramework
-./build.sh
-./build.sh android
-./build.sh xcframework</pre>
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="section-header">
-        <div>
-          <h2 class="section-title">核心能力一览</h2>
-          <p class="section-sub">围绕强类型契约、无 JVM 运行时与离线优先多端体验打造。</p>
-        </div>
-      </div>
-      <div class="grid-3">
-        <article class="card feature-card">
-          <div class="feature-icon">⚡</div>
-          <h3>无 JVM 原生后端</h3>
-          <p>基于 Kotlin/Native 与 Ktor CIO，直接编译为独立可执行文件；内置编译期静态装配、配置与连接池热重载、健康探针与优雅停机。</p>
-        </article>
-        <article class="card feature-card">
-          <div class="feature-icon">🔗</div>
-          <h3>双端共享契约与兼容门禁</h3>
-          <p>支持 `@RpcMethod`、`@Get`/`@Post` + `@Group`、参数校验、业务错误与 OpenAPI 3.1 / TypeScript / Swift SDK 导出，并自动校验契约破坏性变更。</p>
-        </article>
-        <article class="card feature-card">
-          <div class="feature-icon">🗄️</div>
-          <h3>三库持久化与原生 Redis</h3>
-          <p>PostgreSQL（异步 `libpq`、流式查询、COPY、LISTEN/NOTIFY、Outbox/Inbox）、SQLite、MySQL 共享类型化仓储，搭配原生 Redis 缓存与跨实例失效。</p>
-        </article>
-        <article class="card feature-card">
-          <div class="feature-icon">📱</div>
-          <h3>离线优先与移动后台同步</h3>
-          <p>`OfflineRepository` + 有序幂等写队列 + 批量化 `RoomLocalStore` + Refresh Token 单飞轮换 + WorkManager 启动恢复与前台礼让，以及浏览器/Keychain 适配。</p>
-        </article>
-        <article class="card feature-card">
-          <div class="feature-icon">🛠️</div>
-          <h3>全栈 CLI 与在线调试台</h3>
-          <p>`kotandem init --preset fullstack` 与 `generate feature --full` 贯通后端和移动端；内置在线契约浏览器、RPC/WebSocket 调试台与日志诊断视图。</p>
-        </article>
-        <article class="card feature-card">
-          <div class="feature-icon">📡</div>
-          <h3>可观测性与默认拒绝安全</h3>
-          <p>结构化 JSON 日志、Prometheus + OTLP/HTTP 增量批导出、文件审计与严格脱敏：任何日志与错误都不会泄露令牌、密码或 SQL 参数。</p>
-        </article>
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="section-header">
-        <div>
-          <h2 class="section-title">总体架构预览</h2>
-          <p class="section-sub">点击进入交互式图册，浏览 8 页目标架构图 + 6 页工程分层与构建规范图。</p>
-        </div>
-        <a class="btn btn-sm" href="architecture/">查看全部 14 页矢量图 →</a>
-      </div>
-      <div class="arch-preview">
-        <a href="architecture/">
-          <img src="assets/diagrams/architecture/01-architecture.svg" alt="KoTandem 总体架构图" />
-        </a>
-      </div>
-    </section>
   </main>
 
   <footer class="footer">
-    KoTandem · Native Backend. Shared Kotlin. No JVM. ·
-    <a href="docs/">文档中心</a> ·
-    <a href="debugger/">在线调试台</a> ·
-    <a href="initializer/">初始化向导</a> ·
-    <a href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">GitHub</a>
+    <div class="footer-inner">
+      <span>KoTandem · Native Backend. Shared Kotlin. No JVM.</span>
+      <div class="footer-links">
+        <a href="docs/?doc=tutorials/01-quickstart.md">教程</a>
+        <a href="debugger/">调试台</a>
+        <a href="initializer/">向导</a>
+        <a href="architecture/">架构图册</a>
+        <a href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
   </footer>
 
   <script src="assets/common.js"></script>
-  <script>
-    document.querySelectorAll("#codeTabs .tab-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll("#codeTabs .tab-btn").forEach((b) => b.classList.remove("active"));
-        document.querySelectorAll(".code-pane").forEach((p) => p.classList.remove("active"));
-        btn.classList.add("active");
-        document.getElementById(btn.getAttribute("data-pane")).classList.add("active");
-      });
-    });
-  </script>
 </body>
 </html>

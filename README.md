@@ -1,12 +1,14 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="KoTandem — Native Backend. Shared Kotlin. No JVM." width="100%" />
+  <img src="docs/assets/hero.jpg" alt="KoTandem — Native Backend. Shared Kotlin. No JVM." width="88%" />
 </p>
+
+<h1 align="center">KoTandem</h1>
 
 <p align="center">
   <a href="https://github.com/kairowan/KoTandem/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kairowan/KoTandem/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
-  <a href="https://kairowan.github.io/KoTandem/"><img src="https://img.shields.io/badge/Docs-Tutorial%20Portal-0ea5e9?style=flat-square&logo=githubpages&logoColor=white" alt="Docs Portal" /></a>
-  <a href="https://kairowan.github.io/KoTandem/debugger/"><img src="https://img.shields.io/badge/Playground-Online%20Debugger-14b8a6?style=flat-square" alt="Online Debugger" /></a>
-  <a href="https://kairowan.github.io/KoTandem/initializer/"><img src="https://img.shields.io/badge/Wizard-Project%20Initializer-8b5cf6?style=flat-square" alt="Project Initializer" /></a>
+  <a href="https://kairowan.github.io/KoTandem/"><img src="https://img.shields.io/badge/Docs-Tutorial%20Portal-0d9488?style=flat-square&logo=githubpages&logoColor=white" alt="Docs Portal" /></a>
+  <a href="https://kairowan.github.io/KoTandem/debugger/"><img src="https://img.shields.io/badge/Playground-Online%20Debugger-4f46e5?style=flat-square" alt="Online Debugger" /></a>
+  <a href="https://kairowan.github.io/KoTandem/initializer/"><img src="https://img.shields.io/badge/Wizard-Project%20Initializer-6366f1?style=flat-square" alt="Project Initializer" /></a>
   <img src="https://img.shields.io/badge/Kotlin-2.4.10-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.4.10" />
   <img src="https://img.shields.io/badge/Runtime-Kotlin%2FNative%20(Zero%20JVM)-0f766e?style=flat-square" alt="Zero JVM Backend" />
 </p>

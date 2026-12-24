@@ -10,7 +10,7 @@
     .preset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
     .preset-card {
       border: 1px solid var(--border);
-      background: var(--bg-elevated);
+      background: var(--bg-subtle);
       border-radius: 10px;
       padding: 10px 12px;
       cursor: pointer;
@@ -18,8 +18,8 @@
       color: var(--text);
     }
     .preset-card.active {
-      border-color: var(--sky);
-      background: color-mix(in srgb, var(--sky) 14%, var(--bg-elevated));
+      border-color: var(--brand);
+      background: var(--brand-soft);
     }
     .preset-card strong { display: block; color: var(--text-strong); font-size: 14px; }
     .preset-card span { font-size: 12px; color: var(--text-muted); }
@@ -29,8 +29,9 @@
     .check-item { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
     .check-item input { width: auto; }
     .tree-box {
-      background: var(--bg-code);
-      color: #cbd5e1;
+      background: var(--code-bg);
+      color: var(--code-text);
+      border: 1px solid var(--code-border);
       border-radius: 10px;
       padding: 14px 16px;
       font-family: var(--font-mono);
@@ -45,23 +46,8 @@
     }
   </style>
 </head>
-<body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="../"><span class="brand-mark">K</span> KoTandem</a>
-      <nav class="nav-links">
-        <a href="../">首页</a>
-        <a href="../docs/">教程与文档</a>
-        <a href="../debugger/">在线调试台</a>
-        <a class="active" href="./">初始化向导</a>
-        <a href="../architecture/">架构图册</a>
-      </nav>
-      <div class="nav-actions">
-        <button id="themeToggleBtn" class="icon-btn" type="button">☀️ 亮色</button>
-        <a class="icon-btn" href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">GitHub ↗</a>
-      </div>
-    </div>
-  </header>
+<body data-base=".." data-nav="initializer">
+  <div id="siteHeader"></div>
 
   <main class="container-wide">
     <div class="section-header">

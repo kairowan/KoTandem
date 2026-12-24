@@ -99,8 +99,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y postgresql-16 postgresql-client-16 libpq5 openssl
           echo "KOTANDEM_PG_BIN=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
-          ./build.sh one backend linuxX64
-          ./gradlew -PkoTarget=jvm -PkoAndroid=true :android-client:assembleDebugAndroidTest
+          # Reclaim this job's Native toolchain before the emulator reserves its userdata partition.
+          native=$(mktemp -d "$RUNNER_TEMP/konan.XXXXXXXX")
+          trap 'rm -rf -- "$native"' EXIT
+          KONAN_DATA_DIR="$native" ./gradlew --no-daemon -PkoTarget=linuxX64 -Pkonan.data.dir="$native" :backend:linkDebugExecutableLinuxX64
+      - name: Assemble test APKs before booting the emulator
+        run: |
+          ./gradlew -PkoTarget=jvm -PkoAndroid=true :android-client:assembleDebugAndroidTest :kotandem-offline-room:assembleDebugAndroidTest
+          df -h "$HOME"
       - name: Enable KVM
         run: sudo chmod a+rw /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
@@ -108,7 +114,6 @@ jobs:
           api-level: 35
           arch: x86_64
           emulator-port: 5554
-          disk-size: 2048M
           script: |
             ./gradlew -PkoTarget=jvm -PkoAndroid=true :kotandem-offline-room:connectedDebugAndroidTest
             python3 tools/test_android_profiles.py linuxX64 emulator-5554

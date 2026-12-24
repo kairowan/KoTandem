@@ -52,93 +52,93 @@
   <main class="container-wide">
     <div class="section-header">
       <div>
-        <h1 class="section-title">KoTandem 全栈项目初始化向导</h1>
-        <p class="section-sub">与 <code>kotandem-cli</code> 的 <code>ProjectSpec</code> 规格一一对应：勾选后端、KMP 共享层与 Android/iOS 移动壳，实时预览目录结构并复制命令。</p>
+        <h1 class="section-title" data-i18n="heading">KoTandem 全栈项目初始化向导</h1>
+        <p class="section-sub" data-i18n-html="sub">与 <code>kotandem-cli</code> 的 <code>ProjectSpec</code> 规格一一对应：勾选后端、KMP 共享层与 Android/iOS 移动壳，实时预览目录结构并复制命令。</p>
       </div>
-      <a class="btn btn-sm" href="../docs/?doc=kotandem-cli/README.md">查看 CLI 完整手册 →</a>
+      <a class="btn btn-sm" data-lang-href="../docs/?doc=kotandem-cli/README.md" href="../docs/?doc=kotandem-cli/README.md" data-i18n="cliManual">查看 CLI 完整手册 →</a>
     </div>
 
     <div class="wiz-grid">
       <section class="card">
-        <label style="display:block;font-size:12.5px;font-weight:600;color:var(--text-muted);margin-bottom:8px">1. 选择工程预设</label>
+        <label style="display:block;font-size:12.5px;font-weight:600;color:var(--text-muted);margin-bottom:8px" data-i18n="lblPreset">1. 选择工程预设</label>
         <div class="preset-grid" id="presetGrid">
           <button class="preset-card active" data-preset="fullstack" type="button">
             <strong>🚀 fullstack</strong>
-            <span>后端 + KMP 离线 + Android + iOS</span>
+            <span data-i18n="presetFullstack">后端 + KMP 离线 + Android + iOS</span>
           </button>
           <button class="preset-card" data-preset="kmp-mobile" type="button">
             <strong>📱 kmp-mobile</strong>
-            <span>SQLite 后端 + KMP 离线共享库</span>
+            <span data-i18n="presetKmp">SQLite 后端 + KMP 离线共享库</span>
           </button>
           <button class="preset-card" data-preset="backend" type="button">
             <strong>🗄️ backend</strong>
-            <span>原生后端 + 数据库适配器</span>
+            <span data-i18n="presetBackend">原生后端 + 数据库适配器</span>
           </button>
           <button class="preset-card" data-preset="minimal" type="button">
             <strong>⚡ minimal</strong>
-            <span>最简三模块 Native 演示</span>
+            <span data-i18n="presetMinimal">最简三模块 Native 演示</span>
           </button>
         </div>
 
         <div class="field">
-          <label for="projectName">2. 项目目录名（小写字母、数字、连字符）</label>
+          <label for="projectName" data-i18n="lblProject">2. 项目目录名（小写字母、数字、连字符）</label>
           <input id="projectName" type="text" value="my-shop" />
         </div>
         <div class="field">
-          <label for="packageName">3. 应用基础包名</label>
+          <label for="packageName" data-i18n="lblPackage">3. 应用基础包名</label>
           <input id="packageName" type="text" value="dev.example.shop" />
         </div>
         <div class="field">
-          <label for="clientKind">4. 客户端构建形态</label>
+          <label for="clientKind" data-i18n="lblClient">4. 客户端构建形态</label>
           <select id="clientKind">
-            <option value="kmp-shared">kmp-shared（JVM + Native + iOS + XCFramework）</option>
-            <option value="native-cli">native-cli（原生命令行客户端）</option>
+            <option value="kmp-shared" data-i18n="optClientKmp">kmp-shared（JVM + Native + iOS + XCFramework）</option>
+            <option value="native-cli" data-i18n="optClientCli">native-cli（原生命令行客户端）</option>
           </select>
         </div>
         <div class="field">
-          <label for="dbKind">5. 后端数据库适配器</label>
+          <label for="dbKind" data-i18n="lblDb">5. 后端数据库适配器</label>
           <select id="dbKind">
-            <option value="sqlite">sqlite（零部署嵌入式，适合快速起步）</option>
-            <option value="postgres">postgres（生产推荐：异步 libpq + 通知 + Outbox）</option>
-            <option value="mysql">mysql（MySQL / MariaDB）</option>
-            <option value="none">none（纯内存演示）</option>
+            <option value="sqlite" data-i18n="optDbSqlite">sqlite（零部署嵌入式，适合快速起步）</option>
+            <option value="postgres" data-i18n="optDbPg">postgres（生产推荐：异步 libpq + 通知 + Outbox）</option>
+            <option value="mysql" data-i18n="optDbMysql">mysql（MySQL / MariaDB）</option>
+            <option value="none" data-i18n="optDbNone">none（纯内存演示）</option>
           </select>
         </div>
 
         <div class="check-row">
-          <label class="check-item"><input id="optOffline" type="checkbox" checked /> 启用离线缓存与写队列 (<code>--offline</code>)</label>
-          <label class="check-item"><input id="optAndroid" type="checkbox" checked /> 生成 Android App 宿主模块 (<code>--android-app</code>)</label>
-          <label class="check-item"><input id="optIos" type="checkbox" checked /> 生成 iOS SwiftUI 壳源码 (<code>--ios-app</code>)</label>
+          <label class="check-item"><input id="optOffline" type="checkbox" checked /> <span data-i18n-html="chkOffline">启用离线缓存与写队列 (<code>--offline</code>)</span></label>
+          <label class="check-item"><input id="optAndroid" type="checkbox" checked /> <span data-i18n-html="chkAndroid">生成 Android App 宿主模块 (<code>--android-app</code>)</span></label>
+          <label class="check-item"><input id="optIos" type="checkbox" checked /> <span data-i18n-html="chkIos">生成 iOS SwiftUI 壳源码 (<code>--ios-app</code>)</span></label>
         </div>
 
         <div class="field">
-          <label for="sdkMode">6. SDK 依赖消费模式</label>
+          <label for="sdkMode" data-i18n="lblSdk">6. SDK 依赖消费模式</label>
           <select id="sdkMode">
-            <option value="local">local（复合构建，直接引用本地 KoTandem 仓库）</option>
-            <option value="maven">maven（基于 kotandem-bom 与 Maven 仓库）</option>
+            <option value="local" data-i18n="optSdkLocal">local（复合构建，直接引用本地 KoTandem 仓库）</option>
+            <option value="maven" data-i18n="optSdkMaven">maven（基于 kotandem-bom 与 Maven 仓库）</option>
           </select>
         </div>
         <div class="field">
-          <label for="firstFeature">7. 可选：初始化后顺手生成首个全栈业务切片</label>
-          <input id="firstFeature" type="text" value="product" placeholder="留空则跳过，例如 product / order" />
+          <label for="firstFeature" data-i18n="lblFeat">7. 可选：初始化后顺手生成首个全栈业务切片</label>
+          <input id="firstFeature" type="text" value="product" data-i18n-placeholder="phFeat" placeholder="留空则跳过，例如 product / order" />
         </div>
       </section>
 
       <section style="display:flex;flex-direction:column;gap:16px">
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px;flex-wrap:wrap">
-            <h2 style="margin:0;font-size:17px;color:var(--text-strong)">生成命令（直接粘贴到 KoTandem 仓库根目录运行）</h2>
+            <h2 style="margin:0;font-size:17px;color:var(--text-strong)" data-i18n="cmdHeading">生成命令（直接粘贴到 KoTandem 仓库根目录运行）</h2>
             <span id="layoutBadge" class="badge badge-teal"></span>
           </div>
           <div class="code-wrap">
-            <div class="code-bar"><span>Shell</span><button class="copy-btn" data-copy-target="cmdOutput" type="button">复制全部命令</button></div>
+            <div class="code-bar"><span>Shell</span><button class="copy-btn" data-copy-target="cmdOutput" type="button" data-i18n="copyAll">复制全部命令</button></div>
             <pre id="cmdOutput"></pre>
           </div>
         </div>
 
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-            <h2 style="margin:0;font-size:17px;color:var(--text-strong)">将自动生成的文件清单预览</h2>
+            <h2 style="margin:0;font-size:17px;color:var(--text-strong)" data-i18n="treeHeading">将自动生成的文件清单预览</h2>
             <span id="fileCountBadge" class="badge badge-violet"></span>
           </div>
           <div id="treeOutput" class="tree-box"></div>
@@ -148,11 +148,94 @@
   </main>
 
   <footer class="footer">
-    KoTandem 初始化向导 · 与 <code>kotandem-cli</code> v0.1.0-SNAPSHOT 保持规格同步
+    <span data-i18n-html="footerText">KoTandem 初始化向导 · 与 <code>kotandem-cli</code> v0.1.0-SNAPSHOT 保持规格同步</span>
   </footer>
 
   <script src="../assets/common.js"></script>
   <script>
+    const INIT_I18N = {
+      zh: {
+        _pageTitle: "全栈项目初始化向导 · KoTandem",
+        heading: "KoTandem 全栈项目初始化向导",
+        sub: "与 <code>kotandem-cli</code> 的 <code>ProjectSpec</code> 规格一一对应：勾选后端、KMP 共享层与 Android/iOS 移动壳，实时预览目录结构并复制命令。",
+        cliManual: "查看 CLI 完整手册 →",
+        lblPreset: "1. 选择工程预设",
+        presetFullstack: "后端 + KMP 离线 + Android + iOS",
+        presetKmp: "SQLite 后端 + KMP 离线共享库",
+        presetBackend: "原生后端 + 数据库适配器",
+        presetMinimal: "最简三模块 Native 演示",
+        lblProject: "2. 项目目录名（小写字母、数字、连字符）",
+        lblPackage: "3. 应用基础包名",
+        lblClient: "4. 客户端构建形态",
+        optClientKmp: "kmp-shared（JVM + Native + iOS + XCFramework）",
+        optClientCli: "native-cli（原生命令行客户端）",
+        lblDb: "5. 后端数据库适配器",
+        optDbSqlite: "sqlite（零部署嵌入式，适合快速起步）",
+        optDbPg: "postgres（生产推荐：异步 libpq + 通知 + Outbox）",
+        optDbMysql: "mysql（MySQL / MariaDB）",
+        optDbNone: "none（纯内存演示）",
+        chkOffline: "启用离线缓存与写队列 (<code>--offline</code>)",
+        chkAndroid: "生成 Android App 宿主模块 (<code>--android-app</code>)",
+        chkIos: "生成 iOS SwiftUI 壳源码 (<code>--ios-app</code>)",
+        lblSdk: "6. SDK 依赖消费模式",
+        optSdkLocal: "local（复合构建，直接引用本地 KoTandem 仓库）",
+        optSdkMaven: "maven（基于 kotandem-bom 与 Maven 仓库）",
+        lblFeat: "7. 可选：初始化后顺手生成首个全栈业务切片",
+        phFeat: "留空则跳过，例如 product / order",
+        cmdHeading: "生成命令（直接粘贴到 KoTandem 仓库根目录运行）",
+        copyAll: "复制全部命令",
+        treeHeading: "将自动生成的文件清单预览",
+        footerText: "KoTandem 初始化向导 · 与 <code>kotandem-cli</code> v0.1.0-SNAPSHOT 保持规格同步",
+        cmdStep1: "# 1. 创建独立工程",
+        cmdStep2: (f) => `# 2. 生成全栈业务切片 '${f}'`,
+        cmdStep3: "# 3. 构建与验证",
+        layoutModular: "分模块布局 (modular)",
+        layoutMinimal: "经典单根布局 (minimal)",
+        fileCount: (n) => `${n} 个源码/配置文件`,
+      },
+      en: {
+        _pageTitle: "Full-Stack Project Initializer · KoTandem",
+        heading: "KoTandem Full-Stack Project Initializer",
+        sub: "Backed directly by <code>kotandem-cli</code> <code>ProjectSpec</code>: pick backend, KMP shared layer, and Android/iOS shells with live file-tree preview.",
+        cliManual: "Read CLI Handbook →",
+        lblPreset: "1. Choose Project Preset",
+        presetFullstack: "Backend + KMP Offline + Android + iOS",
+        presetKmp: "SQLite Backend + KMP Offline Shared Lib",
+        presetBackend: "Native Backend + Database Adapter",
+        presetMinimal: "Minimal 3-Module Native Demo",
+        lblProject: "2. Project Directory (lowercase, digits, hyphen)",
+        lblPackage: "3. Base Package Name",
+        lblClient: "4. Client Target Form",
+        optClientKmp: "kmp-shared (JVM + Native + iOS + XCFramework)",
+        optClientCli: "native-cli (Native CLI Client)",
+        lblDb: "5. Backend Database Adapter",
+        optDbSqlite: "sqlite (Zero-setup embedded, fast start)",
+        optDbPg: "postgres (Production: async libpq + NOTIFY + Outbox)",
+        optDbMysql: "mysql (MySQL / MariaDB)",
+        optDbNone: "none (In-memory demo)",
+        chkOffline: "Enable offline cache & write queue (<code>--offline</code>)",
+        chkAndroid: "Generate Android App host module (<code>--android-app</code>)",
+        chkIos: "Generate iOS SwiftUI shell sources (<code>--ios-app</code>)",
+        lblSdk: "6. SDK Dependency Mode",
+        optSdkLocal: "local (Composite build referencing local KoTandem repo)",
+        optSdkMaven: "maven (Via kotandem-bom & Maven repository)",
+        lblFeat: "7. Optional: Generate your first vertical feature slice",
+        phFeat: "Leave blank to skip, e.g. product / order",
+        cmdHeading: "Generated Commands (run from KoTandem repo root)",
+        copyAll: "Copy All Commands",
+        treeHeading: "Preview of Generated Files",
+        footerText: "KoTandem Initializer · Synced with <code>kotandem-cli</code> v0.1.0-SNAPSHOT",
+        cmdStep1: "# 1. Scaffold standalone workspace",
+        cmdStep2: (f) => `# 2. Generate full-stack feature slice '${f}'`,
+        cmdStep3: "# 3. Build & verify",
+        layoutModular: "Modular layout",
+        layoutMinimal: "Classic minimal layout",
+        fileCount: (n) => `${n} source & config files`,
+      },
+    };
+
+    function ui() { return INIT_I18N[window.KoTandemSite.getLang()] || INIT_I18N.zh; }
+
     const PRESETS = {
       minimal:      { client: "native-cli", db: "none",   offline: false, android: false, ios: false },
       backend:      { client: "native-cli", db: "sqlite", offline: false, android: false, ios: false },
@@ -190,6 +273,7 @@
     }
 
     function render() {
+      const s = ui();
       const name = (document.getElementById("projectName").value.trim() || "my-app").replace(/[^a-z0-9-]/g, "");
       const pkg = (document.getElementById("packageName").value.trim() || "dev.example.app");
       const base = pkg.replace(/\./g, "/");
@@ -212,15 +296,15 @@
       if (sdkMode === "maven") initParts.push("--sdk-mode maven");
 
       const cmds = [
-        "# 1. 创建独立工程",
+        s.cmdStep1,
         initParts.join(" "),
         `cd ../${name}`,
       ];
       if (feat) {
-        cmds.push("", `# 2. 生成全栈业务切片 '${feat}'`);
+        cmds.push("", s.cmdStep2(feat));
         cmds.push(`../KoTandem/kotandem generate feature ${feat} --full`);
       }
-      cmds.push("", "# 3. 构建与验证");
+      cmds.push("", s.cmdStep3);
       cmds.push("./build.sh");
       if (android) cmds.push("./build.sh android");
       if (client === "kmp-shared") cmds.push("./build.sh xcframework");
@@ -228,7 +312,7 @@
       document.getElementById("cmdOutput").textContent = cmds.join("\n");
 
       const modular = client !== "native-cli" || db !== "none" || offline || android || ios || sdkMode !== "local";
-      document.getElementById("layoutBadge").textContent = modular ? "分模块布局 (modular)" : "经典单根布局 (minimal)";
+      document.getElementById("layoutBadge").textContent = modular ? s.layoutModular : s.layoutMinimal;
 
       const files = [
         "settings.gradle.kts",
@@ -298,7 +382,7 @@
         }
       }
       files.sort();
-      document.getElementById("fileCountBadge").textContent = `${files.length} 个源码/配置文件`;
+      document.getElementById("fileCountBadge").textContent = s.fileCount(files.length);
       document.getElementById("treeOutput").textContent = files.join("\n");
     }
 
@@ -312,6 +396,12 @@
     }
 
     applyPreset("fullstack");
+    window.KoTandemSite.registerI18n(INIT_I18N, () => {
+      document.querySelectorAll("[data-lang-href]").forEach((a) => {
+        a.setAttribute("href", window.KoTandemSite.withLang(a.getAttribute("data-lang-href")));
+      });
+      render();
+    });
   </script>
 </body>
 </html>

@@ -57,29 +57,29 @@
   <main class="container-wide">
     <div class="section-header">
       <div>
-        <h1 class="section-title">KoTandem 在线调试台 &amp; 契约浏览器</h1>
-        <p class="section-sub">纯浏览器端运行，内置示例 <code>contract.json</code>，支持自定义导入契约、RPC/HTTP 联调、WebSocket/SSE 订阅调试与本地日志/离线队列诊断。</p>
+        <h1 class="section-title" data-i18n="heading">KoTandem 在线调试台 &amp; 契约浏览器</h1>
+        <p class="section-sub" data-i18n-html="sub">纯浏览器端运行，内置示例 <code>contract.json</code>，支持自定义导入契约、RPC/HTTP 联调、WebSocket/SSE 订阅调试与本地日志/离线队列诊断。</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <label class="btn btn-sm" style="cursor:pointer">
-          📂 导入 contract.json
+          <span data-i18n="btnImport">📂 导入 contract.json</span>
           <input id="contractFileInput" type="file" accept=".json" style="display:none" />
         </label>
-        <button id="resetContractBtn" class="btn btn-sm" type="button">恢复内置示例契约</button>
+        <button id="resetContractBtn" class="btn btn-sm" type="button" data-i18n="btnReset">恢复内置示例契约</button>
       </div>
     </div>
 
     <div class="tabs" id="mainTabs">
-      <button class="tab-btn active" data-panel="panel-rpc">1. 契约浏览器 &amp; RPC/HTTP 调试</button>
-      <button class="tab-btn" data-panel="panel-stream">2. WebSocket / SSE 实时订阅调试</button>
-      <button class="tab-btn" data-panel="panel-console">3. 日志与离线队列诊断台 (Dev Console)</button>
+      <button class="tab-btn active" data-panel="panel-rpc" data-i18n="tabRpc">1. 契约浏览器 &amp; RPC/HTTP 调试</button>
+      <button class="tab-btn" data-panel="panel-stream" data-i18n="tabStream">2. WebSocket / SSE 实时订阅调试</button>
+      <button class="tab-btn" data-panel="panel-console" data-i18n="tabConsole">3. 日志与离线队列诊断台 (Dev Console)</button>
     </div>
 
     <!-- Panel 1: Contract Explorer & RPC Debugger -->
     <section id="panel-rpc" class="panel active">
       <div class="dbg-layout">
         <aside class="card" style="padding:14px">
-          <input id="routeFilter" type="text" placeholder="筛选路由 / 方法 / API..." />
+          <input id="routeFilter" type="text" data-i18n-placeholder="phFilter" placeholder="筛选路由 / 方法 / API..." />
           <div id="contractSummary" style="font-size:12px;color:var(--text-muted);margin-top:8px"></div>
           <div id="routeList" class="route-list"></div>
         </aside>
@@ -88,7 +88,7 @@
           <div class="card">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
               <div>
-                <h2 id="selectedRouteTitle" style="margin:0;font-family:var(--font-mono);font-size:19px;color:var(--text-strong)">请选择一条路由</h2>
+                <h2 id="selectedRouteTitle" style="margin:0;font-family:var(--font-mono);font-size:19px;color:var(--text-strong)" data-i18n="selectPrompt">请选择一条路由</h2>
                 <div id="selectedRouteApi" style="font-size:13px;color:var(--text-muted);margin-top:4px"></div>
               </div>
               <div id="selectedRouteBadges" class="route-badges"></div>
@@ -97,43 +97,43 @@
           </div>
 
           <div class="card">
-            <h3 style="margin:0 0 12px;font-size:16px;color:var(--text-strong)">在线发送请求 / 生成调用代码</h3>
+            <h3 style="margin:0 0 12px;font-size:16px;color:var(--text-strong)" data-i18n="reqHeading">在线发送请求 / 生成调用代码</h3>
             <div class="form-row">
               <div class="field">
-                <label for="baseUrlInput">目标后端 Base URL（默认本机回环）</label>
+                <label for="baseUrlInput" data-i18n="lblBaseUrl">目标后端 Base URL（默认本机回环）</label>
                 <input id="baseUrlInput" type="url" value="http://127.0.0.1:8080" />
               </div>
               <div class="field">
-                <label for="tokenInput">Bearer Token（仅留在当前页面内存，不持久化）</label>
-                <input id="tokenInput" type="password" placeholder="匿名接口可留空" />
+                <label for="tokenInput" data-i18n="lblToken">Bearer Token（仅留在当前页面内存，不持久化）</label>
+                <input id="tokenInput" type="password" data-i18n-placeholder="phToken" placeholder="匿名接口可留空" />
               </div>
             </div>
             <div class="form-row">
               <div class="field">
-                <label for="idemInput">Idempotency-Key（@Idempotent 接口推荐填写）</label>
+                <label for="idemInput" data-i18n="lblIdem">Idempotency-Key（@Idempotent 接口推荐填写）</label>
                 <div style="display:flex;gap:8px">
-                  <input id="idemInput" type="text" placeholder="可选幂等键" />
-                  <button id="genIdemBtn" class="btn btn-sm" type="button" style="white-space:nowrap">随机生成</button>
+                  <input id="idemInput" type="text" data-i18n-placeholder="phIdem" placeholder="可选幂等键" />
+                  <button id="genIdemBtn" class="btn btn-sm" type="button" style="white-space:nowrap" data-i18n="btnGenIdem">随机生成</button>
                 </div>
               </div>
               <div class="field">
-                <label>实际请求端点</label>
+                <label data-i18n="lblEndpoint">实际请求端点</label>
                 <input id="resolvedEndpoint" type="text" readonly />
               </div>
             </div>
             <div class="field" style="margin-bottom:12px">
-              <label for="payloadInput">请求 JSON 载荷</label>
+              <label for="payloadInput" data-i18n="lblPayload">请求 JSON 载荷</label>
               <textarea id="payloadInput" class="mono" rows="6">{}</textarea>
             </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-              <button id="sendRpcBtn" class="btn btn-primary" type="button">▶ 发送实时请求</button>
-              <button id="copyCurlBtn" class="btn btn-sm" type="button">复制 curl 命令</button>
-              <button id="copyKotlinBtn" class="btn btn-sm" type="button">复制 Kotlin 调用</button>
+              <button id="sendRpcBtn" class="btn btn-primary" type="button" data-i18n="btnSend">▶ 发送实时请求</button>
+              <button id="copyCurlBtn" class="btn btn-sm" type="button" data-i18n="btnCurl">复制 curl 命令</button>
+              <button id="copyKotlinBtn" class="btn btn-sm" type="button" data-i18n="btnKotlin">复制 Kotlin 调用</button>
               <span id="rpcStatusText" style="font-size:13px;color:var(--text-muted)"></span>
             </div>
             <div class="code-wrap" style="margin-top:14px">
-              <div class="code-bar"><span id="responseMeta">响应输出</span><button class="copy-btn" data-copy-target="responseBody" type="button">复制</button></div>
-              <pre id="responseBody">点击「发送实时请求」测试你的本地或远端 KoTandem 服务端，或复制下方自动生成的 curl 命令在终端运行。</pre>
+              <div class="code-bar"><span id="responseMeta" data-i18n="respMeta">响应输出</span><button class="copy-btn" data-copy-target="responseBody" type="button" data-i18n="btnCopy">复制</button></div>
+              <pre id="responseBody" data-i18n="respInitial">点击「发送实时请求」测试你的本地或远端 KoTandem 服务端，或复制下方自动生成的 curl 命令在终端运行。</pre>
             </div>
           </div>
         </div>
@@ -143,32 +143,32 @@
     <!-- Panel 2: WebSocket / SSE Debugger -->
     <section id="panel-stream" class="panel">
       <div class="card">
-        <h2 style="margin:0 0 12px;font-size:18px;color:var(--text-strong)">WebSocket (`/sync/*`) &amp; SSE (`/events/*`) 实时订阅调试</h2>
+        <h2 style="margin:0 0 12px;font-size:18px;color:var(--text-strong)" data-i18n="streamHeading">WebSocket (`/sync/*`) &amp; SSE (`/events/*`) 实时订阅调试</h2>
         <div class="form-row">
           <div class="field">
-            <label for="streamMode">协议类型</label>
+            <label for="streamMode" data-i18n="lblStreamMode">协议类型</label>
             <select id="streamMode">
-              <option value="ws">WebSocket 增量订阅 (/sync/&lt;route&gt;)</option>
+              <option value="ws" data-i18n="optWs">WebSocket 增量订阅 (/sync/&lt;route&gt;)</option>
               <option value="sse">Server-Sent Events (/events/&lt;route&gt;)</option>
             </select>
           </div>
           <div class="field">
-            <label for="streamUrl">连接地址</label>
+            <label for="streamUrl" data-i18n="lblStreamUrl">连接地址</label>
             <input id="streamUrl" type="text" value="ws://127.0.0.1:8080/sync/v1.user.observe" />
           </div>
         </div>
         <div class="field" style="margin-bottom:12px">
-          <label for="wsHandshakeInput">WebSocket 首帧 JSON（含 token、input、cursor，遵循 KoTandem 协议，不把令牌放入 URL）</label>
+          <label for="wsHandshakeInput" data-i18n="lblHandshake">WebSocket 首帧 JSON（含 token、input、cursor，遵循 KoTandem 协议，不把令牌放入 URL）</label>
           <textarea id="wsHandshakeInput" class="mono" rows="4">{"token":"","input":{"id":"10001"},"cursor":null}</textarea>
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;align-items:center">
-          <button id="connectStreamBtn" class="btn btn-primary" type="button">⚡ 建立连接</button>
-          <button id="sendAckBtn" class="btn btn-sm" type="button" disabled>发送 ACK 帧</button>
-          <button id="disconnectStreamBtn" class="btn btn-sm" type="button" disabled>断开连接</button>
-          <button id="clearStreamBtn" class="btn btn-sm" type="button">清空日志</button>
-          <span id="streamStateBadge" class="badge">未连接</span>
+          <button id="connectStreamBtn" class="btn btn-primary" type="button" data-i18n="btnConnect">⚡ 建立连接</button>
+          <button id="sendAckBtn" class="btn btn-sm" type="button" disabled data-i18n="btnAck">发送 ACK 帧</button>
+          <button id="disconnectStreamBtn" class="btn btn-sm" type="button" disabled data-i18n="btnDisconnect">断开连接</button>
+          <button id="clearStreamBtn" class="btn btn-sm" type="button" data-i18n="btnClear">清空日志</button>
+          <span id="streamStateBadge" class="badge" data-i18n="stateIdle">未连接</span>
         </div>
-        <div id="streamLog" class="stream-log">等待连接...</div>
+        <div id="streamLog" class="stream-log" data-i18n="streamWait">等待连接...</div>
       </div>
     </section>
 
@@ -177,48 +177,191 @@
       <div class="card" style="margin-bottom:16px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
           <div>
-            <h2 style="margin:0;font-size:18px;color:var(--text-strong)">本地日志与离线队列诊断台（Dev Console 浏览器版）</h2>
-            <p style="margin:4px 0 0;font-size:13px;color:var(--text-muted)">100% 本地浏览器解析，不上传任何文件。与 <code>python3 tools/dev_console.py</code> 采用相同的白名单计数口径，不展示载荷与令牌。</p>
+            <h2 style="margin:0;font-size:18px;color:var(--text-strong)" data-i18n="diagHeading">本地日志与离线队列诊断台（Dev Console 浏览器版）</h2>
+            <p style="margin:4px 0 0;font-size:13px;color:var(--text-muted)" data-i18n-html="diagSub">100% 本地浏览器解析，不上传任何文件。与 <code>python3 tools/dev_console.py</code> 采用相同的白名单计数口径，不展示载荷与令牌。</p>
           </div>
-          <button id="loadSampleDiagBtn" class="btn btn-primary btn-sm" type="button">✨ 加载示例诊断数据</button>
+          <button id="loadSampleDiagBtn" class="btn btn-primary btn-sm" type="button" data-i18n="btnSampleDiag">✨ 加载示例诊断数据</button>
         </div>
         <div class="grid-2">
           <div class="field">
-            <label for="eventsLogInput">粘贴服务端 JSON Lines 日志（如 <code>events.jsonl</code>）或选择文件</label>
+            <label for="eventsLogInput" data-i18n-html="lblEventsLog">粘贴服务端 JSON Lines 日志（如 <code>events.jsonl</code>）</label>
             <textarea id="eventsLogInput" class="mono" rows="6" placeholder='{"event":"rpc.completed","procedure":"v1.user.get","status":200,"duration_ms":3,"rpc_total":12}'></textarea>
           </div>
           <div class="field">
-            <label for="offlineJsonInput">粘贴离线存储 JSON（如 <code>profiles.json</code>）</label>
+            <label for="offlineJsonInput" data-i18n-html="lblOfflineJson">粘贴离线存储 JSON（如 <code>profiles.json</code>）</label>
             <textarea id="offlineJsonInput" class="mono" rows="6" placeholder='{"format":1,"entries":[{"namespace":"offline.queue:demo","key":"m1","text":"{\"state\":\"PENDING\"}"}]}'></textarea>
           </div>
         </div>
         <div style="margin-top:12px">
-          <button id="analyzeDiagBtn" class="btn btn-sm" type="button">🔍 立即分析</button>
+          <button id="analyzeDiagBtn" class="btn btn-sm" type="button" data-i18n="btnAnalyze">🔍 立即分析</button>
         </div>
       </div>
 
       <div id="diagKpis" class="kpi-grid"></div>
       <div class="grid-2">
         <div class="card">
-          <h3 style="margin:0 0 10px;font-size:16px;color:var(--text-strong)">最近 RPC 调用耗时</h3>
-          <div id="diagRpcTable" style="overflow-x:auto"><p style="color:var(--text-muted)">暂无日志数据</p></div>
+          <h3 style="margin:0 0 10px;font-size:16px;color:var(--text-strong)" data-i18n="diagRpcTitle">最近 RPC 调用耗时</h3>
+          <div id="diagRpcTable" style="overflow-x:auto"><p style="color:var(--text-muted)" data-i18n="diagNoLogs">暂无日志数据</p></div>
         </div>
         <div class="card">
-          <h3 style="margin:0 0 10px;font-size:16px;color:var(--text-strong)">离线队列与游标状态统计</h3>
-          <div id="diagOfflineTable" style="overflow-x:auto"><p style="color:var(--text-muted)">暂无离线文件数据</p></div>
+          <h3 style="margin:0 0 10px;font-size:16px;color:var(--text-strong)" data-i18n="diagOfflineTitle">离线队列与游标状态统计</h3>
+          <div id="diagOfflineTable" style="overflow-x:auto"><p style="color:var(--text-muted)" data-i18n="diagNoOffline">暂无离线文件数据</p></div>
         </div>
       </div>
     </section>
   </main>
 
   <footer class="footer">
-    KoTandem 在线调试台 · 所有请求均由浏览器直连目标服务，令牌与本地诊断文件绝不离开浏览器内存。
+    <span data-i18n="footerText">KoTandem 在线调试台 · 所有请求均由浏览器直连目标服务，令牌与本地诊断文件绝不离开浏览器内存。</span>
   </footer>
 
   <script src="../assets/common.js"></script>
   <script>
+    const DBG_I18N = {
+      zh: {
+        _pageTitle: "在线调试台 & 契约浏览器 · KoTandem",
+        heading: "KoTandem 在线调试台 & 契约浏览器",
+        sub: "纯浏览器端运行，内置示例 <code>contract.json</code>，支持自定义导入契约、RPC/HTTP 联调、WebSocket/SSE 订阅调试与本地日志/离线队列诊断。",
+        btnImport: "📂 导入 contract.json",
+        btnReset: "恢复内置示例契约",
+        tabRpc: "1. 契约浏览器 & RPC/HTTP 调试",
+        tabStream: "2. WebSocket / SSE 实时订阅调试",
+        tabConsole: "3. 日志与离线队列诊断台 (Dev Console)",
+        phFilter: "筛选路由 / 方法 / API...",
+        selectPrompt: "请选择一条路由",
+        reqHeading: "在线发送请求 / 生成调用代码",
+        lblBaseUrl: "目标后端 Base URL（默认本机回环）",
+        lblToken: "Bearer Token（仅留在当前页面内存，不持久化）",
+        phToken: "匿名接口可留空",
+        lblIdem: "Idempotency-Key（@Idempotent 接口推荐填写）",
+        phIdem: "可选幂等键",
+        btnGenIdem: "随机生成",
+        lblEndpoint: "实际请求端点",
+        lblPayload: "请求 JSON 载荷",
+        btnSend: "▶ 发送实时请求",
+        btnCurl: "复制 curl 命令",
+        btnKotlin: "复制 Kotlin 调用",
+        respMeta: "响应输出",
+        btnCopy: "复制",
+        respInitial: "点击「发送实时请求」测试你的本地或远端 KoTandem 服务端，或复制下方自动生成的 curl 命令在终端运行。",
+        streamHeading: "WebSocket (`/sync/*`) & SSE (`/events/*`) 实时订阅调试",
+        lblStreamMode: "协议类型",
+        optWs: "WebSocket 增量订阅 (/sync/<route>)",
+        lblStreamUrl: "连接地址",
+        lblHandshake: "WebSocket 首帧 JSON（含 token、input、cursor，遵循 KoTandem 协议，不把令牌放入 URL）",
+        btnConnect: "⚡ 建立连接",
+        btnAck: "发送 ACK 帧",
+        btnDisconnect: "断开连接",
+        btnClear: "清空日志",
+        stateIdle: "未连接",
+        streamWait: "等待连接...",
+        diagHeading: "本地日志与离线队列诊断台（Dev Console 浏览器版）",
+        diagSub: "100% 本地浏览器解析，不上传任何文件。与 <code>python3 tools/dev_console.py</code> 采用相同的白名单计数口径，不展示载荷与令牌。",
+        btnSampleDiag: "✨ 加载示例诊断数据",
+        lblEventsLog: "粘贴服务端 JSON Lines 日志（如 <code>events.jsonl</code>）",
+        lblOfflineJson: "粘贴离线存储 JSON（如 <code>profiles.json</code>）",
+        btnAnalyze: "🔍 立即分析",
+        diagRpcTitle: "最近 RPC 调用耗时",
+        diagNoLogs: "暂无日志数据",
+        diagOfflineTitle: "离线队列与游标状态统计",
+        diagNoOffline: "暂无离线文件数据",
+        footerText: "KoTandem 在线调试台 · 所有请求均由浏览器直连目标服务，令牌与本地诊断文件绝不离开浏览器内存。",
+        defaultSource: "内置示例 samples/user-contract/contract.json",
+        summary: (src, apis, routes) => `${src} · ${apis} 个 API · ${routes} 条路由`,
+        noMatch: "无匹配路由",
+        bStream: "流式订阅",
+        bAnon: "匿名可访问",
+        bAuth: "需要 Bearer Token",
+        bReadOnly: "只读",
+        bIdem: "幂等 (@Idempotent)",
+        bRoles: (r) => `角色: ${r}`,
+        thParam: "参数名",
+        thType: "类型",
+        thConstraint: "校验约束",
+        noParams: "无请求参数。",
+        groups: ["请求指标", "订阅指标", "缓存指标", "数据库指标"],
+        thProc: "过程",
+        thStatus: "状态",
+        thDur: "耗时 (ms)",
+        thState: "状态",
+        thCount: "数量",
+        cursorLabel: "订阅游标",
+      },
+      en: {
+        _pageTitle: "Online Debugger & Contract Explorer · KoTandem",
+        heading: "KoTandem Online Debugger & Contract Explorer",
+        sub: "100% browser-local with built-in sample <code>contract.json</code>. Import custom contracts, test RPC/HTTP & WebSocket/SSE streams, and analyze logs or offline queues.",
+        btnImport: "📂 Import contract.json",
+        btnReset: "Reset Sample Contract",
+        tabRpc: "1. Contract Explorer & RPC/HTTP",
+        tabStream: "2. WebSocket / SSE Stream Debugger",
+        tabConsole: "3. Log & Offline Queue Dev Console",
+        phFilter: "Filter routes / methods / APIs...",
+        selectPrompt: "Select a route",
+        reqHeading: "Send Live Request / Generate Call Snippet",
+        lblBaseUrl: "Target Backend Base URL (localhost default)",
+        lblToken: "Bearer Token (in-memory only, never persisted)",
+        phToken: "Leave blank for @Anonymous routes",
+        lblIdem: "Idempotency-Key (recommended for @Idempotent routes)",
+        phIdem: "Optional idempotency key",
+        btnGenIdem: "Generate UUID",
+        lblEndpoint: "Resolved Endpoint",
+        lblPayload: "Request JSON Payload",
+        btnSend: "▶ Send Live Request",
+        btnCurl: "Copy curl",
+        btnKotlin: "Copy Kotlin",
+        respMeta: "Response Output",
+        btnCopy: "Copy",
+        respInitial: 'Click "Send Live Request" to test your local or remote KoTandem server, or copy the generated curl snippet to run in your terminal.',
+        streamHeading: "WebSocket (`/sync/*`) & SSE (`/events/*`) Stream Debugger",
+        lblStreamMode: "Protocol",
+        optWs: "WebSocket incremental sync (/sync/<route>)",
+        lblStreamUrl: "Endpoint URL",
+        lblHandshake: "WebSocket First-Frame JSON (token, input, cursor — KoTandem never puts tokens in URLs)",
+        btnConnect: "⚡ Connect",
+        btnAck: "Send ACK",
+        btnDisconnect: "Disconnect",
+        btnClear: "Clear Log",
+        stateIdle: "Disconnected",
+        streamWait: "Waiting for connection...",
+        diagHeading: "Local Log & Offline Queue Diagnostics (Browser Dev Console)",
+        diagSub: "100% parsed locally in your browser — zero uploads. Mirrors <code>python3 tools/dev_console.py</code> strict whitelist metrics with zero payload or token exposure.",
+        btnSampleDiag: "✨ Load Sample Diagnostics",
+        lblEventsLog: "Paste server JSON Lines logs (e.g. <code>events.jsonl</code>)",
+        lblOfflineJson: "Paste offline store JSON (e.g. <code>profiles.json</code>)",
+        btnAnalyze: "🔍 Analyze Now",
+        diagRpcTitle: "Recent RPC Latencies",
+        diagNoLogs: "No log data yet",
+        diagOfflineTitle: "Offline Queue & Cursor Summary",
+        diagNoOffline: "No offline store data yet",
+        footerText: "KoTandem Online Debugger · Requests go directly from your browser; tokens and local diagnostic files never leave memory.",
+        defaultSource: "Built-in sample samples/user-contract/contract.json",
+        summary: (src, apis, routes) => `${src} · ${apis} APIs · ${routes} routes`,
+        noMatch: "No matching routes",
+        bStream: "Stream",
+        bAnon: "Anonymous",
+        bAuth: "Bearer Token Required",
+        bReadOnly: "ReadOnly",
+        bIdem: "Idempotent (@Idempotent)",
+        bRoles: (r) => `Roles: ${r}`,
+        thParam: "Parameter",
+        thType: "Type",
+        thConstraint: "Constraints",
+        noParams: "No request parameters.",
+        groups: ["RPC Metrics", "Sync Metrics", "Cache Metrics", "Database Metrics"],
+        thProc: "Procedure",
+        thStatus: "Status",
+        thDur: "Duration (ms)",
+        thState: "State",
+        thCount: "Count",
+        cursorLabel: "Sync Cursors",
+      },
+    };
+    function dbgUi() { return DBG_I18N[window.KoTandemSite.getLang()] || DBG_I18N.zh; }
+
     const esc = window.KoTandemSite.escapeHtml;
     let CONTRACT = null;
+    let CONTRACT_SRC = null;
     let ROUTES = [];
     let SELECTED = null;
     let ACTIVE_WS = null;
@@ -262,6 +405,7 @@
 
     function loadContractData(manifest, sourceLabel) {
       CONTRACT = manifest;
+      CONTRACT_SRC = sourceLabel;
       const typesMap = new Map((manifest.types || []).map((t) => [t.name, t]));
       ROUTES = [];
       for (const api of manifest.apis || []) {
@@ -269,8 +413,9 @@
           ROUTES.push({ api: api.api, method: m, typesMap });
         }
       }
+      const label = sourceLabel === "__default__" ? dbgUi().defaultSource : sourceLabel;
       document.getElementById("contractSummary").textContent =
-        `${sourceLabel} · ${(manifest.apis || []).length} 个 API · ${ROUTES.length} 条路由`;
+        dbgUi().summary(label, (manifest.apis || []).length, ROUTES.length);
       renderRouteList("");
       if (ROUTES.length) selectRoute(ROUTES[0]);
     }
@@ -294,7 +439,7 @@
           <div style="font-size:12px;color:var(--text-muted)">${esc(r.api.split(".").pop())}.${esc(m.method)}()</div>
           <div class="route-badges">${proto}${auth}${idem}</div>
         </div>`;
-      }).join("") || '<p style="color:var(--text-muted);font-size:13px">无匹配路由</p>';
+      }).join("") || `<p style="color:var(--text-muted);font-size:13px">${esc(dbgUi().noMatch)}</p>`;
 
       list.querySelectorAll(".route-item").forEach((el) => {
         el.addEventListener("click", () => {
@@ -317,30 +462,31 @@
     function selectRoute(entry) {
       SELECTED = entry;
       const m = entry.method;
+      const s = dbgUi();
       renderRouteList(document.getElementById("routeFilter").value);
       document.getElementById("selectedRouteTitle").textContent = m.route;
       document.getElementById("selectedRouteApi").textContent = `${entry.api} · ${m.method}() → ${m.returns ? m.returns.name : "Unit"}`;
 
       const badges = [];
-      badges.push(m.streaming ? '<span class="badge badge-violet">流式订阅</span>'
+      badges.push(m.streaming ? `<span class="badge badge-violet">${esc(s.bStream)}</span>`
         : (m.httpMethod ? `<span class="badge badge-teal">HTTP ${esc(m.httpMethod)} ${esc(m.httpPath || "")}</span>` : '<span class="badge">POST /rpc</span>'));
-      badges.push(m.anonymous ? '<span class="badge badge-emerald">匿名可访问</span>' : '<span class="badge badge-amber">需要 Bearer Token</span>');
-      if (m.readOnly) badges.push('<span class="badge badge-teal">只读</span>');
-      if (m.idempotent) badges.push('<span class="badge badge-rose">幂等 (@Idempotent)</span>');
-      if (m.roles && m.roles.length) badges.push(`<span class="badge">角色: ${esc(m.roles.join(","))}</span>`);
+      badges.push(m.anonymous ? `<span class="badge badge-emerald">${esc(s.bAnon)}</span>` : `<span class="badge badge-amber">${esc(s.bAuth)}</span>`);
+      if (m.readOnly) badges.push(`<span class="badge badge-teal">${esc(s.bReadOnly)}</span>`);
+      if (m.idempotent) badges.push(`<span class="badge badge-rose">${esc(s.bIdem)}</span>`);
+      if (m.roles && m.roles.length) badges.push(`<span class="badge">${esc(s.bRoles(m.roles.join(",")))}</span>`);
       document.getElementById("selectedRouteBadges").innerHTML = badges.join("");
 
       // Schema table
       const params = m.parameters || [];
       let schemaHtml = "";
       if (params.length) {
-        schemaHtml += "<table><thead><tr><th>参数名</th><th>类型</th><th>校验约束</th></tr></thead><tbody>" +
+        schemaHtml += `<table><thead><tr><th>${esc(s.thParam)}</th><th>${esc(s.thType)}</th><th>${esc(s.thConstraint)}</th></tr></thead><tbody>` +
           params.map((p) => {
             const c = (p.constraints || []).map((x) => `${x.kind}: ${JSON.stringify(x)}`).join("; ") || "—";
             return `<tr><td><code>${esc(p.name)}</code></td><td><code>${esc(p.type ? p.type.name : "")}${p.type && p.type.nullable ? "?" : ""}</code></td><td style="font-size:12px;color:var(--text-muted)">${esc(c)}</td></tr>`;
           }).join("") + "</tbody></table>";
       } else {
-        schemaHtml += '<p style="font-size:13px;color:var(--text-muted);margin:0">无请求参数。</p>';
+        schemaHtml += `<p style="font-size:13px;color:var(--text-muted);margin:0">${esc(s.noParams)}</p>`;
       }
       document.getElementById("schemaDetails").innerHTML = schemaHtml;
 
@@ -460,7 +606,7 @@
     async function loadDefaultContract() {
       const resp = await fetch("contract.json");
       const data = await resp.json();
-      loadContractData(data, "内置示例 samples/user-contract/contract.json");
+      loadContractData(data, "__default__");
     }
     document.getElementById("resetContractBtn").addEventListener("click", loadDefaultContract);
 
@@ -550,14 +696,15 @@
     });
 
     // Browser Dev Console (mirrors tools/dev_console.py)
-    const COUNTER_GROUPS = {
-      "请求指标": ["rpc_total", "rpc_5xx_total", "dropped_total", "write_failures_total"],
-      "订阅指标": ["subscriptions_closed_total", "acknowledged_total", "notifications_total", "disconnects_total"],
-      "缓存指标": ["cache_hits_total", "cache_misses_total", "cache_failures_total"],
-      "数据库指标": ["pool_capacity", "pool_active", "pool_idle", "pool_waiting", "sql_total", "sql_slow_total", "sql_failed_total"],
-    };
+    const COUNTER_KEY_LISTS = [
+      ["rpc_total", "rpc_5xx_total", "dropped_total", "write_failures_total"],
+      ["subscriptions_closed_total", "acknowledged_total", "notifications_total", "disconnects_total"],
+      ["cache_hits_total", "cache_misses_total", "cache_failures_total"],
+      ["pool_capacity", "pool_active", "pool_idle", "pool_waiting", "sql_total", "sql_slow_total", "sql_failed_total"],
+    ];
 
     function analyzeDiagnostics() {
+      const s = dbgUi();
       const logRaw = document.getElementById("eventsLogInput").value.trim();
       const offRaw = document.getElementById("offlineJsonInput").value.trim();
       const metrics = {};
@@ -572,12 +719,12 @@
             if (!ev || typeof ev !== "object") continue;
             if (ev.event === "rpc.completed" && typeof ev.status === "number" && typeof ev.duration_ms === "number") {
               const proc = typeof ev.procedure === "string" && (knownRoutes.size === 0 || knownRoutes.has(ev.procedure))
-                ? ev.procedure : "其他";
+                ? ev.procedure : "other";
               rpcRows.push({ proc, status: ev.status, duration: ev.duration_ms });
             }
             for (const src of [ev, ev.database]) {
               if (src && typeof src === "object") {
-                for (const keys of Object.values(COUNTER_GROUPS)) {
+                for (const keys of COUNTER_KEY_LISTS) {
                   for (const k of keys) {
                     if (typeof src[k] === "number") metrics[k] = src[k];
                   }
@@ -588,17 +735,18 @@
         }
       }
 
-      document.getElementById("diagKpis").innerHTML = Object.entries(COUNTER_GROUPS).map(([title, keys]) => {
+      document.getElementById("diagKpis").innerHTML = COUNTER_KEY_LISTS.map((keys, idx) => {
+        const title = s.groups[idx];
         const rows = keys.map((k) => `<tr><td><code>${esc(k)}</code></td><td><strong>${metrics[k] ?? "—"}</strong></td></tr>`).join("");
         return `<div class="card" style="padding:14px"><h3 style="margin:0 0 8px;font-size:15px;color:var(--text-strong)">${esc(title)}</h3><table>${rows}</table></div>`;
       }).join("");
 
       const latest = rpcRows.slice(-30).reverse();
       document.getElementById("diagRpcTable").innerHTML = latest.length
-        ? `<table><thead><tr><th>过程</th><th>状态</th><th>耗时 (ms)</th></tr></thead><tbody>` +
+        ? `<table><thead><tr><th>${esc(s.thProc)}</th><th>${esc(s.thStatus)}</th><th>${esc(s.thDur)}</th></tr></thead><tbody>` +
           latest.map((r) => `<tr><td><code>${esc(r.proc)}</code></td><td>${r.status}</td><td>${r.duration}</td></tr>`).join("") +
           `</tbody></table>`
-        : '<p style="color:var(--text-muted)">暂无 <code>rpc.completed</code> 事件</p>';
+        : `<p style="color:var(--text-muted)">${esc(s.diagNoLogs)}</p>`;
 
       const counts = {};
       if (offRaw) {
@@ -612,20 +760,20 @@
                 counts[state] = (counts[state] || 0) + 1;
               }
             } else if (ns.startsWith("offline.cursor:")) {
-              counts["订阅游标"] = (counts["订阅游标"] || 0) + 1;
+              counts[s.cursorLabel] = (counts[s.cursorLabel] || 0) + 1;
             }
           }
         } catch (err) {
-          document.getElementById("diagOfflineTable").innerHTML = `<p style="color:var(--rose)">离线 JSON 解析失败：${esc(err.message)}</p>`;
+          document.getElementById("diagOfflineTable").innerHTML = `<p style="color:var(--rose)">JSON error: ${esc(err.message)}</p>`;
           return;
         }
       }
       const pairs = Object.entries(counts);
       document.getElementById("diagOfflineTable").innerHTML = pairs.length
-        ? `<table><thead><tr><th>状态</th><th>数量</th></tr></thead><tbody>` +
+        ? `<table><thead><tr><th>${esc(s.thState)}</th><th>${esc(s.thCount)}</th></tr></thead><tbody>` +
           pairs.map(([k, v]) => `<tr><td><code>${esc(k)}</code></td><td><strong>${v}</strong></td></tr>`).join("") +
           `</tbody></table>`
-        : '<p style="color:var(--text-muted)">暂无离线队列或游标记录</p>';
+        : `<p style="color:var(--text-muted)">${esc(s.diagNoOffline)}</p>`;
     }
 
     document.getElementById("analyzeDiagBtn").addEventListener("click", analyzeDiagnostics);
@@ -646,6 +794,18 @@
       analyzeDiagnostics();
     });
 
+    window.KoTandemSite.registerI18n(DBG_I18N, () => {
+      if (CONTRACT) {
+        const label = CONTRACT_SRC === "__default__" ? dbgUi().defaultSource : CONTRACT_SRC;
+        document.getElementById("contractSummary").textContent =
+          dbgUi().summary(label, (CONTRACT.apis || []).length, ROUTES.length);
+        renderRouteList(document.getElementById("routeFilter").value);
+        if (SELECTED) selectRoute(SELECTED);
+      }
+      if (document.getElementById("eventsLogInput").value.trim() || document.getElementById("offlineJsonInput").value.trim()) {
+        analyzeDiagnostics();
+      }
+    });
     loadDefaultContract();
   </script>
 </body>

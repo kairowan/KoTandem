@@ -5,6 +5,10 @@
 <h1 align="center">KoTandem</h1>
 
 <p align="center">
+  <strong>简体中文</strong> · <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/kairowan/KoTandem/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kairowan/KoTandem/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="https://kairowan.github.io/KoTandem/"><img src="https://img.shields.io/badge/Docs-Tutorial%20Portal-0d9488?style=flat-square&logo=githubpages&logoColor=white" alt="Docs Portal" /></a>
   <a href="https://kairowan.github.io/KoTandem/debugger/"><img src="https://img.shields.io/badge/Playground-Online%20Debugger-4f46e5?style=flat-square" alt="Online Debugger" /></a>

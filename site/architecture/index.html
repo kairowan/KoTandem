@@ -68,19 +68,19 @@
   <main class="container-wide">
     <div class="section-header">
       <div>
-        <h1 class="section-title">KoTandem 矢量架构与工程图册</h1>
-        <p class="section-sub">共 14 页高清 SVG 架构与工程规范图，点击任意卡片可放大全屏预览，支持键盘左右键切换。</p>
+        <h1 class="section-title" data-i18n="heading">KoTandem 矢量架构与工程图册</h1>
+        <p class="section-sub" data-i18n="sub">共 14 页高清 SVG 架构与工程规范图，点击任意卡片可放大全屏预览，支持键盘左右键切换。</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <a class="btn btn-sm" href="../docs/?doc=architecture/README.md">阅读架构说明</a>
-        <a class="btn btn-sm" href="../docs/?doc=engineering/README.md">阅读工程规范</a>
+        <a class="btn btn-sm" data-lang-href="../docs/?doc=architecture/README.md" href="../docs/?doc=architecture/README.md" data-i18n="btnArchDoc">阅读架构说明</a>
+        <a class="btn btn-sm" data-lang-href="../docs/?doc=engineering/README.md" href="../docs/?doc=engineering/README.md" data-i18n="btnEngDoc">阅读工程规范</a>
       </div>
     </div>
 
     <div class="tabs" id="galleryTabs">
-      <button class="tab-btn active" data-filter="all">全部 (14)</button>
-      <button class="tab-btn" data-filter="architecture">目标架构图册 (8)</button>
-      <button class="tab-btn" data-filter="engineering">工程分层与构建规范 (6)</button>
+      <button class="tab-btn active" data-filter="all" data-i18n="tabAll">全部 (14)</button>
+      <button class="tab-btn" data-filter="architecture" data-i18n="tabArch">目标架构图册 (8)</button>
+      <button class="tab-btn" data-filter="engineering" data-i18n="tabEng">工程分层与构建规范 (6)</button>
     </div>
 
     <div class="gallery-grid" id="galleryGrid"></div>
@@ -90,51 +90,90 @@
     <div class="lightbox-bar">
       <strong id="lightboxTitle"></strong>
       <div style="display:flex;gap:8px">
-        <button class="btn btn-sm" id="lbPrev" type="button">← 上一张</button>
-        <button class="btn btn-sm" id="lbNext" type="button">下一张 →</button>
-        <a class="btn btn-sm" id="lbOpen" target="_blank" rel="noopener">新窗口打开 SVG</a>
-        <button class="btn btn-sm" id="lbClose" type="button">关闭 (Esc)</button>
+        <button class="btn btn-sm" id="lbPrev" type="button" data-i18n="lbPrev">← 上一张</button>
+        <button class="btn btn-sm" id="lbNext" type="button" data-i18n="lbNext">下一张 →</button>
+        <a class="btn btn-sm" id="lbOpen" target="_blank" rel="noopener" data-i18n="lbOpen">新窗口打开 SVG</a>
+        <button class="btn btn-sm" id="lbClose" type="button" data-i18n="lbClose">关闭 (Esc)</button>
       </div>
     </div>
     <div class="lightbox-body"><img id="lightboxImg" alt="" /></div>
   </div>
 
   <footer class="footer">
-    KoTandem 矢量图册 · 与仓库 <a href="https://github.com/kairowan/KoTandem/tree/main/docs" target="_blank" rel="noopener">docs/</a> 同步生成
+    <span data-i18n-html="footerText">KoTandem 矢量图册 · 与仓库 <a href="https://github.com/kairowan/KoTandem/tree/main/docs" target="_blank" rel="noopener">docs/</a> 同步生成</span>
   </footer>
 
   <script src="../assets/common.js"></script>
   <script>
+    const ARCH_I18N = {
+      zh: {
+        _pageTitle: "架构与工程图册 · KoTandem",
+        heading: "KoTandem 矢量架构与工程图册",
+        sub: "共 14 页高清 SVG 架构与工程规范图，点击任意卡片可放大全屏预览，支持键盘左右键切换。",
+        btnArchDoc: "阅读架构说明",
+        btnEngDoc: "阅读工程规范",
+        tabAll: "全部 (14)",
+        tabArch: "目标架构图册 (8)",
+        tabEng: "工程分层与构建规范 (6)",
+        lbPrev: "← 上一张",
+        lbNext: "下一张 →",
+        lbOpen: "新窗口打开 SVG",
+        lbClose: "关闭 (Esc)",
+        footerText: 'KoTandem 矢量图册 · 与仓库 <a href="https://github.com/kairowan/KoTandem/tree/main/docs" target="_blank" rel="noopener">docs/</a> 同步生成',
+      },
+      en: {
+        _pageTitle: "Architecture & Engineering Gallery · KoTandem",
+        heading: "KoTandem Vector Architecture & Engineering Gallery",
+        sub: "14 crisp SVG diagrams covering architecture and engineering specs. Click any card for fullscreen view and use arrow keys to navigate.",
+        btnArchDoc: "Architecture Notes",
+        btnEngDoc: "Engineering Spec",
+        tabAll: "All (14)",
+        tabArch: "Target Architecture (8)",
+        tabEng: "Engineering & Build (6)",
+        lbPrev: "← Previous",
+        lbNext: "Next →",
+        lbOpen: "Open SVG in New Tab",
+        lbClose: "Close (Esc)",
+        footerText: 'KoTandem Vector Gallery · Synced with repository <a href="https://github.com/kairowan/KoTandem/tree/main/docs" target="_blank" rel="noopener">docs/</a>',
+      },
+    };
+
     const DIAGRAMS = [
-      { group: "architecture", badge: "架构 01", title: "总体架构总览", desc: "共享契约、编译期生成、无 JVM 原生后端与多端客户端的整体边界。", src: "../assets/diagrams/architecture/01-architecture.svg" },
-      { group: "architecture", badge: "架构 02", title: "核心模块依赖图", desc: "严格单向依赖与零反向耦合的框架分层关系。", src: "../assets/diagrams/architecture/02-graph.svg" },
-      { group: "architecture", badge: "架构 03", title: "模块职责划分", desc: "core / contract / rpc / server / client / data / cache / offline 模块地图。", src: "../assets/diagrams/architecture/03-modules.svg" },
-      { group: "architecture", badge: "架构 04", title: "多端生态矩阵", desc: "JVM、Linux/macOS Native、Android、iOS 与浏览器端的交付形态。", src: "../assets/diagrams/architecture/04-ecosystem.svg" },
-      { group: "architecture", badge: "架构 05", title: "核心能力地图", desc: "契约、协议、持久化、缓存、同步、安全与可观测性全量能力映射。", src: "../assets/diagrams/architecture/05-capabilities.svg" },
-      { group: "architecture", badge: "架构 06", title: "请求与订阅调用时序", desc: "单次 RPC、鉴权、幂等事务与 WebSocket 游标增量订阅时序。", src: "../assets/diagrams/architecture/06-flows.svg" },
-      { group: "architecture", badge: "架构 07", title: "关键架构取舍", desc: "无反射编译期生成、显式迁移、默认拒绝安全等核心设计权衡。", src: "../assets/diagrams/architecture/07-decisions.svg" },
-      { group: "architecture", badge: "架构 08", title: "生产部署拓扑示例", desc: "多实例 Native 后端、PostgreSQL、Redis 与 Outbox/Inbox 协作部署。", src: "../assets/diagrams/architecture/08-deployment.svg" },
-      { group: "engineering", badge: "工程 01", title: "工程分层与依赖方向", desc: "业务代码与基础设施适配层的依赖边界。", src: "../assets/diagrams/engineering/01-layers.svg" },
-      { group: "engineering", badge: "工程 02", title: "编译期模块装配与生命周期", desc: "静态 DI 工厂、插件钩子与逆序资源释放。", src: "../assets/diagrams/engineering/02-assembly.svg" },
-      { group: "engineering", badge: "工程 03", title: "构建与增量编译流程", desc: "JVM 契约与代码生成阶段 vs Native 单目标链接流程。", src: "../assets/diagrams/engineering/03-build.svg" },
-      { group: "engineering", badge: "工程 04", title: "构建产物与发布包结构", desc: "Native 发布包、动态库边界与 Maven/BOM 坐标结构。", src: "../assets/diagrams/engineering/04-artifacts.svg" },
-      { group: "engineering", badge: "工程 05", title: "编码与分包自动化规范", desc: "KDoc 校验、包路径映射与禁止星号导入检查。", src: "../assets/diagrams/engineering/05-standards.svg" },
-      { group: "engineering", badge: "工程 06", title: "日志与指标脱敏采集链路", desc: "结构化事件白名单、Prometheus 与 OTLP 批导出边界。", src: "../assets/diagrams/engineering/06-logging.svg" },
+      { group: "architecture", badge: "架构 01", badgeEn: "Arch 01", title: "总体架构总览", titleEn: "Overall System Architecture", desc: "共享契约、编译期生成、无 JVM 原生后端与多端客户端的整体边界。", descEn: "High-level boundaries across shared contracts, compile-time codegen, zero-JVM server, and multiplatform clients.", src: "../assets/diagrams/architecture/01-architecture.svg" },
+      { group: "architecture", badge: "架构 02", badgeEn: "Arch 02", title: "核心模块依赖图", titleEn: "Core Module Dependency Graph", desc: "严格单向依赖与零反向耦合的框架分层关系。", descEn: "Strict acyclic layering with zero reverse coupling between framework modules.", src: "../assets/diagrams/architecture/02-graph.svg" },
+      { group: "architecture", badge: "架构 03", badgeEn: "Arch 03", title: "模块职责划分", titleEn: "Module Responsibilities Map", desc: "core / contract / rpc / server / client / data / cache / offline 模块地图。", descEn: "Clear ownership boundaries across core, contract, rpc, server, client, data, cache, and offline modules.", src: "../assets/diagrams/architecture/03-modules.svg" },
+      { group: "architecture", badge: "架构 04", badgeEn: "Arch 04", title: "多端生态矩阵", titleEn: "Multiplatform Delivery Matrix", desc: "JVM、Linux/macOS Native、Android、iOS 与浏览器端的交付形态。", descEn: "Target artifacts across JVM, Linux/macOS Native, Android Room, iOS XCFramework, and Browser.", src: "../assets/diagrams/architecture/04-ecosystem.svg" },
+      { group: "architecture", badge: "架构 05", badgeEn: "Arch 05", title: "核心能力地图", titleEn: "Core Capabilities Map", desc: "契约、协议、持久化、缓存、同步、安全与可观测性全量能力映射。", descEn: "Full capability landscape spanning contracts, transports, persistence, cache, sync, security, and observability.", src: "../assets/diagrams/architecture/05-capabilities.svg" },
+      { group: "architecture", badge: "架构 06", badgeEn: "Arch 06", title: "请求与订阅调用时序", titleEn: "Request & Subscription Flows", desc: "单次 RPC、鉴权、幂等事务与 WebSocket 游标增量订阅时序。", descEn: "End-to-end sequences for RPC auth, idempotent transactions, and cursor-based WebSocket sync.", src: "../assets/diagrams/architecture/06-flows.svg" },
+      { group: "architecture", badge: "架构 07", badgeEn: "Arch 07", title: "关键架构取舍", titleEn: "Key Architectural Decisions", desc: "无反射编译期生成、显式迁移、默认拒绝安全等核心设计权衡。", descEn: "Design trade-offs behind reflection-free codegen, explicit migrations, and deny-by-default security.", src: "../assets/diagrams/architecture/07-decisions.svg" },
+      { group: "architecture", badge: "架构 08", badgeEn: "Arch 08", title: "生产部署拓扑示例", titleEn: "Production Deployment Topology", desc: "多实例 Native 后端、PostgreSQL、Redis 与 Outbox/Inbox 协作部署。", descEn: "Multi-instance native backends with PostgreSQL, Redis, and Outbox/Inbox coordination.", src: "../assets/diagrams/architecture/08-deployment.svg" },
+      { group: "engineering", badge: "工程 01", badgeEn: "Eng 01", title: "工程分层与依赖方向", titleEn: "Engineering Layers & Dependency Direction", desc: "业务代码与基础设施适配层的依赖边界。", descEn: "Boundary rules separating domain code from infrastructure adapters.", src: "../assets/diagrams/engineering/01-layers.svg" },
+      { group: "engineering", badge: "工程 02", badgeEn: "Eng 02", title: "编译期模块装配与生命周期", titleEn: "Compile-Time DI & Lifecycle", desc: "静态 DI 工厂、插件钩子与逆序资源释放。", descEn: "Static DI factories, plugin lifecycle hooks, and reverse-order resource shutdown.", src: "../assets/diagrams/engineering/02-assembly.svg" },
+      { group: "engineering", badge: "工程 03", badgeEn: "Eng 03", title: "构建与增量编译流程", titleEn: "Build & Incremental Compilation Flow", desc: "JVM 契约与代码生成阶段 vs Native 单目标链接流程。", descEn: "JVM contract/codegen phase versus focused single-target Kotlin/Native linking.", src: "../assets/diagrams/engineering/03-build.svg" },
+      { group: "engineering", badge: "工程 04", badgeEn: "Eng 04", title: "构建产物与发布包结构", titleEn: "Build Artifacts & Release Layout", desc: "Native 发布包、动态库边界与 Maven/BOM 坐标结构。", descEn: "Native release bundle layout, dynamic library boundaries, and Maven/BOM coordinates.", src: "../assets/diagrams/engineering/04-artifacts.svg" },
+      { group: "engineering", badge: "工程 05", badgeEn: "Eng 05", title: "编码与分包自动化规范", titleEn: "Automated Coding & Packaging Checks", desc: "KDoc 校验、包路径映射与禁止星号导入检查。", descEn: "Automated verification of KDoc headers, responsibility packages, and import hygiene.", src: "../assets/diagrams/engineering/05-standards.svg" },
+      { group: "engineering", badge: "工程 06", badgeEn: "Eng 06", title: "日志与指标脱敏采集链路", titleEn: "Sanitized Logging & Metrics Pipeline", desc: "结构化事件白名单、Prometheus 与 OTLP 批导出边界。", descEn: "Whitelisted structured event logging, Prometheus metrics, and OTLP batch export.", src: "../assets/diagrams/engineering/06-logging.svg" },
     ];
 
+    let currentFilter = "all";
     let visible = DIAGRAMS;
     let activeIdx = 0;
 
+    function itemField(item, key) {
+      return window.KoTandemSite.getLang() === "en" ? item[key + "En"] : item[key];
+    }
+
     function render(filter) {
+      currentFilter = filter;
       visible = filter === "all" ? DIAGRAMS : DIAGRAMS.filter((d) => d.group === filter);
       const grid = document.getElementById("galleryGrid");
       grid.innerHTML = visible.map((item, idx) => `
         <article class="diagram-card" data-idx="${idx}">
-          <div class="diagram-thumb"><img src="${item.src}" alt="${item.title}" loading="lazy" /></div>
+          <div class="diagram-thumb"><img src="${item.src}" alt="${itemField(item, "title")}" loading="lazy" /></div>
           <div class="diagram-meta">
-            <span class="badge ${item.group === "architecture" ? "badge-teal" : "badge-violet"}">${item.badge}</span>
-            <h3>${item.title}</h3>
-            <p>${item.desc}</p>
+            <span class="badge ${item.group === "architecture" ? "badge-teal" : "badge-violet"}">${itemField(item, "badge")}</span>
+            <h3>${itemField(item, "title")}</h3>
+            <p>${itemField(item, "desc")}</p>
           </div>
         </article>
       `).join("");
@@ -146,9 +185,9 @@
     function openLightbox(idx) {
       activeIdx = (idx + visible.length) % visible.length;
       const item = visible[activeIdx];
-      document.getElementById("lightboxTitle").textContent = `${item.badge} · ${item.title}`;
+      document.getElementById("lightboxTitle").textContent = `${itemField(item, "badge")} · ${itemField(item, "title")}`;
       document.getElementById("lightboxImg").src = item.src;
-      document.getElementById("lightboxImg").alt = item.title;
+      document.getElementById("lightboxImg").alt = itemField(item, "title");
       document.getElementById("lbOpen").href = item.src;
       document.getElementById("lightbox").classList.add("open");
     }
@@ -178,7 +217,15 @@
       if (e.key === "ArrowRight") openLightbox(activeIdx + 1);
     });
 
-    render("all");
+    window.KoTandemSite.registerI18n(ARCH_I18N, () => {
+      document.querySelectorAll("[data-lang-href]").forEach((a) => {
+        a.setAttribute("href", window.KoTandemSite.withLang(a.getAttribute("data-lang-href")));
+      });
+      render(currentFilter);
+      if (document.getElementById("lightbox").classList.contains("open")) {
+        openLightbox(activeIdx);
+      }
+    });
   </script>
 </body>
 </html>

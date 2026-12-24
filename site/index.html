@@ -180,14 +180,14 @@
       <div>
         <div class="hub-eyebrow">Kotlin 2.4.10 · Kotlin/Native · KMP Full-Stack</div>
         <h1><span class="grad">Native Backend.</span><br />Shared Kotlin. No JVM.</h1>
-        <p>
+        <p data-i18n="heroDesc">
           用一份 Kotlin 共享契约同时驱动无 JVM 原生后端与全平台客户端（Android · iOS · Native · Web）。
           编译期生成代码、零运行时反射，开箱提供离线优先、Room/WorkManager、三库持久化与实时同步。
         </p>
         <div class="hub-cta">
-          <a class="btn btn-primary" href="docs/?doc=tutorials/01-quickstart.md">开始交互式教程 →</a>
-          <a class="btn" href="initializer/">全栈项目向导</a>
-          <a class="btn" href="debugger/">在线调试台</a>
+          <a class="btn btn-primary" data-lang-href="docs/?doc=tutorials/01-quickstart.md" href="docs/?doc=tutorials/01-quickstart.md" data-i18n="ctaStart">开始交互式教程 →</a>
+          <a class="btn" data-lang-href="initializer/" href="initializer/" data-i18n="ctaWizard">全栈项目向导</a>
+          <a class="btn" data-lang-href="debugger/" href="debugger/" data-i18n="ctaDebugger">在线调试台</a>
         </div>
       </div>
       <div class="hub-hero-art">
@@ -200,21 +200,21 @@
       <section>
         <div class="section-header">
           <div>
-            <h2 class="section-title">一条链路，覆盖全栈核心场景</h2>
-            <p class="section-sub">每个模块都遵循强类型、无反射、默认拒绝安全的工程边界。</p>
+            <h2 class="section-title" data-i18n="bentoHeading">一条链路，覆盖全栈核心场景</h2>
+            <p class="section-sub" data-i18n="bentoSub">每个模块都遵循强类型、无反射、默认拒绝安全的工程边界。</p>
           </div>
-          <a class="btn btn-sm" href="docs/?doc=guide/reference.md">查看完整参考手册 →</a>
+          <a class="btn btn-sm" data-lang-href="docs/?doc=guide/reference.md" href="docs/?doc=guide/reference.md" data-i18n="bentoRefBtn">查看完整参考手册 →</a>
         </div>
 
         <div class="bento-grid">
           <article class="bento-card">
             <div>
               <div class="bento-head">
-                <h3 class="bento-title">⚡ 共享契约与零 JVM 后端</h3>
+                <h3 class="bento-title" data-i18n="bento1Title">⚡ 共享契约与零 JVM 后端</h3>
                 <span class="badge badge-teal">Zero JVM</span>
               </div>
-              <p class="bento-desc">在 <code>contract</code> 定义一次 RPC/HTTP/流式接口与校验约束，服务端直接编译为独立原生二进制，客户端自动生成强类型代理。</p>
-              <a class="bento-link" href="docs/?doc=tutorials/02-shared-contract.md">阅读契约与服务端教程 →</a>
+              <p class="bento-desc" data-i18n-html="bento1Desc">在 <code>contract</code> 定义一次 RPC/HTTP/流式接口与校验约束，服务端直接编译为独立原生二进制，客户端自动生成强类型代理。</p>
+              <a class="bento-link" data-lang-href="docs/?doc=tutorials/02-shared-contract.md" href="docs/?doc=tutorials/02-shared-contract.md" data-i18n="bento1Link">阅读契约与服务端教程 →</a>
             </div>
             <div class="mini-window">
               <div class="mini-window-bar">
@@ -232,20 +232,20 @@
           <article class="bento-card">
             <div>
               <div class="bento-head">
-                <h3 class="bento-title">📱 离线优先与移动后台同步</h3>
+                <h3 class="bento-title" data-i18n="bento2Title">📱 离线优先与移动后台同步</h3>
                 <span class="badge badge-violet">Room + iOS</span>
               </div>
-              <p class="bento-desc">批量化 <code>RoomLocalStore</code>、有序幂等写队列、Refresh Token 单飞轮换、WorkManager 崩溃恢复与静态 <code>XCFramework</code>。</p>
-              <a class="bento-link" href="docs/?doc=tutorials/05-mobile-offline.md">阅读移动端离线教程 →</a>
+              <p class="bento-desc" data-i18n-html="bento2Desc">批量化 <code>RoomLocalStore</code>、有序幂等写队列、Refresh Token 单飞轮换、WorkManager 崩溃恢复与静态 <code>XCFramework</code>。</p>
+              <a class="bento-link" data-lang-href="docs/?doc=tutorials/05-mobile-offline.md" href="docs/?doc=tutorials/05-mobile-offline.md" data-i18n="bento2Link">阅读移动端离线教程 →</a>
             </div>
             <div class="mini-window">
               <div class="mini-window-bar">
                 <span class="dots"><i class="dot dot-r"></i><i class="dot dot-y"></i><i class="dot dot-g"></i></span>
                 <span>AndroidProfiles.kt</span>
               </div>
-              <pre><span class="mw-com">// 冷启动自动核对 Room 与 WorkManager</span>
+              <pre><span class="mw-com" data-i18n="bento2Code1">// 冷启动自动核对 Room 与 WorkManager</span>
 profiles.recoverBackgroundSync()
-<span class="mw-com">// 断网先入队，联网按幂等键顺序提交</span>
+<span class="mw-com" data-i18n="bento2Code2">// 断网先入队，联网按幂等键顺序提交</span>
 profiles.enqueueAndSchedule(<span class="mw-str">"Han"</span>)</pre>
             </div>
           </article>
@@ -253,11 +253,11 @@ profiles.enqueueAndSchedule(<span class="mw-str">"Han"</span>)</pre>
           <article class="bento-card">
             <div>
               <div class="bento-head">
-                <h3 class="bento-title">🛠️ 全栈脚手架与在线调试</h3>
+                <h3 class="bento-title" data-i18n="bento3Title">🛠️ 全栈脚手架与在线调试</h3>
                 <span class="badge badge-emerald">1-Command</span>
               </div>
-              <p class="bento-desc">一条命令生成契约 + Native 后端 + KMP + Android + iOS 工程；自带契约浏览器、RPC/WebSocket 调试与日志诊断台。</p>
-              <a class="bento-link" href="initializer/">打开项目初始化向导 →</a>
+              <p class="bento-desc" data-i18n="bento3Desc">一条命令生成契约 + Native 后端 + KMP + Android + iOS 工程；自带契约浏览器、RPC/WebSocket 调试与日志诊断台。</p>
+              <a class="bento-link" data-lang-href="initializer/" href="initializer/" data-i18n="bento3Link">打开项目初始化向导 →</a>
             </div>
             <div class="mini-window">
               <div class="mini-window-bar">
@@ -277,42 +277,42 @@ $ ./kotandem generate feature \
       <section class="section">
         <div class="section-header">
           <div>
-            <h2 class="section-title">交互式实战教程（代码 + 行内注解）</h2>
-            <p class="section-sub">每章均为文字与可运行代码穿插讲解，点击代码块中的蓝色 <code>+</code> 按钮可展开逐行原理解析。</p>
+            <h2 class="section-title" data-i18n="tutHeading">交互式实战教程（代码 + 行内注解）</h2>
+            <p class="section-sub" data-i18n-html="tutSub">每章均为文字与可运行代码穿插讲解，点击代码块中的蓝色 <code>+</code> 按钮可展开逐行原理解析。</p>
           </div>
-          <a class="btn btn-sm" href="docs/?doc=tutorials/01-quickstart.md">从第 01 章开始 →</a>
+          <a class="btn btn-sm" data-lang-href="docs/?doc=tutorials/01-quickstart.md" href="docs/?doc=tutorials/01-quickstart.md" data-i18n="tutStartBtn">从第 01 章开始 →</a>
         </div>
 
         <div class="tut-grid">
-          <a class="tut-card" href="docs/?doc=tutorials/01-quickstart.md">
-            <div class="tut-num">Chapter 01 · 快速开始</div>
-            <h3>5 分钟跑通全栈应用</h3>
-            <p>一次性初始化后端 + Android + iOS 工程，生成首个全栈业务并完成构建调用。</p>
+          <a class="tut-card" data-lang-href="docs/?doc=tutorials/01-quickstart.md" href="docs/?doc=tutorials/01-quickstart.md">
+            <div class="tut-num" data-i18n="tut1Num">Chapter 01 · 快速开始</div>
+            <h3 data-i18n="tut1Title">5 分钟跑通全栈应用</h3>
+            <p data-i18n="tut1Desc">一次性初始化后端 + Android + iOS 工程，生成首个全栈业务并完成构建调用。</p>
           </a>
-          <a class="tut-card" href="docs/?doc=tutorials/02-shared-contract.md">
-            <div class="tut-num">Chapter 02 · 共享契约</div>
-            <h3>RPC、HTTP 分组与业务错误</h3>
-            <p>用注解驱动双端代理、参数校验、契约兼容门禁与 OpenAPI / TS / Swift 导出。</p>
+          <a class="tut-card" data-lang-href="docs/?doc=tutorials/02-shared-contract.md" href="docs/?doc=tutorials/02-shared-contract.md">
+            <div class="tut-num" data-i18n="tut2Num">Chapter 02 · 共享契约</div>
+            <h3 data-i18n="tut2Title">RPC、HTTP 分组与业务错误</h3>
+            <p data-i18n="tut2Desc">用注解驱动双端代理、参数校验、契约兼容门禁与 OpenAPI / TS / Swift 导出。</p>
           </a>
-          <a class="tut-card" href="docs/?doc=tutorials/03-database-and-cache.md">
-            <div class="tut-num">Chapter 03 · 数据与缓存</div>
-            <h3>三库仓储、显式迁移与 Redis</h3>
-            <p>PostgreSQL / SQLite / MySQL 共享仓储、异步流式查询与 Outbox 跨实例失效。</p>
+          <a class="tut-card" data-lang-href="docs/?doc=tutorials/03-database-and-cache.md" href="docs/?doc=tutorials/03-database-and-cache.md">
+            <div class="tut-num" data-i18n="tut3Num">Chapter 03 · 数据与缓存</div>
+            <h3 data-i18n="tut3Title">三库仓储、显式迁移与 Redis</h3>
+            <p data-i18n="tut3Desc">PostgreSQL / SQLite / MySQL 共享仓储、异步流式查询与 Outbox 跨实例失效。</p>
           </a>
-          <a class="tut-card" href="docs/?doc=tutorials/04-realtime-sync.md">
-            <div class="tut-num">Chapter 04 · 实时同步</div>
-            <h3>WebSocket / SSE 与分区通知</h3>
-            <p>Flow 增量消费、安全首帧握手、游标续传、ACK 背压与 PostgreSQL 分区唤醒。</p>
+          <a class="tut-card" data-lang-href="docs/?doc=tutorials/04-realtime-sync.md" href="docs/?doc=tutorials/04-realtime-sync.md">
+            <div class="tut-num" data-i18n="tut4Num">Chapter 04 · 实时同步</div>
+            <h3 data-i18n="tut4Title">WebSocket / SSE 与分区通知</h3>
+            <p data-i18n="tut4Desc">Flow 增量消费、安全首帧握手、游标续传、ACK 背压与 PostgreSQL 分区唤醒。</p>
           </a>
-          <a class="tut-card" href="docs/?doc=tutorials/05-mobile-offline.md">
-            <div class="tut-num">Chapter 05 · 移动离线</div>
-            <h3>Room 批量队列与自动续期</h3>
-            <p>OfflineRepository、幂等队列、单飞 Refresh Token 轮换与 WorkManager 恢复。</p>
+          <a class="tut-card" data-lang-href="docs/?doc=tutorials/05-mobile-offline.md" href="docs/?doc=tutorials/05-mobile-offline.md">
+            <div class="tut-num" data-i18n="tut5Num">Chapter 05 · 移动离线</div>
+            <h3 data-i18n="tut5Title">Room 批量队列与自动续期</h3>
+            <p data-i18n="tut5Desc">OfflineRepository、幂等队列、单飞 Refresh Token 轮换与 WorkManager 恢复。</p>
           </a>
-          <a class="tut-card" href="docs/?doc=tutorials/06-production-ops.md">
-            <div class="tut-num">Chapter 06 · 生产运维</div>
-            <h3>热重载、观测与无 JVM 部署</h3>
-            <p>配置预检、连接池在线重载、脱敏 OTLP/JSON 指标与单文件原生发布包。</p>
+          <a class="tut-card" data-lang-href="docs/?doc=tutorials/06-production-ops.md" href="docs/?doc=tutorials/06-production-ops.md">
+            <div class="tut-num" data-i18n="tut6Num">Chapter 06 · 生产运维</div>
+            <h3 data-i18n="tut6Title">热重载、观测与无 JVM 部署</h3>
+            <p data-i18n="tut6Desc">配置预检、连接池在线重载、脱敏 OTLP/JSON 指标与单文件原生发布包。</p>
           </a>
         </div>
       </section>
@@ -321,14 +321,14 @@ $ ./kotandem generate feature \
       <section class="section">
         <div class="section-header">
           <div>
-            <h2 class="section-title">总体架构一目了然</h2>
-            <p class="section-sub">点击浏览全部 14 页高清矢量架构与工程分层图册。</p>
+            <h2 class="section-title" data-i18n="archHeading">总体架构一目了然</h2>
+            <p class="section-sub" data-i18n="archSub">点击浏览全部 14 页高清矢量架构与工程分层图册。</p>
           </div>
-          <a class="btn btn-sm" href="architecture/">打开 14 页架构图册 →</a>
+          <a class="btn btn-sm" data-lang-href="architecture/" href="architecture/" data-i18n="archBtn">打开 14 页架构图册 →</a>
         </div>
         <div class="arch-frame">
-          <a href="architecture/">
-            <img src="assets/diagrams/architecture/01-architecture.svg" alt="KoTandem 总体架构图" />
+          <a data-lang-href="architecture/" href="architecture/">
+            <img src="assets/diagrams/architecture/01-architecture.svg" alt="KoTandem Architecture Diagram" />
           </a>
         </div>
       </section>
@@ -339,15 +339,122 @@ $ ./kotandem generate feature \
     <div class="footer-inner">
       <span>KoTandem · Native Backend. Shared Kotlin. No JVM.</span>
       <div class="footer-links">
-        <a href="docs/?doc=tutorials/01-quickstart.md">教程</a>
-        <a href="debugger/">调试台</a>
-        <a href="initializer/">向导</a>
-        <a href="architecture/">架构图册</a>
+        <a data-lang-href="docs/?doc=tutorials/01-quickstart.md" href="docs/?doc=tutorials/01-quickstart.md" data-i18n="footDocs">教程</a>
+        <a data-lang-href="debugger/" href="debugger/" data-i18n="footDebugger">调试台</a>
+        <a data-lang-href="initializer/" href="initializer/" data-i18n="footWizard">向导</a>
+        <a data-lang-href="architecture/" href="architecture/" data-i18n="footArch">架构图册</a>
         <a href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">GitHub</a>
       </div>
     </div>
   </footer>
 
   <script src="assets/common.js"></script>
+  <script>
+    const HOME_I18N = {
+      zh: {
+        _pageTitle: "KoTandem Docs — 无 JVM 原生后端与全栈 Kotlin 共享契约",
+        heroDesc: "用一份 Kotlin 共享契约同时驱动无 JVM 原生后端与全平台客户端（Android · iOS · Native · Web）。编译期生成代码、零运行时反射，开箱提供离线优先、Room/WorkManager、三库持久化与实时同步。",
+        ctaStart: "开始交互式教程 →",
+        ctaWizard: "全栈项目向导",
+        ctaDebugger: "在线调试台",
+        bentoHeading: "一条链路，覆盖全栈核心场景",
+        bentoSub: "每个模块都遵循强类型、无反射、默认拒绝安全的工程边界。",
+        bentoRefBtn: "查看完整参考手册 →",
+        bento1Title: "⚡ 共享契约与零 JVM 后端",
+        bento1Desc: "在 <code>contract</code> 定义一次 RPC/HTTP/流式接口与校验约束，服务端直接编译为独立原生二进制，客户端自动生成强类型代理。",
+        bento1Link: "阅读契约与服务端教程 →",
+        bento2Title: "📱 离线优先与移动后台同步",
+        bento2Desc: "批量化 <code>RoomLocalStore</code>、有序幂等写队列、Refresh Token 单飞轮换、WorkManager 崩溃恢复与静态 <code>XCFramework</code>。",
+        bento2Link: "阅读移动端离线教程 →",
+        bento2Code1: "// 冷启动自动核对 Room 与 WorkManager",
+        bento2Code2: "// 断网先入队，联网按幂等键顺序提交",
+        bento3Title: "🛠️ 全栈脚手架与在线调试",
+        bento3Desc: "一条命令生成契约 + Native 后端 + KMP + Android + iOS 工程；自带契约浏览器、RPC/WebSocket 调试与日志诊断台。",
+        bento3Link: "打开项目初始化向导 →",
+        tutHeading: "交互式实战教程（代码 + 行内注解）",
+        tutSub: "每章均为文字与可运行代码穿插讲解，点击代码块中的蓝色 <code>+</code> 按钮可展开逐行原理解析。",
+        tutStartBtn: "从第 01 章开始 →",
+        tut1Num: "Chapter 01 · 快速开始",
+        tut1Title: "5 分钟跑通全栈应用",
+        tut1Desc: "一次性初始化后端 + Android + iOS 工程，生成首个全栈业务并完成构建调用。",
+        tut2Num: "Chapter 02 · 共享契约",
+        tut2Title: "RPC、HTTP 分组与业务错误",
+        tut2Desc: "用注解驱动双端代理、参数校验、契约兼容门禁与 OpenAPI / TS / Swift 导出。",
+        tut3Num: "Chapter 03 · 数据与缓存",
+        tut3Title: "三库仓储、显式迁移与 Redis",
+        tut3Desc: "PostgreSQL / SQLite / MySQL 共享仓储、异步流式查询与 Outbox 跨实例失效。",
+        tut4Num: "Chapter 04 · 实时同步",
+        tut4Title: "WebSocket / SSE 与分区通知",
+        tut4Desc: "Flow 增量消费、安全首帧握手、游标续传、ACK 背压与 PostgreSQL 分区唤醒。",
+        tut5Num: "Chapter 05 · 移动离线",
+        tut5Title: "Room 批量队列与自动续期",
+        tut5Desc: "OfflineRepository、幂等队列、单飞 Refresh Token 轮换与 WorkManager 恢复。",
+        tut6Num: "Chapter 06 · 生产运维",
+        tut6Title: "热重载、观测与无 JVM 部署",
+        tut6Desc: "配置预检、连接池在线重载、脱敏 OTLP/JSON 指标与单文件原生发布包。",
+        archHeading: "总体架构一目了然",
+        archSub: "点击浏览全部 14 页高清矢量架构与工程分层图册。",
+        archBtn: "打开 14 页架构图册 →",
+        footDocs: "教程",
+        footDebugger: "调试台",
+        footWizard: "向导",
+        footArch: "架构图册",
+      },
+      en: {
+        _pageTitle: "KoTandem Docs — Native Backend. Shared Kotlin. No JVM.",
+        heroDesc: "Drive a zero-JVM native backend and multiplatform clients (Android · iOS · Native · Web) from one shared Kotlin contract. Compile-time codegen, zero runtime reflection, with offline-first Room/WorkManager, tri-database persistence, and realtime sync built in.",
+        ctaStart: "Start Interactive Tutorials →",
+        ctaWizard: "Project Initializer",
+        ctaDebugger: "Online Debugger",
+        bentoHeading: "One Pipeline, Every Full-Stack Scenario",
+        bentoSub: "Every module enforces strong typing, zero reflection, and deny-by-default security boundaries.",
+        bentoRefBtn: "View Reference Manual →",
+        bento1Title: "⚡ Shared Contract & Zero-JVM Server",
+        bento1Desc: "Declare RPC, HTTP, and streaming APIs once in <code>contract</code>. Servers compile to standalone native binaries while clients get strongly typed proxies.",
+        bento1Link: "Read Contract & Server Guide →",
+        bento2Title: "📱 Offline-First & Mobile Sync",
+        bento2Desc: "Batched <code>RoomLocalStore</code>, ordered idempotent queues, single-flight Refresh Token rotation, WorkManager crash recovery, and static <code>XCFramework</code>.",
+        bento2Link: "Read Mobile Offline Guide →",
+        bento2Code1: "// Reconcile Room queue with WorkManager on cold start",
+        bento2Code2: "// Queue offline, flush in order with idempotency key",
+        bento3Title: "🛠️ Full-Stack CLI & Browser Tools",
+        bento3Desc: "Scaffold contract + Native backend + KMP + Android + iOS in one command, backed by an online contract explorer, RPC/WebSocket debugger, and log analyzer.",
+        bento3Link: "Open Project Initializer →",
+        tutHeading: "Interactive Tutorials (Code + Inline Annotations)",
+        tutSub: "Interleaved explanations and runnable Kotlin/Swift code. Click any indigo <code>+</code> marker inside a code block to expand inline architecture notes.",
+        tutStartBtn: "Start Chapter 01 →",
+        tut1Num: "Chapter 01 · Quickstart",
+        tut1Title: "Build a Full-Stack App in 5 Minutes",
+        tut1Desc: "Scaffold backend + Android + iOS in one command, generate your first vertical slice, and run it.",
+        tut2Num: "Chapter 02 · Shared Contract",
+        tut2Title: "RPC, HTTP Groups & Business Errors",
+        tut2Desc: "Drive dual-end proxies, zero-reflection validation, compatibility gates, and OpenAPI / TS / Swift exports.",
+        tut3Num: "Chapter 03 · Data & Cache",
+        tut3Title: "Tri-Database Repos, Migrations & Redis",
+        tut3Desc: "Shared PostgreSQL / SQLite / MySQL repositories, async streaming, and Outbox cache invalidation.",
+        tut4Num: "Chapter 04 · Realtime Sync",
+        tut4Title: "WebSocket / SSE & Partitioned Notify",
+        tut4Desc: "Kotlin Flow delta streams, secure first-frame handshake, cursor resume, ACK backpressure, and LISTEN/NOTIFY.",
+        tut5Num: "Chapter 05 · Mobile Offline",
+        tut5Title: "Batched Room Queue & Token Rotation",
+        tut5Desc: "OfflineRepository, idempotent queues, single-flight Refresh Token rotation, and WorkManager recovery.",
+        tut6Num: "Chapter 06 · Production Ops",
+        tut6Title: "Hot Reload, Observability & Zero-JVM",
+        tut6Desc: "Config preflight, live pool reload, sanitized OTLP/JSON metrics, and single-binary native bundles.",
+        archHeading: "System Architecture at a Glance",
+        archSub: "Explore all 14 crisp SVG diagrams covering architecture, module dependencies, and engineering rules.",
+        archBtn: "Open 14-Page Gallery →",
+        footDocs: "Tutorials",
+        footDebugger: "Debugger",
+        footWizard: "Initializer",
+        footArch: "Architecture",
+      },
+    };
+    window.KoTandemSite.registerI18n(HOME_I18N, () => {
+      document.querySelectorAll("[data-lang-href]").forEach((a) => {
+        a.setAttribute("href", window.KoTandemSite.withLang(a.getAttribute("data-lang-href")));
+      });
+    });
+  </script>
 </body>
 </html>

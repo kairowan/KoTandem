@@ -5,6 +5,7 @@ on:
     branches: ["main"]
     paths:
       - "README.md"
+      - "README.en.md"
       - "docs/**"
       - "site/**"
       - "tools/build_site.py"

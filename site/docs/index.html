@@ -288,15 +288,15 @@
     <main class="doc-main">
       <div class="doc-eyebrow">
         <span id="docBreadcrumb"><span class="doc-eyebrow-group">加载中...</span></span>
-        <a id="docSourceLink" href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">编辑此页 (GitHub) ↗</a>
+        <a id="docSourceLink" href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener" data-i18n="editPage">编辑此页 (GitHub) ↗</a>
       </div>
       <article id="docContent" class="markdown">正在加载文档...</article>
 
       <div class="feedback-row">
-        <span>这页教程对你有帮助吗？</span>
+        <span data-i18n="feedbackPrompt">这页教程对你有帮助吗？</span>
         <div style="display:flex;gap:8px;align-items:center">
-          <button id="fbYes" class="btn btn-sm" type="button">👍 有帮助</button>
-          <button id="fbNo" class="btn btn-sm" type="button">👎 待改进</button>
+          <button id="fbYes" class="btn btn-sm" type="button" data-i18n="fbYes">👍 有帮助</button>
+          <button id="fbNo" class="btn btn-sm" type="button" data-i18n="fbNo">👎 待改进</button>
           <span id="fbThanks" style="color:var(--brand);font-weight:600"></span>
         </div>
       </div>
@@ -305,7 +305,7 @@
     </main>
 
     <aside class="toc-panel">
-      <div class="toc-title">On this page</div>
+      <div class="toc-title" data-i18n="tocTitle">On this page</div>
       <div id="docToc"></div>
     </aside>
   </div>
@@ -317,10 +317,10 @@
     <div class="footer-inner">
       <span>KoTandem Docs · Native Backend. Shared Kotlin. No JVM.</span>
       <div class="footer-links">
-        <a href="../">首页</a>
-        <a href="../debugger/">在线调试台</a>
-        <a href="../initializer/">初始化向导</a>
-        <a href="../architecture/">架构图册</a>
+        <a data-lang-href="../" href="../" data-i18n="footHome">首页</a>
+        <a data-lang-href="../debugger/" href="../debugger/" data-i18n="footDebugger">在线调试台</a>
+        <a data-lang-href="../initializer/" href="../initializer/" data-i18n="footWizard">初始化向导</a>
+        <a data-lang-href="../architecture/" href="../architecture/" data-i18n="footArch">架构图册</a>
       </div>
     </div>
   </footer>
@@ -356,9 +356,12 @@
     function rewriteUrl(fromRepoPath, rawHref, isImage) {
       if (!rawHref) return "#";
       if (/^(https?:|mailto:|#)/i.test(rawHref)) return rawHref;
-      const resolved = resolveRepoPath(fromRepoPath, rawHref);
+      const [cleanHref, queryAndHash] = rawHref.split("?");
+      const resolved = resolveRepoPath(fromRepoPath, cleanHref);
       if (!resolved) return rawHref;
       const target = resolved.path;
+      const langSuffix = window.KoTandemSite.getLang() === "en" ? "&lang=en" : "";
+      const langQuery = window.KoTandemSite.getLang() === "en" ? "?lang=en" : "";
       if (isImage) {
         if (target.startsWith("docs/architecture/")) return "../assets/diagrams/architecture/" + target.slice("docs/architecture/".length);
         if (target.startsWith("docs/engineering/")) return "../assets/diagrams/engineering/" + target.slice("docs/engineering/".length);
@@ -368,13 +371,14 @@
       }
       if (DOC_MAP.has(target)) {
         const entry = DOC_MAP.get(target);
-        return "?doc=" + encodeURIComponent(entry.id) + (resolved.hash ? "#" + encodeURIComponent(resolved.hash) : "");
+        return "?doc=" + encodeURIComponent(entry.id) + langSuffix + (resolved.hash ? "#" + encodeURIComponent(resolved.hash) : "");
       }
       if (DOC_MAP.has(target + "/README.md")) {
-        return "?doc=" + encodeURIComponent(DOC_MAP.get(target + "/README.md").id);
+        return "?doc=" + encodeURIComponent(DOC_MAP.get(target + "/README.md").id) + langSuffix;
       }
-      if (target === "debugger" || target === "initializer" || target === "architecture") {
-        return "../" + target + "/";
+      const toolMatch = target.match(/(?:^|\/)(debugger|initializer|architecture)$/);
+      if (toolMatch) {
+        return "../" + toolMatch[1] + "/" + langQuery;
       }
       return "https://github.com/kairowan/KoTandem/blob/main/" + target + (resolved.hash ? "#" + resolved.hash : "");
     }
@@ -760,6 +764,47 @@
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAnnotation(); });
     window.addEventListener("scroll", closeAnnotation, { passive: true });
 
+    const DOCS_I18N = {
+      zh: {
+        editPage: "编辑此页 (GitHub) ↗",
+        feedbackPrompt: "这页教程对你有帮助吗？",
+        fbYes: "👍 有帮助",
+        fbNo: "👎 待改进",
+        fbYesThanks: "感谢反馈！",
+        fbNoThanks: "感谢反馈，欢迎在 GitHub 提 Issue 帮助我们完善！",
+        tocTitle: "On this page",
+        tocEmpty: "本页无子标题",
+        loading: "正在加载...",
+        readTime: (m) => `约 ${m} 分钟阅读`,
+        loadErr: (e) => `文档加载失败：${e}`,
+        footHome: "首页",
+        footDebugger: "在线调试台",
+        footWizard: "初始化向导",
+        footArch: "架构图册",
+      },
+      en: {
+        editPage: "Edit on GitHub ↗",
+        feedbackPrompt: "Was this page helpful?",
+        fbYes: "👍 Helpful",
+        fbNo: "👎 Needs work",
+        fbYesThanks: "Thanks for the feedback!",
+        fbNoThanks: "Thanks! Feel free to open an issue on GitHub to help us improve.",
+        tocTitle: "On this page",
+        tocEmpty: "No subheadings on this page",
+        loading: "Loading...",
+        readTime: (m) => `${m} min read`,
+        loadErr: (e) => `Failed to load document: ${e}`,
+        footHome: "Home",
+        footDebugger: "Debugger",
+        footWizard: "Initializer",
+        footArch: "Architecture",
+      },
+    };
+
+    function docsUi() {
+      return DOCS_I18N[window.KoTandemSite.getLang()] || DOCS_I18N.zh;
+    }
+
     function renderSidebar() {
       const groups = new Map();
       for (const item of MANIFEST) {
@@ -769,15 +814,17 @@
       if (CURRENT_DOC) OPEN_GROUPS.add(CURRENT_DOC.group);
 
       const nav = document.getElementById("docNav");
+      const langSuffix = window.KoTandemSite.getLang() === "en" ? "&lang=en" : "";
       let html = "";
       for (const [group, items] of groups.entries()) {
         const isOpen = OPEN_GROUPS.has(group);
+        const groupLabel = window.KoTandemSite.docGroup(items[0]);
         html += `<div class="acc-group${isOpen ? " open" : ""}" data-group="${esc(group)}">`;
-        html += `<button type="button" class="acc-trigger"><span>${esc(group)}</span><span class="acc-chevron">›</span></button>`;
+        html += `<button type="button" class="acc-trigger"><span>${esc(groupLabel)}</span><span class="acc-chevron">›</span></button>`;
         html += `<div class="acc-items">`;
         for (const item of items) {
           const active = CURRENT_DOC && CURRENT_DOC.id === item.id ? " active" : "";
-          html += `<a class="doc-link${active}" href="?doc=${encodeURIComponent(item.id)}" data-doc-id="${esc(item.id)}">${esc(item.title)}</a>`;
+          html += `<a class="doc-link${active}" href="?doc=${encodeURIComponent(item.id)}${langSuffix}" data-doc-id="${esc(item.id)}">${esc(window.KoTandemSite.docTitle(item))}</a>`;
         }
         html += `</div></div>`;
       }
@@ -827,29 +874,63 @@
       if (!entry) return;
       CURRENT_DOC = entry;
       OPEN_GROUPS.add(entry.group);
+      const lang = window.KoTandemSite.getLang();
+      const useEn = lang === "en" && Boolean(entry.enContentPath);
+      const activeContentPath = useEn ? entry.enContentPath : entry.contentPath;
+      const activeRepoPath = useEn && entry.enRepoPath ? entry.enRepoPath : entry.repoPath;
+      const activeTitle = window.KoTandemSite.docTitle(entry);
+      const activeGroup = window.KoTandemSite.docGroup(entry);
+      const langSuffix = lang === "en" ? "&lang=en" : "";
+
       if (pushState) {
         const url = new URL(window.location.href);
         url.searchParams.set("doc", entry.id);
+        if (lang === "en") url.searchParams.set("lang", "en");
+        else url.searchParams.delete("lang");
         url.hash = "";
         history.pushState({ doc: entry.id }, "", url);
       }
-      document.title = `${entry.title} · KoTandem Docs`;
-      document.getElementById("docSourceLink").href = `https://github.com/kairowan/KoTandem/blob/main/${entry.repoPath}`;
+      document.title = `${activeTitle} · KoTandem Docs`;
+      document.getElementById("docSourceLink").href = `https://github.com/kairowan/KoTandem/blob/main/${activeRepoPath}`;
       document.getElementById("fbThanks").textContent = "";
       renderSidebar();
 
       const contentEl = document.getElementById("docContent");
-      contentEl.innerHTML = "<p style='color:var(--text-faint)'>正在加载...</p>";
+      contentEl.innerHTML = `<p style='color:var(--text-faint)'>${esc(docsUi().loading)}</p>`;
       try {
-        const resp = await fetch("content/" + entry.contentPath);
+        const resp = await fetch("content/" + activeContentPath);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const md = await resp.text();
-        const mins = Math.max(1, Math.round(md.replace(/\s+/g, "").length / 450));
+        const mins = Math.max(1, Math.round(md.replace(/\s+/g, "").length / (useEn ? 1100 : 450)));
         document.getElementById("docBreadcrumb").innerHTML =
-          `<span class="doc-eyebrow-group">${esc(entry.group)}</span> · 约 ${mins} 分钟阅读`;
+          `<span class="doc-eyebrow-group">${esc(activeGroup)}</span> · ${esc(docsUi().readTime(mins))}`;
 
-        const { html, headings } = renderMarkdown(md, entry.repoPath);
-        contentEl.innerHTML = html;
+        const { html, headings } = renderMarkdown(md, activeRepoPath);
+        const fallbackBanner = (lang === "en" && !useEn)
+          ? `<div class="i18n-notice">
+               <span><strong>English translation in progress:</strong> This deep reference page is currently maintained in Chinese. All 6 hands-on tutorials and the project overview are available in full English.</span>
+               <div style="display:flex;gap:8px;flex-wrap:wrap">
+                 <button type="button" class="btn btn-sm" id="switchZhBannerBtn">切换到中文界面</button>
+                 <a class="btn btn-sm btn-primary" href="?doc=tutorials/01-quickstart.md&lang=en" id="jumpEnTutBtn">English Tutorials →</a>
+               </div>
+             </div>`
+          : "";
+        contentEl.innerHTML = fallbackBanner + html;
+
+        const swBtn = document.getElementById("switchZhBannerBtn");
+        if (swBtn) swBtn.addEventListener("click", () => window.KoTandemSite.setLang("zh"));
+        const jtBtn = document.getElementById("jumpEnTutBtn");
+        if (jtBtn) jtBtn.addEventListener("click", (e) => { e.preventDefault(); loadDoc("tutorials/01-quickstart.md", true); });
+
+        // Intercept internal ?doc= links for seamless SPA navigation
+        contentEl.querySelectorAll('a[href^="?doc="]').forEach((a) => {
+          a.addEventListener("click", (e) => {
+            e.preventDefault();
+            const parsed = new URL(a.getAttribute("href"), window.location.href);
+            const targetId = parsed.searchParams.get("doc");
+            if (targetId) loadDoc(targetId, true);
+          });
+        });
 
         // Bind floating copy buttons
         contentEl.querySelectorAll("[data-raw-copy]").forEach((btn) => {
@@ -881,16 +962,23 @@
         const tocEl = document.getElementById("docToc");
         tocEl.innerHTML = headings.length
           ? headings.map((h, i) => `<a class="toc-item lvl-${h.level}${i === 0 ? " active" : ""}" href="#${esc(h.id)}">${esc(h.text)}</a>`).join("")
-          : '<span style="color:var(--text-faint)">本页无子标题</span>';
+          : `<span style="color:var(--text-faint)">${esc(docsUi().tocEmpty)}</span>`;
         bindScrollSpy(headings);
 
         // Prev / Next Pagination Cards
         const idx = MANIFEST.indexOf(entry);
         const prev = idx > 0 ? MANIFEST[idx - 1] : null;
         const next = idx + 1 < MANIFEST.length ? MANIFEST[idx + 1] : null;
-        document.getElementById("docPager").innerHTML =
-          (prev ? `<a class="pager-card prev" href="?doc=${encodeURIComponent(prev.id)}"><div class="pager-dir">← Previous</div><div class="pager-title">${esc(prev.title)}</div></a>` : "<div></div>") +
-          (next ? `<a class="pager-card next" href="?doc=${encodeURIComponent(next.id)}"><div class="pager-dir">Next →</div><div class="pager-title">${esc(next.title)}</div></a>` : "<div></div>");
+        const pagerEl = document.getElementById("docPager");
+        pagerEl.innerHTML =
+          (prev ? `<a class="pager-card prev" href="?doc=${encodeURIComponent(prev.id)}${langSuffix}" data-pager-doc="${esc(prev.id)}"><div class="pager-dir">← Previous</div><div class="pager-title">${esc(window.KoTandemSite.docTitle(prev))}</div></a>` : "<div></div>") +
+          (next ? `<a class="pager-card next" href="?doc=${encodeURIComponent(next.id)}${langSuffix}" data-pager-doc="${esc(next.id)}"><div class="pager-dir">Next →</div><div class="pager-title">${esc(window.KoTandemSite.docTitle(next))}</div></a>` : "<div></div>");
+        pagerEl.querySelectorAll("[data-pager-doc]").forEach((a) => {
+          a.addEventListener("click", (e) => {
+            e.preventDefault();
+            loadDoc(a.getAttribute("data-pager-doc"), true);
+          });
+        });
 
         if (window.location.hash) {
           const anchor = document.getElementById(decodeURIComponent(window.location.hash.slice(1)));
@@ -899,26 +987,36 @@
           window.scrollTo({ top: 0 });
         }
       } catch (err) {
-        contentEl.innerHTML = `<p style="color:var(--rose)">文档加载失败：${esc(err.message)}</p>`;
+        contentEl.innerHTML = `<p style="color:var(--rose)">${esc(docsUi().loadErr(err.message))}</p>`;
       }
     }
 
     document.getElementById("fbYes").addEventListener("click", () => {
-      document.getElementById("fbThanks").textContent = "感谢反馈！";
+      document.getElementById("fbThanks").textContent = docsUi().fbYesThanks;
     });
     document.getElementById("fbNo").addEventListener("click", () => {
-      document.getElementById("fbThanks").textContent = "感谢反馈，欢迎在 GitHub 提 Issue 帮助我们完善！";
+      document.getElementById("fbThanks").textContent = docsUi().fbNoThanks;
     });
 
     async function boot() {
       const resp = await fetch("manifest.json");
       MANIFEST = await resp.json();
-      DOC_MAP = new Map(MANIFEST.map((d) => [d.repoPath, d]));
+      DOC_MAP = new Map();
+      for (const d of MANIFEST) {
+        DOC_MAP.set(d.repoPath, d);
+        if (d.enRepoPath) DOC_MAP.set(d.enRepoPath, d);
+      }
       const params = new URLSearchParams(window.location.search);
       const requested = params.get("doc") || "tutorials/01-quickstart.md";
       window.addEventListener("popstate", () => {
         const p = new URLSearchParams(window.location.search);
         loadDoc(p.get("doc") || "tutorials/01-quickstart.md", false);
+      });
+      window.KoTandemSite.registerI18n(DOCS_I18N, () => {
+        document.querySelectorAll("[data-lang-href]").forEach((a) => {
+          a.setAttribute("href", window.KoTandemSite.withLang(a.getAttribute("data-lang-href")));
+        });
+        if (CURRENT_DOC) loadDoc(CURRENT_DOC.id, false);
       });
       await loadDoc(requested, false);
     }

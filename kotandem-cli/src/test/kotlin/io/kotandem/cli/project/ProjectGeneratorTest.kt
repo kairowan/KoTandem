@@ -1,5 +1,6 @@
 package io.kotandem.cli.project
 
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -134,5 +135,132 @@ class ProjectGeneratorTest {
         assertEquals(JsonPrimitive(1), summary["skipped"])
         val checks = json["checks"] as JsonArray
         assertEquals(2, checks.size)
+    }
+
+    @Test
+    fun fullstackPresetGeneratesBackendKmpAndroidAndIosShells() {
+        val command = parseCommand(
+            arrayOf("init", "shop-app", "--package", "dev.example.shop", "--preset", "fullstack", "--dry-run", "--json")
+        ) as InitCommand
+        val spec = resolveProjectSpec(command)
+        assertEquals(ClientKind.KMP_SHARED, spec.client)
+        assertEquals(DatabaseKind.SQLITE, spec.database)
+        assertTrue(spec.offline)
+        assertTrue(spec.androidApp)
+        assertTrue(spec.iosApp)
+        assertEquals("ShopAppClient", spec.frameworkBaseName())
+
+        val plan = planProject(spec, sdkHome = null)
+        val paths = plan.files.map { it.relativePath }.toSet()
+        assertTrue("android/build.gradle.kts" in paths)
+        assertTrue("android/src/main/AndroidManifest.xml" in paths)
+        assertTrue("android/src/main/kotlin/dev/example/shop/android/bootstrap/AppContainer.kt" in paths)
+        assertTrue("android/src/main/kotlin/dev/example/shop/android/app/MainActivity.kt" in paths)
+        assertTrue("android/src/main/kotlin/dev/example/shop/android/sync/GreetingSyncWorker.kt" in paths)
+        assertTrue("ios/Sources/ShopAppApp.swift" in paths)
+        assertTrue("ios/Sources/GreetingViewModel.swift" in paths)
+        assertTrue("ios/Sources/ContentView.swift" in paths)
+        assertTrue("ios/README.md" in paths)
+
+        val settings = plan.files.first { it.relativePath == "settings.gradle.kts" }.bytes.decodeToString()
+        val rootBuild = plan.files.first { it.relativePath == "build.gradle.kts" }.bytes.decodeToString()
+        val androidBuild = plan.files.first { it.relativePath == "android/build.gradle.kts" }.bytes.decodeToString()
+        val buildScript = plan.files.first { it.relativePath == "build.sh" }.bytes.decodeToString()
+        val manifest = plan.files.first { it.relativePath == "kotandem.yaml" }.bytes.decodeToString()
+        assertTrue("include(\"android\")" in settings)
+        assertTrue("com.android.tools.build:gradle:9.2.1" in rootBuild)
+        assertTrue("kotandem-offline-room" in androidBuild)
+        assertTrue("androidx.work:work-runtime" in androidBuild)
+        assertTrue("./gradlew --configuration-cache --console=plain -PkoTarget=jvm -PkoAndroid=true :android:assembleDebug" in buildScript)
+        assertTrue("android: true" in manifest)
+        assertTrue("ios: true" in manifest)
+    }
+
+    @Test
+    fun rejectsMobileShellFlagsWithoutKmpShared() {
+        assertFailsWith<CliUsageException> {
+            resolveProjectSpec(InitCommand(target = Path.of("demo"), androidApp = true))
+        }
+        assertFailsWith<CliUsageException> {
+            resolveProjectSpec(InitCommand(target = Path.of("demo"), iosApp = true))
+        }
+    }
+
+    @Test
+    fun fullFeatureOfflineAndTestGeneratorsPlanEndToEndSlice() {
+        val fullCommand = parseCommand(arrayOf("generate", "feature", "product", "--full")) as FeatureCommand
+        assertTrue(fullCommand.full)
+        assertEquals(OfflineCommand("order"), parseCommand(arrayOf("generate", "offline", "order")))
+        assertEquals(TestCommand("order"), parseCommand(arrayOf("generate", "test", "order")))
+
+        val tempRoot = Files.createTempDirectory("kotandem-fullstack-test")
+        try {
+            val spec = resolveProjectSpec(
+                InitCommand(
+                    target = tempRoot.resolve("demo-shop"),
+                    packageName = "dev.example.shop",
+                    preset = ProjectPreset.FULLSTACK,
+                )
+            )
+            val projectDir = tempRoot.resolve("demo-shop")
+            val initPlan = planProject(spec, sdkHome = null)
+            for (entry in initPlan.files) {
+                val target = projectDir.resolve(entry.relativePath)
+                Files.createDirectories(target.parent)
+                Files.write(target, entry.bytes)
+            }
+            val manifest = readProjectManifest(projectDir)
+            assertTrue(manifest.offline)
+            assertTrue(manifest.androidApp)
+            assertTrue(manifest.iosApp)
+
+            val project = KoTandemProject(
+                root = projectDir,
+                appPackage = "dev.example.shop",
+                modules = moduleDirectories(projectDir),
+                contractModule = "contract",
+                clientModule = "client",
+                serverModule = "server",
+                sdk = null,
+                sdkMode = SdkMode.LOCAL,
+                clientKind = ClientKind.KMP_SHARED,
+                offline = true,
+                androidApp = true,
+                iosApp = true,
+            )
+
+            val fullPlan = planFullFeature(project, "product")
+            applyPlan(projectDir, fullPlan)
+            val createdPaths = fullPlan.files.map { it.relativePath }.toSet()
+            assertTrue("contract/src/commonMain/kotlin/dev/example/shop/contract/api/ProductApi.kt" in createdPaths)
+            assertTrue("contract/src/commonMain/kotlin/dev/example/shop/contract/dto/ProductDto.kt" in createdPaths)
+            assertTrue("server/src/commonMain/kotlin/dev/example/shop/server/service/ProductService.kt" in createdPaths)
+            assertTrue("server/src/commonMain/kotlin/dev/example/shop/server/persistence/ProductEntity.kt" in createdPaths)
+            assertTrue("server/src/commonMain/kotlin/dev/example/shop/server/persistence/ProductRepository.kt" in createdPaths)
+            assertTrue("server/sql/002_create_products.sql" in createdPaths)
+            assertTrue("client/src/commonMain/kotlin/dev/example/shop/client/sdk/ProductClient.kt" in createdPaths)
+            assertTrue("client/src/commonTest/kotlin/dev/example/shop/client/sdk/ProductClientTest.kt" in createdPaths)
+            assertTrue("server/src/commonTest/kotlin/dev/example/shop/server/service/ProductServiceTest.kt" in createdPaths)
+
+            val clientSource = Files.readString(
+                projectDir.resolve("client/src/commonMain/kotlin/dev/example/shop/client/sdk/ProductClient.kt")
+            )
+            assertTrue("OfflineRepository" in clientSource)
+            assertTrue("OfflineWriteQueue" in clientSource)
+
+            val migrationSql = Files.readString(projectDir.resolve("server/sql/002_create_products.sql"))
+            assertTrue("CREATE TABLE IF NOT EXISTS products" in migrationSql)
+
+            // 单独先生成普通 feature，再分别补充 offline 与 test 切片。
+            applyPlan(projectDir, planFeature(project, "order"))
+            val offlinePlan = planOfflineClient(project, "order")
+            applyPlan(projectDir, offlinePlan)
+            assertTrue(Files.isRegularFile(projectDir.resolve("client/src/commonMain/kotlin/dev/example/shop/client/sdk/OrderClient.kt")))
+            val testPlan = planFeatureTests(project, "order")
+            applyPlan(projectDir, testPlan)
+            assertTrue(Files.isRegularFile(projectDir.resolve("server/src/commonTest/kotlin/dev/example/shop/server/service/OrderServiceTest.kt")))
+        } finally {
+            tempRoot.toFile().deleteRecursively()
+        }
     }
 }

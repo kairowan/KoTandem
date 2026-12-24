@@ -8,11 +8,12 @@ import kotlinx.serialization.json.put
 
 internal const val CLI_VERSION = "0.1.0-SNAPSHOT"
 
-/** 项目初始化预设，统一映射客户端形态、数据库适配器与离线能力默认值。 */
+/** 项目初始化预设，统一映射客户端形态、数据库适配器、离线能力与移动端宿主壳默认值。 */
 internal enum class ProjectPreset(val cliValue: String) {
     MINIMAL("minimal"),
     BACKEND("backend"),
     KMP_MOBILE("kmp-mobile"),
+    FULLSTACK("fullstack"),
     ;
 
     companion object {
@@ -65,6 +66,8 @@ internal data class ProjectSpec(
     val client: ClientKind = ClientKind.NATIVE_CLI,
     val database: DatabaseKind = DatabaseKind.NONE,
     val offline: Boolean = false,
+    val androidApp: Boolean = false,
+    val iosApp: Boolean = false,
     val sdkMode: SdkMode = SdkMode.LOCAL,
     val sdkVersion: String = CLI_VERSION,
     val mavenRepo: String? = null,
@@ -74,12 +77,17 @@ internal data class ProjectSpec(
         get() = client != ClientKind.NATIVE_CLI ||
             database != DatabaseKind.NONE ||
             offline ||
+            androidApp ||
+            iosApp ||
             sdkMode != SdkMode.LOCAL
 
-    /** 生成用于 iOS XCFramework 的大驼峰名称，只包含安全 ASCII 字母与数字。 */
-    fun frameworkBaseName(): String = name.split('-')
+    /** 生成用于 iOS XCFramework 与 SwiftUI 入口的大驼峰基础名称，只包含安全 ASCII 字母与数字。 */
+    fun appTypePrefix(): String = name.split('-')
         .filter { it.isNotEmpty() }
-        .joinToString("") { part -> part.replaceFirstChar { it.uppercaseChar() } } + "Client"
+        .joinToString("") { part -> part.replaceFirstChar { it.uppercaseChar() } }
+
+    /** 生成用于 iOS XCFramework 的大驼峰名称，只包含安全 ASCII 字母与数字。 */
+    fun frameworkBaseName(): String = appTypePrefix() + "Client"
 
     /** 输出稳定的规格 JSON 对象，供 --json 与外部工具（如 IDE 插件或自动化脚本）消费。 */
     fun toJson(): JsonObject = buildJsonObject {
@@ -89,6 +97,8 @@ internal data class ProjectSpec(
         put("client", client.cliValue)
         put("database", database.cliValue)
         put("offline", offline)
+        put("androidApp", androidApp)
+        put("iosApp", iosApp)
         put("sdkMode", sdkMode.cliValue)
         put("sdkVersion", sdkVersion)
         put("mavenRepo", mavenRepo?.let { JsonPrimitive(it) } ?: JsonNull)

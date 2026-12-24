@@ -19,6 +19,8 @@ internal data class InitCommand(
     val client: ClientKind? = null,
     val database: DatabaseKind? = null,
     val offline: Boolean? = null,
+    val androidApp: Boolean? = null,
+    val iosApp: Boolean? = null,
     val sdkMode: SdkMode = SdkMode.LOCAL,
     val sdkVersion: String = CLI_VERSION,
     val mavenRepo: String? = null,
@@ -26,14 +28,21 @@ internal data class InitCommand(
     val json: Boolean = false,
 ) : Command
 
-/** 在现有工程中生成共享契约、服务端实现桩和生成任务接线。 */
+/** 在现有工程中生成共享契约、服务端实现桩和生成任务接线；--full 追加持久化、迁移与客户端离线切片。 */
 internal data class FeatureCommand(
     val name: String,
     val http: Boolean = false,
+    val full: Boolean = false,
 ) : Command
 
 /** 在现有持久化包中生成实体和仓储接口。 */
 internal data class RepositoryCommand(val name: String) : Command
+
+/** 在 KMP 客户端模块中生成面向指定功能的离线缓存与写队列门面及测试。 */
+internal data class OfflineCommand(val name: String) : Command
+
+/** 为指定功能生成服务端与共享客户端测试骨架。 */
+internal data class TestCommand(val name: String) : Command
 
 /** 为现有后端模块追加下一个事务版本脚本。 */
 internal data class MigrationCommand(val name: String) : Command

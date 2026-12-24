@@ -35,18 +35,27 @@ internal fun resolveProjectSpec(command: InitCommand): ProjectSpec {
     if (!validPackage(pkg)) throw CliUsageException("Invalid Kotlin package")
     val defaultClient = when (command.preset) {
         ProjectPreset.MINIMAL, ProjectPreset.BACKEND -> ClientKind.NATIVE_CLI
-        ProjectPreset.KMP_MOBILE -> ClientKind.KMP_SHARED
+        ProjectPreset.KMP_MOBILE, ProjectPreset.FULLSTACK -> ClientKind.KMP_SHARED
     }
     val defaultDatabase = when (command.preset) {
         ProjectPreset.MINIMAL -> DatabaseKind.NONE
-        ProjectPreset.BACKEND, ProjectPreset.KMP_MOBILE -> DatabaseKind.SQLITE
+        ProjectPreset.BACKEND, ProjectPreset.KMP_MOBILE, ProjectPreset.FULLSTACK -> DatabaseKind.SQLITE
     }
-    val defaultOffline = command.preset == ProjectPreset.KMP_MOBILE
+    val defaultOffline = command.preset == ProjectPreset.KMP_MOBILE || command.preset == ProjectPreset.FULLSTACK
+    val defaultMobileShell = command.preset == ProjectPreset.FULLSTACK
     val client = command.client ?: defaultClient
     val database = command.database ?: defaultDatabase
     val offline = command.offline ?: (defaultOffline && client == ClientKind.KMP_SHARED)
+    val androidApp = command.androidApp ?: (defaultMobileShell && client == ClientKind.KMP_SHARED)
+    val iosApp = command.iosApp ?: (defaultMobileShell && client == ClientKind.KMP_SHARED)
     if (offline && client != ClientKind.KMP_SHARED) {
-        throw CliUsageException("--offline requires --client kmp-shared or --preset kmp-mobile")
+        throw CliUsageException("--offline requires --client kmp-shared, --preset kmp-mobile or --preset fullstack")
+    }
+    if (androidApp && client != ClientKind.KMP_SHARED) {
+        throw CliUsageException("--android-app requires --client kmp-shared, --preset kmp-mobile or --preset fullstack")
+    }
+    if (iosApp && client != ClientKind.KMP_SHARED) {
+        throw CliUsageException("--ios-app requires --client kmp-shared, --preset kmp-mobile or --preset fullstack")
     }
     return ProjectSpec(
         name = name,
@@ -55,6 +64,8 @@ internal fun resolveProjectSpec(command: InitCommand): ProjectSpec {
         client = client,
         database = database,
         offline = offline,
+        androidApp = androidApp,
+        iosApp = iosApp,
         sdkMode = command.sdkMode,
         sdkVersion = command.sdkVersion,
         mavenRepo = command.mavenRepo,
@@ -154,6 +165,42 @@ internal fun planProject(spec: ProjectSpec, sdkHome: Path?): ProjectPlan {
         )
     }
 
+    if (spec.androidApp) {
+        putText("android/build.gradle.kts", renderAndroidAppBuild(spec))
+        putTemplate("AndroidManifest.xml", "android/src/main/AndroidManifest.xml", values = basicValues)
+        val containerTemplate = if (spec.offline) "AndroidAppContainerOffline.kt" else "AndroidAppContainer.kt"
+        val activityTemplate = if (spec.offline) "AndroidMainActivityOffline.kt" else "AndroidMainActivity.kt"
+        putTemplate(
+            containerTemplate,
+            "android/src/main/kotlin/$base/android/bootstrap/AppContainer.kt",
+            values = basicValues,
+        )
+        putTemplate(
+            activityTemplate,
+            "android/src/main/kotlin/$base/android/app/MainActivity.kt",
+            values = basicValues,
+        )
+        if (spec.offline) {
+            putTemplate(
+                "AndroidSyncWorker.kt",
+                "android/src/main/kotlin/$base/android/sync/GreetingSyncWorker.kt",
+                values = basicValues,
+            )
+        }
+    }
+
+    if (spec.iosApp) {
+        val iosValues = mapOf(
+            "name" to spec.name,
+            "AppPrefix" to spec.appTypePrefix(),
+            "Framework" to spec.frameworkBaseName(),
+        )
+        putTemplate("IosApp.swift", "ios/Sources/${spec.appTypePrefix()}App.swift", values = iosValues)
+        putTemplate("IosViewModel.swift", "ios/Sources/GreetingViewModel.swift", values = iosValues)
+        putTemplate("IosContentView.swift", "ios/Sources/ContentView.swift", values = iosValues)
+        putTemplate("IosReadme.md", "ios/README.md", values = iosValues)
+    }
+
     if (spec.sdkMode == SdkMode.LOCAL && sdkHome != null) {
         putText(".kotandem-home", "$sdkHome\n")
     }
@@ -207,6 +254,11 @@ private fun renderProjectManifest(spec: ProjectSpec): String = buildString {
     appendLine("    database: ${spec.database.cliValue}")
     appendLine("  contract:")
     appendLine("    module: contract")
+    if (spec.androidApp || spec.iosApp) {
+        appendLine("  mobile:")
+        appendLine("    android: ${spec.androidApp}")
+        appendLine("    ios: ${spec.iosApp}")
+    }
 }
 
 private fun renderModularSettings(spec: ProjectSpec): String = buildString {
@@ -225,6 +277,9 @@ private fun renderModularSettings(spec: ProjectSpec): String = buildString {
     }
     appendLine("        mavenCentral()")
     appendLine("        gradlePluginPortal()")
+    if (spec.androidApp) {
+        appendLine("        if (providers.gradleProperty(\"koAndroid\").orNull == \"true\") google()")
+    }
     appendLine("    }")
     appendLine("}")
     appendLine("dependencyResolutionManagement {")
@@ -234,6 +289,9 @@ private fun renderModularSettings(spec: ProjectSpec): String = buildString {
         spec.mavenRepo?.let { appendLine("        maven { url = uri(\"$it\") }") }
     }
     appendLine("        mavenCentral()")
+    if (spec.androidApp) {
+        appendLine("        if (providers.gradleProperty(\"koAndroid\").orNull == \"true\") google()")
+    }
     appendLine("    }")
     appendLine("}")
     if (spec.sdkMode == SdkMode.LOCAL) {
@@ -243,9 +301,26 @@ private fun renderModularSettings(spec: ProjectSpec): String = buildString {
     appendLine("val clientOnly = providers.gradleProperty(\"koTarget\").orNull in setOf(\"iosArm64\", \"iosSimulatorArm64\", \"js\")")
     appendLine("include(\"contract\", \"client\")")
     appendLine("if (!clientOnly) include(\"server\")")
+    if (spec.androidApp) {
+        appendLine("if (providers.gradleProperty(\"koAndroid\").orNull == \"true\") include(\"android\")")
+    }
 }
 
 private fun renderModularRootBuild(spec: ProjectSpec): String = buildString {
+    if (spec.androidApp) {
+        appendLine("buildscript {")
+        appendLine("    if (providers.gradleProperty(\"koAndroid\").orNull == \"true\") {")
+        appendLine("        repositories {")
+        appendLine("            google()")
+        appendLine("            mavenCentral()")
+        appendLine("        }")
+        appendLine("        dependencies {")
+        appendLine("            classpath(\"com.android.tools.build:gradle:9.2.1\")")
+        appendLine("        }")
+        appendLine("    }")
+        appendLine("}")
+        appendLine()
+    }
     appendLine("plugins {")
     appendLine("    alias(libs.plugins.multiplatform) apply false")
     appendLine("    alias(libs.plugins.serialization) apply false")
@@ -426,6 +501,10 @@ private fun renderServerBuild(spec: ProjectSpec): String = buildString {
     }
     appendLine("        implementation(libs.coroutines)")
     appendLine("    }")
+    appendLine("    sourceSets.commonTest.dependencies {")
+    appendLine("        implementation(kotlin(\"test\"))")
+    appendLine("        implementation(libs.coroutines.test)")
+    appendLine("    }")
     val driverArtifact = when (spec.database) {
         DatabaseKind.SQLITE -> "kotandem-data-sqlite"
         DatabaseKind.POSTGRES -> "kotandem-data-postgres"
@@ -438,6 +517,36 @@ private fun renderServerBuild(spec: ProjectSpec): String = buildString {
         appendLine("            implementation(${dependencyNotation(spec, driverArtifact)})")
         appendLine("        }")
         appendLine("    }")
+    }
+    appendLine("}")
+}
+
+private fun renderAndroidAppBuild(spec: ProjectSpec): String = buildString {
+    appendLine("plugins {")
+    appendLine("    id(\"com.android.application\")")
+    appendLine("}")
+    appendLine()
+    appendLine("val sdkVersion = rootProject.extra[\"kotandemSdkVersion\"] as String")
+    appendLine()
+    appendLine("android {")
+    appendLine("    namespace = \"${spec.packageName}.android\"")
+    appendLine("    compileSdk = 37")
+    appendLine("    defaultConfig {")
+    appendLine("        applicationId = \"${spec.packageName}.android\"")
+    appendLine("        minSdk = 23")
+    appendLine("        targetSdk = 36")
+    appendLine("        versionCode = 1")
+    appendLine("        versionName = \"0.1.0\"")
+    appendLine("    }")
+    appendLine("}")
+    appendLine()
+    appendLine("dependencies {")
+    append(renderBomDependency(spec, "    "))
+    appendLine("    implementation(project(\":client\"))")
+    appendLine("    implementation(libs.coroutines)")
+    if (spec.offline) {
+        appendLine("    implementation(${dependencyNotation(spec, "kotandem-offline-room")})")
+        appendLine("    implementation(\"androidx.work:work-runtime:2.11.2\")")
     }
     appendLine("}")
 }
@@ -481,8 +590,15 @@ private fun renderModularBuildScript(spec: ProjectSpec): String = buildString {
         appendLine("        ./gradlew --configuration-cache --console=plain :client:assemble${framework}XCFramework")
         appendLine("        echo \"client/build/XCFrameworks/release/$framework.xcframework\"")
         appendLine("        ;;")
+        if (spec.androidApp) {
+            appendLine("    android)")
+            appendLine("        ./gradlew --configuration-cache --console=plain -PkoTarget=jvm -PkoAndroid=true :android:assembleDebug")
+            appendLine("        echo \"android/build/outputs/apk/debug/android-debug.apk\"")
+            appendLine("        ;;")
+        }
         appendLine("    *)")
-        appendLine("        echo \"Usage: ./build.sh [all|test|ios|xcframework]\" >&2")
+        val usage = if (spec.androidApp) "all|test|ios|xcframework|android" else "all|test|ios|xcframework"
+        appendLine("        echo \"Usage: ./build.sh [$usage]\" >&2")
         appendLine("        exit 2")
         appendLine("        ;;")
         appendLine("esac")
@@ -535,6 +651,13 @@ private fun renderModularReadme(spec: ProjectSpec): String = buildString {
     appendLine()
     appendLine("- 预设：`${spec.preset.cliValue}`")
     appendLine("- 客户端形态：`${spec.client.cliValue}`${if (spec.offline) "（已启用 `kotandem-offline`）" else ""}")
+    if (spec.androidApp || spec.iosApp) {
+        val shells = buildList {
+            if (spec.androidApp) add("Android (`:android`)")
+            if (spec.iosApp) add("iOS SwiftUI (`ios/`)")
+        }.joinToString(" + ")
+        appendLine("- 移动端宿主：$shells")
+    }
     appendLine("- 数据库适配器：`${spec.database.cliValue}`")
     appendLine("- SDK 消费模式：`${spec.sdkMode.cliValue}`（`${spec.sdkVersion}`）")
     appendLine()
@@ -548,9 +671,21 @@ private fun renderModularReadme(spec: ProjectSpec): String = buildString {
         appendLine("./build.sh test         # 仅运行 KMP 共享客户端测试")
         appendLine("./build.sh ios          # 在 macOS 上编译 iOS Simulator 目标")
         appendLine("./build.sh xcframework  # 在 macOS 上导出 ${spec.frameworkBaseName()}.xcframework")
+        if (spec.androidApp) {
+            appendLine("./build.sh android      # 构建 Android 调试 APK（需配置 Android SDK）")
+        }
         appendLine("```")
         appendLine()
-        appendLine("Android 工程可通过 `:client` 的 JVM 构件接入；iOS Xcode 工程可直接引入导出的 XCFramework。")
+        if (spec.androidApp) {
+            appendLine("Android 宿主模块位于 `android/`（已接入 `:client`${if (spec.offline) "、Room 离线存储、Keystore 与 WorkManager" else ""}），模拟器默认连接 `http://10.0.2.2:8080`。")
+        } else {
+            appendLine("Android 工程可通过 `:client` 的 JVM 构件接入。")
+        }
+        if (spec.iosApp) {
+            appendLine("iOS SwiftUI 壳源码位于 `ios/Sources/`，执行 `./build.sh xcframework` 后按 `ios/README.md` 接入 Xcode。")
+        } else {
+            appendLine("iOS Xcode 工程可直接引入导出的 XCFramework。")
+        }
     } else {
         appendLine("运行 `./build.sh` 构建原生服务端与命令行客户端可执行文件，启动前通过环境变量 `KOTANDEM_TOKEN` 提供演示令牌。")
     }

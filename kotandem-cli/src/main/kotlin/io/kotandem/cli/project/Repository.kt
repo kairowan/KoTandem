@@ -5,7 +5,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /** 规划实体与仓储接口文件，并补齐 repositories 注册和 kotandem-data 依赖。 */
-internal fun planRepository(project: KoTandemProject, name: String): GenerationPlan {
+internal fun planRepository(
+    project: KoTandemProject,
+    name: String,
+    buildOverride: String? = null,
+    moduleBuildOverride: String? = null,
+): GenerationPlan {
     if (!validRepositoryName(name)) throw CliUsageException("Invalid repository name")
     val module = project.serverModule
     val base = project.appPackage.replace('.', '/')
@@ -16,7 +21,7 @@ internal fun planRepository(project: KoTandemProject, name: String): GenerationP
     if (!Files.isDirectory(resolveSafe(project.root, "$moduleKotlin/$base"))) {
         throw CliRuntimeException("Application package directory does not exist: $moduleKotlin/$base")
     }
-    val buildOriginal = readExisting(project.root, "build.gradle.kts")
+    val buildOriginal = buildOverride ?: readExisting(project.root, "build.gradle.kts")
         ?: throw CliRuntimeException("Missing build.gradle.kts")
     val defaultPackage = "${project.appPackage}.$module.persistence"
     val registrations = dataRegistrations(buildOriginal, "repositories")
@@ -58,7 +63,7 @@ internal fun planRepository(project: KoTandemProject, name: String): GenerationP
     }
     var build = buildOriginal
     val moduleBuildPath = "$module/build.gradle.kts"
-    val moduleBuildOriginal = readExisting(project.root, moduleBuildPath)
+    val moduleBuildOriginal = moduleBuildOverride ?: readExisting(project.root, moduleBuildPath)
     var moduleBuild = moduleBuildOriginal
     if (registrations.none { it.second == persistencePackage }) {
         val serverLet = findServerLetBlock(build, module)
@@ -69,7 +74,7 @@ internal fun planRepository(project: KoTandemProject, name: String): GenerationP
             appendToBlock(build, close, "repositories(project(\":$module\"), \"$persistencePackage\")")
         }
     }
-    if (!hasDataDependency(project.root, module, build)) {
+    if (!hasDataDependency(project.root, module, build, moduleBuild)) {
         val version = Regex("\\bsdkVersion\\s*=\\s*\"([A-Za-z0-9_.+-]+)\"").find(build)?.groupValues?.get(1)
             ?: throw CliRuntimeException(
                 "Add io.kotandem:kotandem-data to the :$module commonMain dependencies and rerun " +
@@ -102,7 +107,7 @@ internal fun planRepository(project: KoTandemProject, name: String): GenerationP
     )
 }
 
-private fun tableName(typeName: String): String {
+internal fun tableName(typeName: String): String {
     val base = snakeCase(typeName)
     return when {
         base.endsWith("s") || base.endsWith("x") || base.endsWith("z") ||
@@ -113,10 +118,10 @@ private fun tableName(typeName: String): String {
     }
 }
 
-private fun hasDataDependency(root: Path, module: String, buildText: String): Boolean {
+private fun hasDataDependency(root: Path, module: String, buildText: String, moduleBuildText: String?): Boolean {
     val dependency = Regex("\\b(?:implementation|api|compileOnly)\\s*\\([^\\n)]*kotandem-data")
     if (dependency.containsMatchIn(buildText)) return true
-    val moduleBuild = try {
+    val moduleBuild = moduleBuildText ?: try {
         readExisting(root, "$module/build.gradle.kts")
     } catch (_: CliFailure) {
         null
@@ -124,7 +129,7 @@ private fun hasDataDependency(root: Path, module: String, buildText: String): Bo
     return dependency.containsMatchIn(moduleBuild)
 }
 
-private fun detectSchema(directory: Path): String {
+internal fun detectSchema(directory: Path): String {
     if (!Files.isDirectory(directory)) return "kotandem"
     val schemas = linkedSetOf<String>()
     try {

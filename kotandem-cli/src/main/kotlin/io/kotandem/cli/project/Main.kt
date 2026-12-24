@@ -34,12 +34,27 @@ private fun runCli(args: Array<String>): Int {
             }
             is FeatureCommand -> {
                 val project = loadProject(currentDirectory())
-                executeGeneration("Feature '${command.name}'", planFeature(project, command.name, command.http), project)
+                val plan = if (command.full) {
+                    planFullFeature(project, command.name, command.http)
+                } else {
+                    planFeature(project, command.name, command.http)
+                }
+                executeGeneration("Feature '${command.name}'", plan, project)
                 0
             }
             is RepositoryCommand -> {
                 val project = loadProject(currentDirectory())
                 executeGeneration("Repository '${command.name}'", planRepository(project, command.name), project)
+                0
+            }
+            is OfflineCommand -> {
+                val project = loadProject(currentDirectory())
+                executeGeneration("Offline client '${command.name}'", planOfflineClient(project, command.name), project)
+                0
+            }
+            is TestCommand -> {
+                val project = loadProject(currentDirectory())
+                executeGeneration("Tests '${command.name}'", planFeatureTests(project, command.name), project)
                 0
             }
             is MigrationCommand -> {

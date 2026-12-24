@@ -15,12 +15,18 @@ internal data class KoTandemProject(
     val sdk: Path?,
     val sdkMode: SdkMode = SdkMode.LOCAL,
     val clientKind: ClientKind = ClientKind.NATIVE_CLI,
+    val offline: Boolean = false,
+    val androidApp: Boolean = false,
+    val iosApp: Boolean = false,
 )
 
 /** 从可选的 kotandem.yaml 清单读取到的轻量工程元数据。 */
 internal data class ProjectManifestInfo(
     val sdkMode: SdkMode,
     val clientKind: ClientKind,
+    val offline: Boolean = false,
+    val androidApp: Boolean = false,
+    val iosApp: Boolean = false,
 )
 
 /** 从工程根目录的可选 kotandem.yaml 读取 SDK 模式与客户端形态，缺省时按本地原生工程处理。 */
@@ -35,6 +41,9 @@ internal fun readProjectManifest(root: Path): ProjectManifestInfo {
     var section = ""
     var mode: SdkMode? = null
     var client: ClientKind? = null
+    var offline = false
+    var androidApp = false
+    var iosApp = false
     for (raw in text.lines()) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
@@ -47,11 +56,23 @@ internal fun readProjectManifest(root: Path): ProjectManifestInfo {
             indent == 4 && section == "client" && trimmed.startsWith("kind:") -> {
                 client = ClientKind.parse(trimmed.substringAfter(':').trim().trim('"', '\''))
             }
+            indent == 4 && section == "client" && trimmed.startsWith("offline:") -> {
+                offline = trimmed.substringAfter(':').trim().equals("true", ignoreCase = true)
+            }
+            indent == 4 && section == "mobile" && trimmed.startsWith("android:") -> {
+                androidApp = trimmed.substringAfter(':').trim().equals("true", ignoreCase = true)
+            }
+            indent == 4 && section == "mobile" && trimmed.startsWith("ios:") -> {
+                iosApp = trimmed.substringAfter(':').trim().equals("true", ignoreCase = true)
+            }
         }
     }
     return ProjectManifestInfo(
         sdkMode = mode ?: SdkMode.LOCAL,
         clientKind = client ?: ClientKind.NATIVE_CLI,
+        offline = offline,
+        androidApp = androidApp,
+        iosApp = iosApp,
     )
 }
 
@@ -105,6 +126,9 @@ internal fun loadProject(start: Path): KoTandemProject {
         sdk = sdk,
         sdkMode = manifest.sdkMode,
         clientKind = manifest.clientKind,
+        offline = manifest.offline,
+        androidApp = manifest.androidApp || "android" in modules,
+        iosApp = manifest.iosApp || Files.isDirectory(root.resolve("ios")),
     )
 }
 
@@ -199,7 +223,7 @@ internal fun inferApplicationPackage(
 private fun stripResponsibility(packageName: String): String {
     val segments = packageName.split('.')
     return if (segments.size >= 4 &&
-        segments[segments.size - 2] in setOf("contract", "server", "client", "backend")) {
+        segments[segments.size - 2] in setOf("contract", "server", "client", "backend", "android")) {
         segments.dropLast(2).joinToString(".")
     } else packageName
 }

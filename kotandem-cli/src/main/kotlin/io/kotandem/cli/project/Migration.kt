@@ -6,7 +6,13 @@ import java.nio.file.Path
 private val migrationFile = Regex("([0-9]{3})_([a-z][a-z0-9_]*)\\.sql")
 
 /** 校验 SQL 版本连续性后，规划下一个三位版本号的事务迁移脚本。 */
-internal fun planMigration(project: KoTandemProject, name: String): GenerationPlan {
+internal fun planMigration(
+    project: KoTandemProject,
+    name: String,
+    buildOverride: String? = null,
+    moduleBuildOverride: String? = null,
+    contentOverride: String? = null,
+): GenerationPlan {
     if (!validMigrationName(name)) throw CliUsageException("Invalid migration name")
     val module = project.serverModule
     val sqlRelative = "$module/sql"
@@ -26,7 +32,7 @@ internal fun planMigration(project: KoTandemProject, name: String): GenerationPl
     if (readExisting(project.root, path) != null) {
         throw CliRuntimeException("Refusing to overwrite existing migration: $path")
     }
-    val buildOriginal = readExisting(project.root, "build.gradle.kts")
+    val buildOriginal = buildOverride ?: readExisting(project.root, "build.gradle.kts")
         ?: throw CliRuntimeException("Missing build.gradle.kts")
     val defaultPackage = "${project.appPackage}.$module.migration"
     val registrations = dataRegistrations(buildOriginal, "migrations")
@@ -41,7 +47,7 @@ internal fun planMigration(project: KoTandemProject, name: String): GenerationPl
     }
     var build = buildOriginal
     val moduleBuildPath = "$module/build.gradle.kts"
-    val moduleBuildOriginal = readExisting(project.root, moduleBuildPath)
+    val moduleBuildOriginal = moduleBuildOverride ?: readExisting(project.root, moduleBuildPath)
     var moduleBuild = moduleBuildOriginal
     if (registrations.none { it.second == migrationPackage }) {
         val serverLet = findServerLetBlock(build, module)
@@ -52,7 +58,7 @@ internal fun planMigration(project: KoTandemProject, name: String): GenerationPl
             appendToBlock(build, close, "migrations(project(\":$module\"), \"$migrationPackage\")")
         }
     }
-    if (!hasKotandemDataDependency(project.root, module, build)) {
+    if (!hasKotandemDataDependency(project.root, module, build, moduleBuild)) {
         val version = Regex("\\bsdkVersion\\s*=\\s*\"([A-Za-z0-9_.+-]+)\"").find(build)?.groupValues?.get(1)
             ?: throw CliRuntimeException(
                 "Add io.kotandem:kotandem-data to the :$module commonMain dependencies and rerun " +
@@ -64,7 +70,7 @@ internal fun planMigration(project: KoTandemProject, name: String): GenerationPl
             build = insertDataDependency(build, module, version)
         }
     }
-    val content = template("Migration.sql", mapOf("name" to name, "schema" to "kotandem"))
+    val content = contentOverride ?: template("Migration.sql", mapOf("name" to name, "schema" to "kotandem"))
     val files = mutableListOf(PlannedFile(path, content))
     if (build != buildOriginal) files.add(PlannedFile("build.gradle.kts", build, buildOriginal))
     if (moduleBuild != null && moduleBuildOriginal != null && moduleBuild != moduleBuildOriginal) {
@@ -113,10 +119,10 @@ private fun existingMigrations(directory: Path): List<Triple<Int, String, String
     return parsed
 }
 
-private fun hasKotandemDataDependency(root: Path, module: String, buildText: String): Boolean {
+private fun hasKotandemDataDependency(root: Path, module: String, buildText: String, moduleBuildText: String?): Boolean {
     val dependency = Regex("\\b(?:implementation|api|compileOnly)\\s*\\([^\\n)]*kotandem-data")
     if (dependency.containsMatchIn(buildText)) return true
-    val moduleBuild = try {
+    val moduleBuild = moduleBuildText ?: try {
         readExisting(root, "$module/build.gradle.kts")
     } catch (_: CliFailure) {
         null

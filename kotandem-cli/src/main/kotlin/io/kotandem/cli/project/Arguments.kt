@@ -8,14 +8,16 @@ KoTandem CLI
 
 Usage:
   kotandem init DIRECTORY [--package io.example.app]
-                [--preset minimal|backend|kmp-mobile]
+                [--preset minimal|backend|kmp-mobile|fullstack]
                 [--client native-cli|kmp-shared]
                 [--db none|sqlite|postgres|mysql]
-                [--offline]
+                [--offline] [--android-app] [--ios-app]
                 [--sdk-mode local|maven] [--sdk-version VERSION] [--maven-repo URL]
                 [--dry-run] [--json]
-  kotandem generate feature NAME [--http]
+  kotandem generate feature NAME [--http] [--full]
   kotandem generate repository NAME
+  kotandem generate offline NAME
+  kotandem generate test NAME
   kotandem migration create NAME
   kotandem migration status [--json] [--connect]
   kotandem migration preview [VERSION|NAME] [--json] [--sql]
@@ -30,17 +32,25 @@ Usage:
 Commands:
   init                     Create a standalone Gradle project from the SDK.
                            --preset chooses a starter bundle (minimal, backend,
-                           kmp-mobile); --client, --db and --offline override it.
-                           kmp-shared generates a KMP mobile/shared library with
-                           JVM, iOS and XCFramework targets. --sdk-mode maven uses
+                           kmp-mobile, fullstack); --client, --db, --offline,
+                           --android-app and --ios-app override it.
+                           fullstack creates contract + native server (SQLite) +
+                           KMP shared offline client + Android app + iOS SwiftUI
+                           shell in one command. --sdk-mode maven uses
                            kotandem-bom and Maven repositories. --dry-run previews
                            planned files without writing; --json prints JSON.
   generate feature NAME    Generate a shared API and DTO, a server implementation
                            stub, and the RPC and assembly wiring. NAME is a lowercase
                            identifier such as user. --http generates @Get/@Path
-                           HTTP routes instead of @RpcMethod.
+                           HTTP routes instead of @RpcMethod. --full also generates
+                           the repository entity/interface, SQL migration, KMP client
+                           facade (with offline support when enabled) and tests.
   generate repository NAME Generate an @Entity and @Repository interface in the
                            server persistence package. NAME is UpperCamelCase.
+  generate offline NAME    Generate a KMP offline client facade (OfflineRepository +
+                           OfflineWriteQueue) and test in :client for feature NAME.
+  generate test NAME       Generate unit test stubs for feature NAME in :server
+                           and :client (when KMP shared).
   migration create NAME    Add the next NNN_NAME.sql transaction template. NAME uses
                            lowercase snake_case.
   migration status         List local migrations with SHA-256 digests and contiguity.
@@ -91,8 +101,8 @@ private val migrationSelectorPattern = Regex("[0-9A-Za-z_.-]{1,128}")
 private val inspectSelectorPattern = Regex("[A-Za-z0-9_.]+")
 private const val initUsage =
     "Usage: kotandem init DIRECTORY [--package io.example.app] " +
-        "[--preset minimal|backend|kmp-mobile] [--client native-cli|kmp-shared] " +
-        "[--db none|sqlite|postgres|mysql] [--offline] " +
+        "[--preset minimal|backend|kmp-mobile|fullstack] [--client native-cli|kmp-shared] " +
+        "[--db none|sqlite|postgres|mysql] [--offline] [--android-app] [--ios-app] " +
         "[--sdk-mode local|maven] [--sdk-version VERSION] [--maven-repo URL] " +
         "[--dry-run] [--json]"
 private const val migrationUsage =
@@ -216,6 +226,8 @@ private fun parseInit(args: List<String>): Command {
     var client: ClientKind? = null
     var database: DatabaseKind? = null
     var offline: Boolean? = null
+    var androidApp: Boolean? = null
+    var iosApp: Boolean? = null
     var sdkMode: SdkMode? = null
     var sdkVersion: String? = null
     var mavenRepo: String? = null
@@ -234,7 +246,7 @@ private fun parseInit(args: List<String>): Command {
                 if (preset != null) throw CliUsageException("Duplicate option: --preset")
                 val raw = optionValue(args, index, "--preset", initUsage)
                 preset = ProjectPreset.parse(raw)
-                    ?: throw CliUsageException("Invalid preset: use minimal, backend or kmp-mobile")
+                    ?: throw CliUsageException("Invalid preset: use minimal, backend, kmp-mobile or fullstack")
                 if (argument == "--preset") index++
             }
             argument == "--client" || argument.startsWith("--client=") -> {
@@ -254,6 +266,14 @@ private fun parseInit(args: List<String>): Command {
             argument == "--offline" -> {
                 if (offline == true) throw CliUsageException("Duplicate option: --offline")
                 offline = true
+            }
+            argument == "--android-app" -> {
+                if (androidApp == true) throw CliUsageException("Duplicate option: --android-app")
+                androidApp = true
+            }
+            argument == "--ios-app" -> {
+                if (iosApp == true) throw CliUsageException("Duplicate option: --ios-app")
+                iosApp = true
             }
             argument == "--sdk-mode" || argument.startsWith("--sdk-mode=") -> {
                 if (sdkMode != null) throw CliUsageException("Duplicate option: --sdk-mode")
@@ -309,6 +329,8 @@ private fun parseInit(args: List<String>): Command {
         client = client,
         database = database,
         offline = offline,
+        androidApp = androidApp,
+        iosApp = iosApp,
         sdkMode = resolvedMode,
         sdkVersion = sdkVersion ?: CLI_VERSION,
         mavenRepo = mavenRepo,
@@ -323,27 +345,40 @@ private fun validMavenRepo(url: String): Boolean =
         url.none { it.isWhitespace() || it.isISOControl() || it == '"' || it == '\'' || it == '\\' || it == '$' }
 
 private fun parseGenerate(args: List<String>): Command {
-    if (args.isEmpty()) throw CliUsageException("Usage: kotandem generate feature NAME [--http] | repository NAME")
+    if (args.isEmpty()) {
+        throw CliUsageException(
+            "Usage: kotandem generate feature NAME [--http] [--full] | repository NAME | offline NAME | test NAME"
+        )
+    }
     return when (args[0]) {
         "feature" -> {
             var name: String? = null
             var http = false
+            var full = false
             for (argument in args.drop(1)) {
                 when {
                     argument == "--http" -> {
                         if (http) throw CliUsageException("Duplicate option: --http")
                         http = true
                     }
-                    argument.startsWith("-") -> throw CliUsageException("Usage: kotandem generate feature NAME [--http]")
-                    name != null -> throw CliUsageException("Usage: kotandem generate feature NAME [--http]")
+                    argument == "--full" -> {
+                        if (full) throw CliUsageException("Duplicate option: --full")
+                        full = true
+                    }
+                    argument.startsWith("-") -> {
+                        throw CliUsageException("Usage: kotandem generate feature NAME [--http] [--full]")
+                    }
+                    name != null -> {
+                        throw CliUsageException("Usage: kotandem generate feature NAME [--http] [--full]")
+                    }
                     else -> name = argument
                 }
             }
-            val selected = name ?: throw CliUsageException("Usage: kotandem generate feature NAME [--http]")
+            val selected = name ?: throw CliUsageException("Usage: kotandem generate feature NAME [--http] [--full]")
             if (!validFeatureName(selected)) {
                 throw CliUsageException("Invalid feature name: use a lowercase identifier such as user")
             }
-            FeatureCommand(selected, http = http)
+            FeatureCommand(selected, http = http, full = full)
         }
         "repository" -> {
             val name = args.getOrNull(1)
@@ -355,7 +390,27 @@ private fun parseGenerate(args: List<String>): Command {
             }
             RepositoryCommand(name)
         }
-        else -> throw CliUsageException("Unknown generate kind: ${args[0]}. Use feature or repository.")
+        "offline" -> {
+            val name = args.getOrNull(1)
+            if (args.size != 2 || name == null) {
+                throw CliUsageException("Usage: kotandem generate offline NAME")
+            }
+            if (!validFeatureName(name)) {
+                throw CliUsageException("Invalid feature name: use a lowercase identifier such as product")
+            }
+            OfflineCommand(name)
+        }
+        "test" -> {
+            val name = args.getOrNull(1)
+            if (args.size != 2 || name == null) {
+                throw CliUsageException("Usage: kotandem generate test NAME")
+            }
+            if (!validFeatureName(name)) {
+                throw CliUsageException("Invalid feature name: use a lowercase identifier such as product")
+            }
+            TestCommand(name)
+        }
+        else -> throw CliUsageException("Unknown generate kind: ${args[0]}. Use feature, repository, offline or test.")
     }
 }
 

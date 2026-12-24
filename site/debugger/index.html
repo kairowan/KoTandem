@@ -1,0 +1,667 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>在线调试台 &amp; 契约浏览器 · KoTandem</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+  <style>
+    .dbg-layout {
+      display: grid;
+      grid-template-columns: 310px minmax(0, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+    .route-list { max-height: 68vh; overflow-y: auto; margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+    .route-item {
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      cursor: pointer;
+      transition: border-color 0.14s, background 0.14s;
+    }
+    .route-item:hover, .route-item.active {
+      border-color: var(--sky);
+      background: color-mix(in srgb, var(--sky) 11%, var(--bg-elevated));
+    }
+    .route-name { font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: var(--text-strong); word-break: break-all; }
+    .route-badges { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 5px; }
+    .stream-log {
+      background: var(--bg-code);
+      color: #e2e8f0;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      height: 290px;
+      overflow-y: auto;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    @media (max-width: 900px) {
+      .dbg-layout { grid-template-columns: 1fr; }
+      .form-row { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="../"><span class="brand-mark">K</span> KoTandem</a>
+      <nav class="nav-links">
+        <a href="../">首页</a>
+        <a href="../docs/">文档中心</a>
+        <a class="active" href="./">在线调试台</a>
+        <a href="../initializer/">初始化向导</a>
+        <a href="../architecture/">架构图册</a>
+      </nav>
+      <div class="nav-actions">
+        <button id="themeToggleBtn" class="icon-btn" type="button">☀️ 亮色</button>
+        <a class="icon-btn" href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">GitHub ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container-wide">
+    <div class="section-header">
+      <div>
+        <h1 class="section-title">KoTandem 在线调试台 &amp; 契约浏览器</h1>
+        <p class="section-sub">纯浏览器端运行，内置示例 <code>contract.json</code>，支持自定义导入契约、RPC/HTTP 联调、WebSocket/SSE 订阅调试与本地日志/离线队列诊断。</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <label class="btn btn-sm" style="cursor:pointer">
+          📂 导入 contract.json
+          <input id="contractFileInput" type="file" accept=".json" style="display:none" />
+        </label>
+        <button id="resetContractBtn" class="btn btn-sm" type="button">恢复内置示例契约</button>
+      </div>
+    </div>
+
+    <div class="tabs" id="mainTabs">
+      <button class="tab-btn active" data-panel="panel-rpc">1. 契约浏览器 &amp; RPC/HTTP 调试</button>
+      <button class="tab-btn" data-panel="panel-stream">2. WebSocket / SSE 实时订阅调试</button>
+      <button class="tab-btn" data-panel="panel-console">3. 日志与离线队列诊断台 (Dev Console)</button>
+    </div>
+
+    <!-- Panel 1: Contract Explorer & RPC Debugger -->
+    <section id="panel-rpc" class="panel active">
+      <div class="dbg-layout">
+        <aside class="card" style="padding:14px">
+          <input id="routeFilter" type="text" placeholder="筛选路由 / 方法 / API..." />
+          <div id="contractSummary" style="font-size:12px;color:var(--text-muted);margin-top:8px"></div>
+          <div id="routeList" class="route-list"></div>
+        </aside>
+
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+              <div>
+                <h2 id="selectedRouteTitle" style="margin:0;font-family:var(--font-mono);font-size:19px;color:var(--text-strong)">请选择一条路由</h2>
+                <div id="selectedRouteApi" style="font-size:13px;color:var(--text-muted);margin-top:4px"></div>
+              </div>
+              <div id="selectedRouteBadges" class="route-badges"></div>
+            </div>
+            <div id="schemaDetails" style="margin-top:16px"></div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin:0 0 12px;font-size:16px;color:var(--text-strong)">在线发送请求 / 生成调用代码</h3>
+            <div class="form-row">
+              <div class="field">
+                <label for="baseUrlInput">目标后端 Base URL（默认本机回环）</label>
+                <input id="baseUrlInput" type="url" value="http://127.0.0.1:8080" />
+              </div>
+              <div class="field">
+                <label for="tokenInput">Bearer Token（仅留在当前页面内存，不持久化）</label>
+                <input id="tokenInput" type="password" placeholder="匿名接口可留空" />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="field">
+                <label for="idemInput">Idempotency-Key（@Idempotent 接口推荐填写）</label>
+                <div style="display:flex;gap:8px">
+                  <input id="idemInput" type="text" placeholder="可选幂等键" />
+                  <button id="genIdemBtn" class="btn btn-sm" type="button" style="white-space:nowrap">随机生成</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>实际请求端点</label>
+                <input id="resolvedEndpoint" type="text" readonly />
+              </div>
+            </div>
+            <div class="field" style="margin-bottom:12px">
+              <label for="payloadInput">请求 JSON 载荷</label>
+              <textarea id="payloadInput" class="mono" rows="6">{}</textarea>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+              <button id="sendRpcBtn" class="btn btn-primary" type="button">▶ 发送实时请求</button>
+              <button id="copyCurlBtn" class="btn btn-sm" type="button">复制 curl 命令</button>
+              <button id="copyKotlinBtn" class="btn btn-sm" type="button">复制 Kotlin 调用</button>
+              <span id="rpcStatusText" style="font-size:13px;color:var(--text-muted)"></span>
+            </div>
+            <div class="code-wrap" style="margin-top:14px">
+              <div class="code-bar"><span id="responseMeta">响应输出</span><button class="copy-btn" data-copy-target="responseBody" type="button">复制</button></div>
+              <pre id="responseBody">点击「发送实时请求」测试你的本地或远端 KoTandem 服务端，或复制下方自动生成的 curl 命令在终端运行。</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Panel 2: WebSocket / SSE Debugger -->
+    <section id="panel-stream" class="panel">
+      <div class="card">
+        <h2 style="margin:0 0 12px;font-size:18px;color:var(--text-strong)">WebSocket (`/sync/*`) &amp; SSE (`/events/*`) 实时订阅调试</h2>
+        <div class="form-row">
+          <div class="field">
+            <label for="streamMode">协议类型</label>
+            <select id="streamMode">
+              <option value="ws">WebSocket 增量订阅 (/sync/&lt;route&gt;)</option>
+              <option value="sse">Server-Sent Events (/events/&lt;route&gt;)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="streamUrl">连接地址</label>
+            <input id="streamUrl" type="text" value="ws://127.0.0.1:8080/sync/v1.user.observe" />
+          </div>
+        </div>
+        <div class="field" style="margin-bottom:12px">
+          <label for="wsHandshakeInput">WebSocket 首帧 JSON（含 token、input、cursor，遵循 KoTandem 协议，不把令牌放入 URL）</label>
+          <textarea id="wsHandshakeInput" class="mono" rows="4">{"token":"","input":{"id":"10001"},"cursor":null}</textarea>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;align-items:center">
+          <button id="connectStreamBtn" class="btn btn-primary" type="button">⚡ 建立连接</button>
+          <button id="sendAckBtn" class="btn btn-sm" type="button" disabled>发送 ACK 帧</button>
+          <button id="disconnectStreamBtn" class="btn btn-sm" type="button" disabled>断开连接</button>
+          <button id="clearStreamBtn" class="btn btn-sm" type="button">清空日志</button>
+          <span id="streamStateBadge" class="badge">未连接</span>
+        </div>
+        <div id="streamLog" class="stream-log">等待连接...</div>
+      </div>
+    </section>
+
+    <!-- Panel 3: Browser Dev Console -->
+    <section id="panel-console" class="panel">
+      <div class="card" style="margin-bottom:16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+          <div>
+            <h2 style="margin:0;font-size:18px;color:var(--text-strong)">本地日志与离线队列诊断台（Dev Console 浏览器版）</h2>
+            <p style="margin:4px 0 0;font-size:13px;color:var(--text-muted)">100% 本地浏览器解析，不上传任何文件。与 <code>python3 tools/dev_console.py</code> 采用相同的白名单计数口径，不展示载荷与令牌。</p>
+          </div>
+          <button id="loadSampleDiagBtn" class="btn btn-primary btn-sm" type="button">✨ 加载示例诊断数据</button>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="eventsLogInput">粘贴服务端 JSON Lines 日志（如 <code>events.jsonl</code>）或选择文件</label>
+            <textarea id="eventsLogInput" class="mono" rows="6" placeholder='{"event":"rpc.completed","procedure":"v1.user.get","status":200,"duration_ms":3,"rpc_total":12}'></textarea>
+          </div>
+          <div class="field">
+            <label for="offlineJsonInput">粘贴离线存储 JSON（如 <code>profiles.json</code>）</label>
+            <textarea id="offlineJsonInput" class="mono" rows="6" placeholder='{"format":1,"entries":[{"namespace":"offline.queue:demo","key":"m1","text":"{\"state\":\"PENDING\"}"}]}'></textarea>
+          </div>
+        </div>
+        <div style="margin-top:12px">
+          <button id="analyzeDiagBtn" class="btn btn-sm" type="button">🔍 立即分析</button>
+        </div>
+      </div>
+
+      <div id="diagKpis" class="kpi-grid"></div>
+      <div class="grid-2">
+        <div class="card">
+          <h3 style="margin:0 0 10px;font-size:16px;color:var(--text-strong)">最近 RPC 调用耗时</h3>
+          <div id="diagRpcTable" style="overflow-x:auto"><p style="color:var(--text-muted)">暂无日志数据</p></div>
+        </div>
+        <div class="card">
+          <h3 style="margin:0 0 10px;font-size:16px;color:var(--text-strong)">离线队列与游标状态统计</h3>
+          <div id="diagOfflineTable" style="overflow-x:auto"><p style="color:var(--text-muted)">暂无离线文件数据</p></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    KoTandem 在线调试台 · 所有请求均由浏览器直连目标服务，令牌与本地诊断文件绝不离开浏览器内存。
+  </footer>
+
+  <script src="../assets/common.js"></script>
+  <script>
+    const esc = window.KoTandemSite.escapeHtml;
+    let CONTRACT = null;
+    let ROUTES = [];
+    let SELECTED = null;
+    let ACTIVE_WS = null;
+    let ACTIVE_SSE = null;
+    let LAST_CURSOR = 0;
+
+    // Main Tabs
+    document.querySelectorAll("#mainTabs .tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#mainTabs .tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.getAttribute("data-panel")).classList.add("active");
+      });
+    });
+
+    function buildTypeSample(typeRef, typesMap, depth) {
+      if (!typeRef || depth > 4) return null;
+      const name = typeRef.name || "";
+      if (name === "kotlin.String") return "sample";
+      if (name === "kotlin.Int" || name === "kotlin.Long") return 1;
+      if (name === "kotlin.Double" || name === "kotlin.Float") return 1.0;
+      if (name === "kotlin.Boolean") return true;
+      if (name === "kotlin.collections.List" || name === "kotlin.collections.Set") {
+        return typeRef.arguments && typeRef.arguments[0]
+          ? [buildTypeSample(typeRef.arguments[0], typesMap, depth + 1)]
+          : [];
+      }
+      if (name === "kotlin.collections.Map") return {};
+      const def = typesMap.get(name);
+      if (def && def.kind === "ENUM" && def.entries && def.entries.length) return def.entries[0];
+      if (def && def.fields) {
+        const obj = {};
+        for (const f of def.fields) {
+          obj[f.name] = buildTypeSample(f.type, typesMap, depth + 1);
+        }
+        return obj;
+      }
+      return {};
+    }
+
+    function loadContractData(manifest, sourceLabel) {
+      CONTRACT = manifest;
+      const typesMap = new Map((manifest.types || []).map((t) => [t.name, t]));
+      ROUTES = [];
+      for (const api of manifest.apis || []) {
+        for (const m of api.methods || []) {
+          ROUTES.push({ api: api.api, method: m, typesMap });
+        }
+      }
+      document.getElementById("contractSummary").textContent =
+        `${sourceLabel} · ${(manifest.apis || []).length} 个 API · ${ROUTES.length} 条路由`;
+      renderRouteList("");
+      if (ROUTES.length) selectRoute(ROUTES[0]);
+    }
+
+    function renderRouteList(query) {
+      const q = query.trim().toLowerCase();
+      const filtered = ROUTES.filter((r) => {
+        const hay = `${r.method.route} ${r.method.method} ${r.api} ${r.method.httpPath || ""}`.toLowerCase();
+        return !q || hay.includes(q);
+      });
+      const list = document.getElementById("routeList");
+      list.innerHTML = filtered.map((r) => {
+        const m = r.method;
+        const active = SELECTED && SELECTED.method.route === m.route ? " active" : "";
+        const proto = m.streaming ? '<span class="badge badge-violet">STREAM</span>'
+          : (m.httpMethod ? `<span class="badge badge-teal">${esc(m.httpMethod)}</span>` : '<span class="badge">RPC</span>');
+        const auth = m.anonymous ? '<span class="badge badge-emerald">ANON</span>' : '<span class="badge badge-amber">AUTH</span>';
+        const idem = m.idempotent ? '<span class="badge badge-rose">IDEM</span>' : "";
+        return `<div class="route-item${active}" data-route="${esc(m.route)}">
+          <div class="route-name">${esc(m.route)}</div>
+          <div style="font-size:12px;color:var(--text-muted)">${esc(r.api.split(".").pop())}.${esc(m.method)}()</div>
+          <div class="route-badges">${proto}${auth}${idem}</div>
+        </div>`;
+      }).join("") || '<p style="color:var(--text-muted);font-size:13px">无匹配路由</p>';
+
+      list.querySelectorAll(".route-item").forEach((el) => {
+        el.addEventListener("click", () => {
+          const found = ROUTES.find((r) => r.method.route === el.getAttribute("data-route"));
+          if (found) selectRoute(found);
+        });
+      });
+    }
+
+    function updateEndpointPreview() {
+      if (!SELECTED) return;
+      const base = document.getElementById("baseUrlInput").value.replace(/\/+$/, "");
+      const m = SELECTED.method;
+      const path = m.streaming ? `/sync/${m.route}`
+        : (m.httpPath ? m.httpPath : `/rpc/${m.route}`);
+      const verb = m.streaming ? "WS" : (m.httpMethod || "POST");
+      document.getElementById("resolvedEndpoint").value = `${verb} ${base}${path}`;
+    }
+
+    function selectRoute(entry) {
+      SELECTED = entry;
+      const m = entry.method;
+      renderRouteList(document.getElementById("routeFilter").value);
+      document.getElementById("selectedRouteTitle").textContent = m.route;
+      document.getElementById("selectedRouteApi").textContent = `${entry.api} · ${m.method}() → ${m.returns ? m.returns.name : "Unit"}`;
+
+      const badges = [];
+      badges.push(m.streaming ? '<span class="badge badge-violet">流式订阅</span>'
+        : (m.httpMethod ? `<span class="badge badge-teal">HTTP ${esc(m.httpMethod)} ${esc(m.httpPath || "")}</span>` : '<span class="badge">POST /rpc</span>'));
+      badges.push(m.anonymous ? '<span class="badge badge-emerald">匿名可访问</span>' : '<span class="badge badge-amber">需要 Bearer Token</span>');
+      if (m.readOnly) badges.push('<span class="badge badge-teal">只读</span>');
+      if (m.idempotent) badges.push('<span class="badge badge-rose">幂等 (@Idempotent)</span>');
+      if (m.roles && m.roles.length) badges.push(`<span class="badge">角色: ${esc(m.roles.join(","))}</span>`);
+      document.getElementById("selectedRouteBadges").innerHTML = badges.join("");
+
+      // Schema table
+      const params = m.parameters || [];
+      let schemaHtml = "";
+      if (params.length) {
+        schemaHtml += "<table><thead><tr><th>参数名</th><th>类型</th><th>校验约束</th></tr></thead><tbody>" +
+          params.map((p) => {
+            const c = (p.constraints || []).map((x) => `${x.kind}: ${JSON.stringify(x)}`).join("; ") || "—";
+            return `<tr><td><code>${esc(p.name)}</code></td><td><code>${esc(p.type ? p.type.name : "")}${p.type && p.type.nullable ? "?" : ""}</code></td><td style="font-size:12px;color:var(--text-muted)">${esc(c)}</td></tr>`;
+          }).join("") + "</tbody></table>";
+      } else {
+        schemaHtml += '<p style="font-size:13px;color:var(--text-muted);margin:0">无请求参数。</p>';
+      }
+      document.getElementById("schemaDetails").innerHTML = schemaHtml;
+
+      // Build sample payload
+      const payload = {};
+      for (const p of params) {
+        payload[p.name] = buildTypeSample(p.type, entry.typesMap, 0);
+      }
+      document.getElementById("payloadInput").value = JSON.stringify(payload, null, 2);
+      if (m.streaming) {
+        const baseWs = document.getElementById("baseUrlInput").value.replace(/^http/i, "ws").replace(/\/+$/, "");
+        document.getElementById("streamUrl").value = `${baseWs}/sync/${m.route}`;
+        document.getElementById("wsHandshakeInput").value = JSON.stringify({ token: "", input: payload, cursor: null });
+      }
+      updateEndpointPreview();
+    }
+
+    document.getElementById("routeFilter").addEventListener("input", (e) => renderRouteList(e.target.value));
+    document.getElementById("baseUrlInput").addEventListener("input", updateEndpointPreview);
+    document.getElementById("genIdemBtn").addEventListener("click", () => {
+      const id = (crypto.randomUUID ? crypto.randomUUID() : "idem-" + Date.now());
+      document.getElementById("idemInput").value = id;
+    });
+
+    document.getElementById("sendRpcBtn").addEventListener("click", async () => {
+      if (!SELECTED) return;
+      const m = SELECTED.method;
+      if (m.streaming) {
+        document.getElementById("responseBody").textContent = "该路由为流式订阅接口，请切换到「2. WebSocket / SSE 实时订阅调试」标签页进行连接。";
+        return;
+      }
+      const base = document.getElementById("baseUrlInput").value.replace(/\/+$/, "");
+      const url = m.httpPath ? `${base}${m.httpPath}` : `${base}/rpc/${m.route}`;
+      const method = m.httpMethod || "POST";
+      const headers = { "Accept": "application/json" };
+      if (method !== "GET") headers["Content-Type"] = "application/json";
+      const token = document.getElementById("tokenInput").value.trim();
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const idem = document.getElementById("idemInput").value.trim();
+      if (idem) headers["Idempotency-Key"] = idem;
+
+      const statusEl = document.getElementById("rpcStatusText");
+      const metaEl = document.getElementById("responseMeta");
+      const bodyEl = document.getElementById("responseBody");
+      statusEl.textContent = "请求中...";
+      const t0 = performance.now();
+      try {
+        const resp = await fetch(url, {
+          method,
+          headers,
+          body: method === "GET" ? undefined : document.getElementById("payloadInput").value,
+        });
+        const elapsed = Math.round(performance.now() - t0);
+        const text = await resp.text();
+        metaEl.textContent = `HTTP ${resp.status} ${resp.statusText} · ${elapsed} ms`;
+        statusEl.textContent = `完成 (${resp.status})`;
+        try {
+          bodyEl.textContent = JSON.stringify(JSON.parse(text), null, 2);
+        } catch {
+          bodyEl.textContent = text || "(空响应体)";
+        }
+      } catch (err) {
+        const elapsed = Math.round(performance.now() - t0);
+        metaEl.textContent = `请求失败 · ${elapsed} ms`;
+        statusEl.textContent = "连接失败";
+        bodyEl.textContent =
+          `无法访问 ${url}\n原因：${err.message}\n\n` +
+          `提示：\n1. 请确认本地或远端 KoTandem 后端已启动。\n` +
+          `2. 若从 https://kairowan.github.io 跨域请求 http://127.0.0.1，浏览器可能触发混合内容或 CORS 限制；\n` +
+          `   可点击上方「复制 curl 命令」在终端直接执行，或在本地启动调试页访问。`;
+      }
+    });
+
+    document.getElementById("copyCurlBtn").addEventListener("click", (e) => {
+      if (!SELECTED) return;
+      const m = SELECTED.method;
+      const base = document.getElementById("baseUrlInput").value.replace(/\/+$/, "");
+      const url = m.httpPath ? `${base}${m.httpPath}` : `${base}/rpc/${m.route}`;
+      const method = m.httpMethod || "POST";
+      const token = document.getElementById("tokenInput").value.trim();
+      const idem = document.getElementById("idemInput").value.trim();
+      const body = document.getElementById("payloadInput").value.replace(/\s+/g, " ").trim();
+      const parts = [`curl -i -X ${method} "${url}"`];
+      if (method !== "GET") parts.push(`-H "Content-Type: application/json"`);
+      if (token) parts.push(`-H "Authorization: Bearer $KOTANDEM_TOKEN"`);
+      if (idem) parts.push(`-H "Idempotency-Key: ${idem}"`);
+      if (method !== "GET") parts.push(`-d '${body}'`);
+      window.KoTandemSite.copyText(parts.join(" \\\n  "), e.target);
+    });
+
+    document.getElementById("copyKotlinBtn").addEventListener("click", (e) => {
+      if (!SELECTED) return;
+      const m = SELECTED.method;
+      const apiSimple = SELECTED.api.split(".").pop();
+      const base = document.getElementById("baseUrlInput").value.replace(/\/+$/, "");
+      const snippet =
+        `KoTandemClient("${base}") { tokenProvider() }.use { client ->\n` +
+        `    val api = Remote${apiSimple}(client)\n` +
+        `    val result = api.${m.method}(/* 填入参数 */)\n` +
+        `}`;
+      window.KoTandemSite.copyText(snippet, e.target);
+    });
+
+    // Custom contract file upload
+    document.getElementById("contractFileInput").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        if (!parsed.apis) throw new Error("缺少 apis 字段，不是合法的 KoTandem contract.json");
+        loadContractData(parsed, `已加载 ${file.name}`);
+      } catch (err) {
+        alert("解析契约失败：" + err.message);
+      }
+    });
+
+    async function loadDefaultContract() {
+      const resp = await fetch("contract.json");
+      const data = await resp.json();
+      loadContractData(data, "内置示例 samples/user-contract/contract.json");
+    }
+    document.getElementById("resetContractBtn").addEventListener("click", loadDefaultContract);
+
+    // WebSocket / SSE Debugger
+    function appendStreamLog(prefix, text) {
+      const box = document.getElementById("streamLog");
+      const ts = new Date().toLocaleTimeString();
+      box.textContent += `[${ts}] ${prefix} ${text}\n`;
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function setStreamUi(connected, label) {
+      document.getElementById("connectStreamBtn").disabled = connected;
+      document.getElementById("disconnectStreamBtn").disabled = !connected;
+      document.getElementById("sendAckBtn").disabled = !(connected && ACTIVE_WS);
+      const badge = document.getElementById("streamStateBadge");
+      badge.textContent = label;
+      badge.className = "badge " + (connected ? "badge-emerald" : "");
+    }
+
+    function disconnectStream() {
+      if (ACTIVE_WS) { ACTIVE_WS.close(); ACTIVE_WS = null; }
+      if (ACTIVE_SSE) { ACTIVE_SSE.close(); ACTIVE_SSE = null; }
+      setStreamUi(false, "已断开");
+    }
+
+    document.getElementById("connectStreamBtn").addEventListener("click", () => {
+      disconnectStream();
+      const mode = document.getElementById("streamMode").value;
+      const url = document.getElementById("streamUrl").value.trim();
+      if (mode === "ws") {
+        try {
+          const ws = new WebSocket(url);
+          ACTIVE_WS = ws;
+          setStreamUi(true, "连接中...");
+          appendStreamLog("→", `WebSocket 正在连接 ${url}`);
+          ws.onopen = () => {
+            setStreamUi(true, "WS 已连接");
+            const frame = document.getElementById("wsHandshakeInput").value.trim();
+            if (frame) {
+              ws.send(frame);
+              appendStreamLog("→", `已发送首帧握手 (${frame.length} bytes)`);
+            }
+          };
+          ws.onmessage = (ev) => {
+            appendStreamLog("←", ev.data);
+            try {
+              const msg = JSON.parse(ev.data);
+              if (typeof msg.cursor === "number") LAST_CURSOR = msg.cursor;
+            } catch {}
+          };
+          ws.onerror = () => appendStreamLog("!", "WebSocket 发生连接错误（请确认本地服务已运行且协议/端口匹配）");
+          ws.onclose = (ev) => {
+            appendStreamLog("×", `WebSocket 关闭 (code=${ev.code})`);
+            ACTIVE_WS = null;
+            setStreamUi(false, "已关闭");
+          };
+        } catch (err) {
+          appendStreamLog("!", `无法创建 WebSocket：${err.message}`);
+          setStreamUi(false, "错误");
+        }
+      } else {
+        try {
+          const sse = new EventSource(url);
+          ACTIVE_SSE = sse;
+          setStreamUi(true, "SSE 连接中");
+          appendStreamLog("→", `EventSource 正在连接 ${url}`);
+          sse.onopen = () => setStreamUi(true, "SSE 已连接");
+          sse.onmessage = (ev) => appendStreamLog("←", ev.data);
+          sse.onerror = () => appendStreamLog("!", "SSE 连接中断或被跨域阻止");
+        } catch (err) {
+          appendStreamLog("!", `无法创建 EventSource：${err.message}`);
+          setStreamUi(false, "错误");
+        }
+      }
+    });
+
+    document.getElementById("sendAckBtn").addEventListener("click", () => {
+      if (!ACTIVE_WS) return;
+      const frame = JSON.stringify({ ack: LAST_CURSOR });
+      ACTIVE_WS.send(frame);
+      appendStreamLog("→", `ACK ${frame}`);
+    });
+    document.getElementById("disconnectStreamBtn").addEventListener("click", disconnectStream);
+    document.getElementById("clearStreamBtn").addEventListener("click", () => {
+      document.getElementById("streamLog").textContent = "";
+    });
+
+    // Browser Dev Console (mirrors tools/dev_console.py)
+    const COUNTER_GROUPS = {
+      "请求指标": ["rpc_total", "rpc_5xx_total", "dropped_total", "write_failures_total"],
+      "订阅指标": ["subscriptions_closed_total", "acknowledged_total", "notifications_total", "disconnects_total"],
+      "缓存指标": ["cache_hits_total", "cache_misses_total", "cache_failures_total"],
+      "数据库指标": ["pool_capacity", "pool_active", "pool_idle", "pool_waiting", "sql_total", "sql_slow_total", "sql_failed_total"],
+    };
+
+    function analyzeDiagnostics() {
+      const logRaw = document.getElementById("eventsLogInput").value.trim();
+      const offRaw = document.getElementById("offlineJsonInput").value.trim();
+      const metrics = {};
+      const rpcRows = [];
+      const knownRoutes = new Set(ROUTES.map((r) => r.method.route));
+
+      if (logRaw) {
+        for (const line of logRaw.split(/\r?\n/)) {
+          if (!line.trim()) continue;
+          try {
+            const ev = JSON.parse(line);
+            if (!ev || typeof ev !== "object") continue;
+            if (ev.event === "rpc.completed" && typeof ev.status === "number" && typeof ev.duration_ms === "number") {
+              const proc = typeof ev.procedure === "string" && (knownRoutes.size === 0 || knownRoutes.has(ev.procedure))
+                ? ev.procedure : "其他";
+              rpcRows.push({ proc, status: ev.status, duration: ev.duration_ms });
+            }
+            for (const src of [ev, ev.database]) {
+              if (src && typeof src === "object") {
+                for (const keys of Object.values(COUNTER_GROUPS)) {
+                  for (const k of keys) {
+                    if (typeof src[k] === "number") metrics[k] = src[k];
+                  }
+                }
+              }
+            }
+          } catch {}
+        }
+      }
+
+      document.getElementById("diagKpis").innerHTML = Object.entries(COUNTER_GROUPS).map(([title, keys]) => {
+        const rows = keys.map((k) => `<tr><td><code>${esc(k)}</code></td><td><strong>${metrics[k] ?? "—"}</strong></td></tr>`).join("");
+        return `<div class="card" style="padding:14px"><h3 style="margin:0 0 8px;font-size:15px;color:var(--text-strong)">${esc(title)}</h3><table>${rows}</table></div>`;
+      }).join("");
+
+      const latest = rpcRows.slice(-30).reverse();
+      document.getElementById("diagRpcTable").innerHTML = latest.length
+        ? `<table><thead><tr><th>过程</th><th>状态</th><th>耗时 (ms)</th></tr></thead><tbody>` +
+          latest.map((r) => `<tr><td><code>${esc(r.proc)}</code></td><td>${r.status}</td><td>${r.duration}</td></tr>`).join("") +
+          `</tbody></table>`
+        : '<p style="color:var(--text-muted)">暂无 <code>rpc.completed</code> 事件</p>';
+
+      const counts = {};
+      if (offRaw) {
+        try {
+          const parsed = JSON.parse(offRaw);
+          for (const entry of parsed.entries || []) {
+            const ns = entry.namespace || "";
+            if (ns.startsWith("offline.queue:")) {
+              const state = JSON.parse(entry.text || "{}").state;
+              if (["PENDING", "RETRY", "CONFLICT", "REJECTED"].includes(state)) {
+                counts[state] = (counts[state] || 0) + 1;
+              }
+            } else if (ns.startsWith("offline.cursor:")) {
+              counts["订阅游标"] = (counts["订阅游标"] || 0) + 1;
+            }
+          }
+        } catch (err) {
+          document.getElementById("diagOfflineTable").innerHTML = `<p style="color:var(--rose)">离线 JSON 解析失败：${esc(err.message)}</p>`;
+          return;
+        }
+      }
+      const pairs = Object.entries(counts);
+      document.getElementById("diagOfflineTable").innerHTML = pairs.length
+        ? `<table><thead><tr><th>状态</th><th>数量</th></tr></thead><tbody>` +
+          pairs.map(([k, v]) => `<tr><td><code>${esc(k)}</code></td><td><strong>${v}</strong></td></tr>`).join("") +
+          `</tbody></table>`
+        : '<p style="color:var(--text-muted)">暂无离线队列或游标记录</p>';
+    }
+
+    document.getElementById("analyzeDiagBtn").addEventListener("click", analyzeDiagnostics);
+    document.getElementById("loadSampleDiagBtn").addEventListener("click", () => {
+      document.getElementById("eventsLogInput").value = [
+        JSON.stringify({ event: "rpc.completed", procedure: "v1.auth.login", status: 200, duration_ms: 14, rpc_total: 42, rpc_5xx_total: 0, cache_hits_total: 31, cache_misses_total: 5, cache_failures_total: 0, database: { pool_capacity: 4, pool_active: 1, pool_idle: 3, pool_waiting: 0, sql_total: 88, sql_slow_total: 0, sql_failed_total: 0 } }),
+        JSON.stringify({ event: "rpc.completed", procedure: "v1.user.get", status: 200, duration_ms: 2, rpc_total: 43, subscriptions_closed_total: 2, acknowledged_total: 19, notifications_total: 6, disconnects_total: 0 }),
+        JSON.stringify({ event: "rpc.completed", procedure: "v1.user.update", status: 200, duration_ms: 8, rpc_total: 44 }),
+      ].join("\n");
+      document.getElementById("offlineJsonInput").value = JSON.stringify({
+        format: 1,
+        entries: [
+          { namespace: "offline.queue:demo", key: "m-1", text: JSON.stringify({ state: "PENDING" }) },
+          { namespace: "offline.queue:demo", key: "m-2", text: JSON.stringify({ state: "RETRY" }) },
+          { namespace: "offline.cursor:demo", key: "v1.user.observe", text: "12" },
+        ],
+      }, null, 2);
+      analyzeDiagnostics();
+    });
+
+    loadDefaultContract();
+  </script>
+</body>
+</html>

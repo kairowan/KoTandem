@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>KoTandem — Native Backend. Shared Kotlin. No JVM.</title>
+  <link rel="stylesheet" href="assets/style.css" />
+  <style>
+    .hero { text-align: center; padding: 28px 0 14px; }
+    .hero-banner { border-radius: 20px; border: 1px solid var(--border); box-shadow: var(--shadow); max-width: 1060px; width: 100%; }
+    .hero-desc { max-width: 780px; margin: 22px auto 0; font-size: 17px; color: var(--text-muted); }
+    .hero-cta { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 24px; }
+    .metrics-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      margin-top: 34px;
+    }
+    .metric-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .metric-val { font-size: 22px; font-weight: 800; background: var(--accent-grad); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    .metric-lbl { font-size: 13px; color: var(--text-muted); margin-top: 4px; }
+    .feature-card h3 { margin: 10px 0 8px; font-size: 17px; color: var(--text-strong); }
+    .feature-card p { margin: 0; font-size: 14px; color: var(--text-muted); }
+    .feature-icon { font-size: 24px; }
+    .arch-preview {
+      background: #ffffff;
+      border-radius: 14px;
+      padding: 14px;
+      border: 1px solid var(--border);
+    }
+    .code-pane { display: none; }
+    .code-pane.active { display: block; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./"><span class="brand-mark">K</span> KoTandem</a>
+      <nav class="nav-links">
+        <a class="active" href="./">首页</a>
+        <a href="docs/">文档中心</a>
+        <a href="debugger/">在线调试台</a>
+        <a href="initializer/">初始化向导</a>
+        <a href="architecture/">架构图册</a>
+      </nav>
+      <div class="nav-actions">
+        <button id="themeToggleBtn" class="icon-btn" type="button">☀️ 亮色</button>
+        <a class="icon-btn" href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">GitHub ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <img class="hero-banner" src="assets/banner.svg" alt="KoTandem — Native Backend. Shared Kotlin. No JVM." />
+      <p class="hero-desc">
+        用一份 <strong>Kotlin 共享契约</strong> 驱动 <strong>无 JVM 原生后端</strong>（Kotlin/Native + Ktor CIO）与
+        <strong>全平台客户端</strong>（Android / iOS / Native / Web）。编译期生成双端代码、零运行时反射，开箱即带离线优先、三库持久化与可观测性。
+      </p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="initializer/">🚀 生成全栈项目向导</a>
+        <a class="btn" href="debugger/">🧪 打开在线调试台 &amp; 契约浏览器</a>
+        <a class="btn" href="docs/">📚 浏览完整文档中心</a>
+        <a class="btn" href="architecture/">🗺️ 14 页矢量架构图册</a>
+      </div>
+
+      <div class="metrics-strip">
+        <div class="metric-card"><div class="metric-val">0 JVM</div><div class="metric-lbl">生产后端纯 Kotlin/Native 可执行文件</div></div>
+        <div class="metric-card"><div class="metric-val">5 端共享</div><div class="metric-lbl">Android · iOS · macOS · Linux · JS</div></div>
+        <div class="metric-card"><div class="metric-val">3 大数据库</div><div class="metric-lbl">PostgreSQL · SQLite · MySQL + Redis</div></div>
+        <div class="metric-card"><div class="metric-val">1 条命令</div><div class="metric-lbl">init --preset fullstack 全栈拉起</div></div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">一份契约，贯通服务端与移动端</h2>
+          <p class="section-sub">编译期静态生成代理、路由、校验器、DI 装配与仓储实现，彻底消除手写胶水代码。</p>
+        </div>
+        <a class="btn btn-sm" href="docs/?doc=engineering/framework-capabilities.md">查看框架能力详解 →</a>
+      </div>
+      <div class="card">
+        <div class="tabs" id="codeTabs">
+          <button class="tab-btn active" data-pane="pane-contract">1. 共享契约 (contract)</button>
+          <button class="tab-btn" data-pane="pane-server">2. 原生服务端 (server)</button>
+          <button class="tab-btn" data-pane="pane-android">3. KMP &amp; Android (Room + WorkManager)</button>
+          <button class="tab-btn" data-pane="pane-ios">4. iOS SwiftUI (XCFramework)</button>
+        </div>
+
+        <div id="pane-contract" class="code-pane active">
+          <div class="code-wrap">
+            <div class="code-bar"><span>contract/src/commonMain/kotlin/.../ProductApi.kt</span><button class="copy-btn" data-copy-target="code-contract">复制</button></div>
+            <pre id="code-contract">interface ProductApi {
+    @RpcMethod("v1.product.get")
+    @ReadOnly
+    suspend fun getProduct(id: String): ProductDto
+
+    @RpcMethod("v1.product.update")
+    @Idempotent
+    suspend fun updateProduct(id: String, name: String): ProductDto
+}</pre>
+          </div>
+        </div>
+
+        <div id="pane-server" class="code-pane">
+          <div class="code-wrap">
+            <div class="code-bar"><span>server/src/nativeMain/kotlin/.../Main.kt</span><button class="copy-btn" data-copy-target="code-server">复制</button></div>
+            <pre id="code-server">fun main(args: Array&lt;String&gt;) = kotandemApplication(args) {
+    install { installGeneratedModules() }
+    routes(authenticate = ::verifySession) { services -&gt;
+        bindProductApi { services[productKey] }
+    }
+}</pre>
+          </div>
+        </div>
+
+        <div id="pane-android" class="code-pane">
+          <div class="code-wrap">
+            <div class="code-bar"><span>android/src/main/kotlin/.../AppContainer.kt</span><button class="copy-btn" data-copy-target="code-android">复制</button></div>
+            <pre id="code-android">val localStore = RoomLocalStore(database)
+val productClient = ProductClient(
+    baseUrl = "https://api.example.com",
+    tokenProvider = { session.accessToken() },
+    store = localStore,
+)
+// 断网自动回退 Room 缓存；写入按幂等键持久化并交由 WorkManager 联网补发
+val item = productClient.cachedProduct(account = "alice", id = "sku-1", policy = FetchPolicy.NETWORK_FIRST)</pre>
+          </div>
+        </div>
+
+        <div id="pane-ios" class="code-pane">
+          <div class="code-wrap">
+            <div class="code-bar"><span>ios/Sources/GreetingViewModel.swift</span><button class="copy-btn" data-copy-target="code-ios">复制</button></div>
+            <pre id="code-ios">import MyShopClient
+
+@MainActor
+final class GreetingViewModel: ObservableObject {
+    @Published var status = "Ready"
+    private let client = GreetingClient(baseUrl: "http://127.0.0.1:8080", tokenProvider: { nil })
+
+    func load() async {
+        status = (try? await client.hello(name: "iOS")) ?? "Offline"
+    }
+}</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">30 秒全栈起步</h2>
+          <p class="section-sub">一条命令创建后端 + 契约 + KMP 离线共享库 + Android App + iOS SwiftUI 壳。</p>
+        </div>
+        <a class="btn btn-sm" href="initializer/">可视化配置向导 →</a>
+      </div>
+      <div class="code-wrap">
+        <div class="code-bar"><span>Shell · KoTandem CLI</span><button class="copy-btn" data-copy-target="code-quickstart">复制</button></div>
+        <pre id="code-quickstart"># 1. 一次性初始化全栈后端 + Android/iOS 移动端工程
+./kotandem init ../my-shop --package dev.example.shop --preset fullstack
+cd ../my-shop
+
+# 2. 一条命令生成完整业务切片（契约 + Service/Entity/Repository/SQL + KMP 离线客户端 + 测试）
+../KoTandem/kotandem generate feature product --full
+
+# 3. 分别构建原生服务端、Android 调试 APK 与 iOS XCFramework
+./build.sh
+./build.sh android
+./build.sh xcframework</pre>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">核心能力一览</h2>
+          <p class="section-sub">围绕强类型契约、无 JVM 运行时与离线优先多端体验打造。</p>
+        </div>
+      </div>
+      <div class="grid-3">
+        <article class="card feature-card">
+          <div class="feature-icon">⚡</div>
+          <h3>无 JVM 原生后端</h3>
+          <p>基于 Kotlin/Native 与 Ktor CIO，直接编译为独立可执行文件；内置编译期静态装配、配置与连接池热重载、健康探针与优雅停机。</p>
+        </article>
+        <article class="card feature-card">
+          <div class="feature-icon">🔗</div>
+          <h3>双端共享契约与兼容门禁</h3>
+          <p>支持 `@RpcMethod`、`@Get`/`@Post` + `@Group`、参数校验、业务错误与 OpenAPI 3.1 / TypeScript / Swift SDK 导出，并自动校验契约破坏性变更。</p>
+        </article>
+        <article class="card feature-card">
+          <div class="feature-icon">🗄️</div>
+          <h3>三库持久化与原生 Redis</h3>
+          <p>PostgreSQL（异步 `libpq`、流式查询、COPY、LISTEN/NOTIFY、Outbox/Inbox）、SQLite、MySQL 共享类型化仓储，搭配原生 Redis 缓存与跨实例失效。</p>
+        </article>
+        <article class="card feature-card">
+          <div class="feature-icon">📱</div>
+          <h3>离线优先与移动后台同步</h3>
+          <p>`OfflineRepository` + 有序幂等写队列 + 批量化 `RoomLocalStore` + Refresh Token 单飞轮换 + WorkManager 启动恢复与前台礼让，以及浏览器/Keychain 适配。</p>
+        </article>
+        <article class="card feature-card">
+          <div class="feature-icon">🛠️</div>
+          <h3>全栈 CLI 与在线调试台</h3>
+          <p>`kotandem init --preset fullstack` 与 `generate feature --full` 贯通后端和移动端；内置在线契约浏览器、RPC/WebSocket 调试台与日志诊断视图。</p>
+        </article>
+        <article class="card feature-card">
+          <div class="feature-icon">📡</div>
+          <h3>可观测性与默认拒绝安全</h3>
+          <p>结构化 JSON 日志、Prometheus + OTLP/HTTP 增量批导出、文件审计与严格脱敏：任何日志与错误都不会泄露令牌、密码或 SQL 参数。</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">总体架构预览</h2>
+          <p class="section-sub">点击进入交互式图册，浏览 8 页目标架构图 + 6 页工程分层与构建规范图。</p>
+        </div>
+        <a class="btn btn-sm" href="architecture/">查看全部 14 页矢量图 →</a>
+      </div>
+      <div class="arch-preview">
+        <a href="architecture/">
+          <img src="assets/diagrams/architecture/01-architecture.svg" alt="KoTandem 总体架构图" />
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    KoTandem · Native Backend. Shared Kotlin. No JVM. ·
+    <a href="docs/">文档中心</a> ·
+    <a href="debugger/">在线调试台</a> ·
+    <a href="initializer/">初始化向导</a> ·
+    <a href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">GitHub</a>
+  </footer>
+
+  <script src="assets/common.js"></script>
+  <script>
+    document.querySelectorAll("#codeTabs .tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#codeTabs .tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".code-pane").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.getAttribute("data-pane")).classList.add("active");
+      });
+    });
+  </script>
+</body>
+</html>

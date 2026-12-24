@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>全栈项目初始化向导 · KoTandem</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+  <style>
+    .wiz-grid { display: grid; grid-template-columns: 420px minmax(0, 1fr); gap: 20px; align-items: start; }
+    .preset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+    .preset-card {
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      border-radius: 10px;
+      padding: 10px 12px;
+      cursor: pointer;
+      text-align: left;
+      color: var(--text);
+    }
+    .preset-card.active {
+      border-color: var(--sky);
+      background: color-mix(in srgb, var(--sky) 14%, var(--bg-elevated));
+    }
+    .preset-card strong { display: block; color: var(--text-strong); font-size: 14px; }
+    .preset-card span { font-size: 12px; color: var(--text-muted); }
+    .field { margin-bottom: 13px; }
+    .field label { display: block; font-size: 12.5px; font-weight: 600; color: var(--text-muted); margin-bottom: 5px; }
+    .check-row { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+    .check-item { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+    .check-item input { width: auto; }
+    .tree-box {
+      background: var(--bg-code);
+      color: #cbd5e1;
+      border-radius: 10px;
+      padding: 14px 16px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.65;
+      max-height: 360px;
+      overflow: auto;
+      white-space: pre;
+    }
+    @media (max-width: 960px) {
+      .wiz-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="../"><span class="brand-mark">K</span> KoTandem</a>
+      <nav class="nav-links">
+        <a href="../">首页</a>
+        <a href="../docs/">文档中心</a>
+        <a href="../debugger/">在线调试台</a>
+        <a class="active" href="./">初始化向导</a>
+        <a href="../architecture/">架构图册</a>
+      </nav>
+      <div class="nav-actions">
+        <button id="themeToggleBtn" class="icon-btn" type="button">☀️ 亮色</button>
+        <a class="icon-btn" href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">GitHub ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container-wide">
+    <div class="section-header">
+      <div>
+        <h1 class="section-title">KoTandem 全栈项目初始化向导</h1>
+        <p class="section-sub">与 <code>kotandem-cli</code> 的 <code>ProjectSpec</code> 规格一一对应：勾选后端、KMP 共享层与 Android/iOS 移动壳，实时预览目录结构并复制命令。</p>
+      </div>
+      <a class="btn btn-sm" href="../docs/?doc=kotandem-cli/README.md">查看 CLI 完整手册 →</a>
+    </div>
+
+    <div class="wiz-grid">
+      <section class="card">
+        <label style="display:block;font-size:12.5px;font-weight:600;color:var(--text-muted);margin-bottom:8px">1. 选择工程预设</label>
+        <div class="preset-grid" id="presetGrid">
+          <button class="preset-card active" data-preset="fullstack" type="button">
+            <strong>🚀 fullstack</strong>
+            <span>后端 + KMP 离线 + Android + iOS</span>
+          </button>
+          <button class="preset-card" data-preset="kmp-mobile" type="button">
+            <strong>📱 kmp-mobile</strong>
+            <span>SQLite 后端 + KMP 离线共享库</span>
+          </button>
+          <button class="preset-card" data-preset="backend" type="button">
+            <strong>🗄️ backend</strong>
+            <span>原生后端 + 数据库适配器</span>
+          </button>
+          <button class="preset-card" data-preset="minimal" type="button">
+            <strong>⚡ minimal</strong>
+            <span>最简三模块 Native 演示</span>
+          </button>
+        </div>
+
+        <div class="field">
+          <label for="projectName">2. 项目目录名（小写字母、数字、连字符）</label>
+          <input id="projectName" type="text" value="my-shop" />
+        </div>
+        <div class="field">
+          <label for="packageName">3. 应用基础包名</label>
+          <input id="packageName" type="text" value="dev.example.shop" />
+        </div>
+        <div class="field">
+          <label for="clientKind">4. 客户端构建形态</label>
+          <select id="clientKind">
+            <option value="kmp-shared">kmp-shared（JVM + Native + iOS + XCFramework）</option>
+            <option value="native-cli">native-cli（原生命令行客户端）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="dbKind">5. 后端数据库适配器</label>
+          <select id="dbKind">
+            <option value="sqlite">sqlite（零部署嵌入式，适合快速起步）</option>
+            <option value="postgres">postgres（生产推荐：异步 libpq + 通知 + Outbox）</option>
+            <option value="mysql">mysql（MySQL / MariaDB）</option>
+            <option value="none">none（纯内存演示）</option>
+          </select>
+        </div>
+
+        <div class="check-row">
+          <label class="check-item"><input id="optOffline" type="checkbox" checked /> 启用离线缓存与写队列 (<code>--offline</code>)</label>
+          <label class="check-item"><input id="optAndroid" type="checkbox" checked /> 生成 Android App 宿主模块 (<code>--android-app</code>)</label>
+          <label class="check-item"><input id="optIos" type="checkbox" checked /> 生成 iOS SwiftUI 壳源码 (<code>--ios-app</code>)</label>
+        </div>
+
+        <div class="field">
+          <label for="sdkMode">6. SDK 依赖消费模式</label>
+          <select id="sdkMode">
+            <option value="local">local（复合构建，直接引用本地 KoTandem 仓库）</option>
+            <option value="maven">maven（基于 kotandem-bom 与 Maven 仓库）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="firstFeature">7. 可选：初始化后顺手生成首个全栈业务切片</label>
+          <input id="firstFeature" type="text" value="product" placeholder="留空则跳过，例如 product / order" />
+        </div>
+      </section>
+
+      <section style="display:flex;flex-direction:column;gap:16px">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px;flex-wrap:wrap">
+            <h2 style="margin:0;font-size:17px;color:var(--text-strong)">生成命令（直接粘贴到 KoTandem 仓库根目录运行）</h2>
+            <span id="layoutBadge" class="badge badge-teal"></span>
+          </div>
+          <div class="code-wrap">
+            <div class="code-bar"><span>Shell</span><button class="copy-btn" data-copy-target="cmdOutput" type="button">复制全部命令</button></div>
+            <pre id="cmdOutput"></pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+            <h2 style="margin:0;font-size:17px;color:var(--text-strong)">将自动生成的文件清单预览</h2>
+            <span id="fileCountBadge" class="badge badge-violet"></span>
+          </div>
+          <div id="treeOutput" class="tree-box"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    KoTandem 初始化向导 · 与 <code>kotandem-cli</code> v0.1.0-SNAPSHOT 保持规格同步
+  </footer>
+
+  <script src="../assets/common.js"></script>
+  <script>
+    const PRESETS = {
+      minimal:      { client: "native-cli", db: "none",   offline: false, android: false, ios: false },
+      backend:      { client: "native-cli", db: "sqlite", offline: false, android: false, ios: false },
+      "kmp-mobile": { client: "kmp-shared", db: "sqlite", offline: true,  android: false, ios: false },
+      fullstack:    { client: "kmp-shared", db: "sqlite", offline: true,  android: true,  ios: true  },
+    };
+    let currentPreset = "fullstack";
+
+    function pascal(name) {
+      return name.split("-").filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join("") || "App";
+    }
+
+    function applyPreset(preset) {
+      currentPreset = preset;
+      const cfg = PRESETS[preset];
+      document.querySelectorAll("#presetGrid .preset-card").forEach((c) => {
+        c.classList.toggle("active", c.getAttribute("data-preset") === preset);
+      });
+      document.getElementById("clientKind").value = cfg.client;
+      document.getElementById("dbKind").value = cfg.db;
+      document.getElementById("optOffline").checked = cfg.offline;
+      document.getElementById("optAndroid").checked = cfg.android;
+      document.getElementById("optIos").checked = cfg.ios;
+      syncMobileAvailability();
+      render();
+    }
+
+    function syncMobileAvailability() {
+      const kmp = document.getElementById("clientKind").value === "kmp-shared";
+      for (const id of ["optOffline", "optAndroid", "optIos"]) {
+        const el = document.getElementById(id);
+        el.disabled = !kmp;
+        if (!kmp) el.checked = false;
+      }
+    }
+
+    function render() {
+      const name = (document.getElementById("projectName").value.trim() || "my-app").replace(/[^a-z0-9-]/g, "");
+      const pkg = (document.getElementById("packageName").value.trim() || "dev.example.app");
+      const base = pkg.replace(/\./g, "/");
+      const client = document.getElementById("clientKind").value;
+      const db = document.getElementById("dbKind").value;
+      const offline = document.getElementById("optOffline").checked;
+      const android = document.getElementById("optAndroid").checked;
+      const ios = document.getElementById("optIos").checked;
+      const sdkMode = document.getElementById("sdkMode").value;
+      const feat = document.getElementById("firstFeature").value.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      const defaults = PRESETS[currentPreset];
+
+      const initParts = [`./kotandem init ../${name}`, `--package ${pkg}`];
+      if (currentPreset !== "minimal") initParts.push(`--preset ${currentPreset}`);
+      if (client !== defaults.client) initParts.push(`--client ${client}`);
+      if (db !== defaults.db) initParts.push(`--db ${db}`);
+      if (offline && !defaults.offline) initParts.push("--offline");
+      if (android && !defaults.android) initParts.push("--android-app");
+      if (ios && !defaults.ios) initParts.push("--ios-app");
+      if (sdkMode === "maven") initParts.push("--sdk-mode maven");
+
+      const cmds = [
+        "# 1. 创建独立工程",
+        initParts.join(" "),
+        `cd ../${name}`,
+      ];
+      if (feat) {
+        cmds.push("", `# 2. 生成全栈业务切片 '${feat}'`);
+        cmds.push(`../KoTandem/kotandem generate feature ${feat} --full`);
+      }
+      cmds.push("", "# 3. 构建与验证");
+      cmds.push("./build.sh");
+      if (android) cmds.push("./build.sh android");
+      if (client === "kmp-shared") cmds.push("./build.sh xcframework");
+
+      document.getElementById("cmdOutput").textContent = cmds.join("\n");
+
+      const modular = client !== "native-cli" || db !== "none" || offline || android || ios || sdkMode !== "local";
+      document.getElementById("layoutBadge").textContent = modular ? "分模块布局 (modular)" : "经典单根布局 (minimal)";
+
+      const files = [
+        "settings.gradle.kts",
+        "build.gradle.kts",
+        "build.sh",
+        "README.md",
+        "config/application.yaml",
+        `contract/src/commonMain/kotlin/${base}/contract/api/GreetingApi.kt`,
+        "contract/contract.json",
+        `server/src/commonMain/kotlin/${base}/server/service/GreetingService.kt`,
+        `server/src/nativeMain/kotlin/${base}/server/bootstrap/Main.kt`,
+      ];
+      if (modular) {
+        files.push("kotandem.yaml", "gradle.properties", "contract/build.gradle.kts", "client/build.gradle.kts", "server/build.gradle.kts");
+      }
+      if (client === "native-cli") {
+        files.push("config/client.yaml", `client/src/nativeMain/kotlin/${base}/client/bootstrap/Main.kt`);
+      } else {
+        files.push(
+          `client/src/commonMain/kotlin/${base}/client/sdk/GreetingClient.kt`,
+          `client/src/commonTest/kotlin/${base}/client/sdk/GreetingClientTest.kt`,
+        );
+      }
+      if (db !== "none") {
+        files.push(
+          "server/sql/001_init.sql",
+          `server/src/commonMain/kotlin/${base}/server/persistence/GreetingRecord.kt`,
+          `server/src/nativeMain/kotlin/${base}/server/bootstrap/DatabaseBootstrap.kt`,
+        );
+      }
+      if (android) {
+        files.push(
+          "android/build.gradle.kts",
+          "android/src/main/AndroidManifest.xml",
+          `android/src/main/kotlin/${base}/android/bootstrap/AppContainer.kt`,
+          `android/src/main/kotlin/${base}/android/app/MainActivity.kt`,
+        );
+        if (offline) {
+          files.push(`android/src/main/kotlin/${base}/android/sync/GreetingSyncWorker.kt`);
+        }
+      }
+      if (ios) {
+        const prefix = pascal(name);
+        files.push(
+          `ios/Sources/${prefix}App.swift`,
+          "ios/Sources/GreetingViewModel.swift",
+          "ios/Sources/ContentView.swift",
+          "ios/README.md",
+        );
+      }
+      if (feat) {
+        const type = feat[0].toUpperCase() + feat.slice(1);
+        files.push(
+          `contract/src/commonMain/kotlin/${base}/contract/api/${type}Api.kt`,
+          `contract/src/commonMain/kotlin/${base}/contract/dto/${type}Dto.kt`,
+          `server/src/commonMain/kotlin/${base}/server/service/${type}Service.kt`,
+          `server/src/commonMain/kotlin/${base}/server/persistence/${type}Entity.kt`,
+          `server/src/commonMain/kotlin/${base}/server/persistence/${type}Repository.kt`,
+          `server/sql/${db === "none" ? "001" : "002"}_create_${feat}s.sql`,
+          `server/src/commonTest/kotlin/${base}/server/service/${type}ServiceTest.kt`,
+        );
+        if (client === "kmp-shared") {
+          files.push(
+            `client/src/commonMain/kotlin/${base}/client/sdk/${type}Client.kt`,
+            `client/src/commonTest/kotlin/${base}/client/sdk/${type}ClientTest.kt`,
+          );
+        }
+      }
+      files.sort();
+      document.getElementById("fileCountBadge").textContent = `${files.length} 个源码/配置文件`;
+      document.getElementById("treeOutput").textContent = files.join("\n");
+    }
+
+    document.querySelectorAll("#presetGrid .preset-card").forEach((btn) => {
+      btn.addEventListener("click", () => applyPreset(btn.getAttribute("data-preset")));
+    });
+    document.getElementById("clientKind").addEventListener("change", () => { syncMobileAvailability(); render(); });
+    for (const id of ["projectName", "packageName", "dbKind", "optOffline", "optAndroid", "optIos", "sdkMode", "firstFeature"]) {
+      document.getElementById(id).addEventListener("input", render);
+      document.getElementById(id).addEventListener("change", render);
+    }
+
+    applyPreset("fullstack");
+  </script>
+</body>
+</html>

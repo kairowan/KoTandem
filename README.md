@@ -1,32 +1,108 @@
-# KoTandem
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="KoTandem — Native Backend. Shared Kotlin. No JVM." width="100%" />
+</p>
 
-**Native Backend. Shared Kotlin. No JVM.**
+<p align="center">
+  <a href="https://github.com/kairowan/KoTandem/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kairowan/KoTandem/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+  <a href="https://kairowan.github.io/KoTandem/"><img src="https://img.shields.io/badge/Docs-GitHub%20Pages-0ea5e9?style=flat-square&logo=githubpages&logoColor=white" alt="Docs Portal" /></a>
+  <a href="https://kairowan.github.io/KoTandem/debugger/"><img src="https://img.shields.io/badge/Playground-Online%20Debugger-14b8a6?style=flat-square" alt="Online Debugger" /></a>
+  <a href="https://kairowan.github.io/KoTandem/initializer/"><img src="https://img.shields.io/badge/Wizard-Project%20Initializer-8b5cf6?style=flat-square" alt="Project Initializer" /></a>
+  <img src="https://img.shields.io/badge/Kotlin-2.4.10-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.4.10" />
+  <img src="https://img.shields.io/badge/Backend-Kotlin%2FNative%20(No%20JVM)-0f766e?style=flat-square" alt="Zero JVM Backend" />
+  <img src="https://img.shields.io/badge/Targets-Linux%20%7C%20macOS%20%7C%20Android%20%7C%20iOS%20%7C%20JS-334155?style=flat-square" alt="Multiplatform Targets" />
+</p>
 
-用一份 Kotlin 共享契约定义接口、请求、响应与校验规则：客户端以挂起函数调用服务端、用 `Flow` 收集实时变更，服务端直接编译为无 JVM 依赖的 Kotlin/Native 原生可执行程序，并在信任边界独立完成身份认证、资源授权、幂等与持久化。
+<p align="center">
+  <strong>用一份 Kotlin 共享契约驱动无 JVM 原生后端与全平台客户端（Android / iOS / Native / Web）</strong><br/>
+  编译期代码生成 · 零运行时反射 · 强类型 RPC/HTTP/WebSocket/SSE · 离线优先与三库持久化
+</p>
 
-## 核心能力速览
+<p align="center">
+  <a href="https://kairowan.github.io/KoTandem/">🌐 在线文档站点</a> ·
+  <a href="https://kairowan.github.io/KoTandem/debugger/">🧪 在线调试台 &amp; 契约浏览器</a> ·
+  <a href="https://kairowan.github.io/KoTandem/initializer/">🚀 全栈项目初始化向导</a> ·
+  <a href="https://kairowan.github.io/KoTandem/architecture/">🗺️ 架构与工程图册</a> ·
+  <a href="docs/engineering/roadmap-status.md">📊 路线图状态</a>
+</p>
+
+---
+
+## 为什么选择 KoTandem？
+
+写一套全栈应用，通常要维护两套语言、重复手写 DTO/API/校验逻辑、在移动端重复实现缓存与离线队列，还要为后端背负沉重的 JVM 内存开销。**KoTandem** 把整条链路统一在 Kotlin 编译期：
+
+```kotlin
+// 1. 共享契约（contract）：写一次接口、DTO 与校验约束，零反射生成双端胶水代码
+interface ProductApi {
+    @RpcMethod("v1.product.get")
+    @ReadOnly
+    suspend fun getProduct(id: String): ProductDto
+}
+
+// 2. Kotlin/Native 后端（server）：直接编译为无 JVM 原生可执行文件，独立执行鉴权、幂等与数据库事务
+fun main(args: Array<String>) = kotandemApplication(args) {
+    install { installGeneratedModules() }
+    routes(authenticate = ::verifySession) { services ->
+        bindProductApi { services[productKey] }
+    }
+}
+
+// 3. KMP 客户端（Android / iOS / Native / JS）：挂起函数直调 + 离线缓存与有序写队列
+val product = productClient.cachedProduct(account = "alice", id = "sku-1", policy = FetchPolicy.NETWORK_FIRST)
+```
+
+<p align="center">
+  <a href="docs/architecture/01-architecture.svg">
+    <img src="docs/architecture/01-architecture.svg" alt="KoTandem 总体架构图" width="96%" />
+  </a>
+  <br/>
+  <sub>点击查看大图 · 完整 14 页矢量图册见 <a href="https://kairowan.github.io/KoTandem/architecture/">在线架构图册</a> 或 <a href="docs/architecture/README.md">docs/architecture</a></sub>
+</p>
+
+## 30 秒全栈起步
+
+一条命令一次性生成 **共享契约 + 原生 SQLite 后端 + KMP 离线共享库 + Android App（Room/Keystore/WorkManager）+ iOS SwiftUI 壳**：
+
+```sh
+# 1. 一次性初始化全栈后端 + 移动端工程
+./kotandem init ../my-shop --package dev.example.shop --preset fullstack
+cd ../my-shop
+
+# 2. 一条命令生成完整业务切片（契约 + 服务端 Service/Entity/Repository/建表 SQL + KMP 离线客户端 + 双端测试）
+../KoTandem/kotandem generate feature product --full
+
+# 3. 构建原生后端、校验契约并运行测试
+./build.sh              # 原生服务端 server.kexe + 契约兼容检查 + KMP 客户端单测
+./build.sh android      # 打包可安装的 Android 调试包 android-debug.apk（需 Android SDK）
+./build.sh xcframework  # 在 macOS 上导出 MyShopClient.xcframework 供 Xcode / SwiftUI 接入
+```
+
+> 也可以在浏览器中打开 [**KoTandem 在线初始化向导**](https://kairowan.github.io/KoTandem/initializer/) 可视化勾选预设、数据库、移动端宿主与依赖模式并预览目录结构。
+
+## 核心能力矩阵
 
 | 领域 | 当前已实现能力 |
 |---|---|
 | **共享契约与协议** | `@RpcMethod` 与 HTTP `@Get`/`@Post` + `@Group` 路由、双端一致响应编解码、无反射参数校验、业务错误 `BusinessError`、源码级与运行时契约兼容检查、CBOR／gzip（JVM）／批量 `/rpc/batch`／SSE `/events/*` |
 | **原生后端运行时** | Ktor CIO 原生引擎（`macosArm64` / `linuxX64` / `linuxArm64`）、`kotandemApplication` 启动与预检、编译期静态模块装配、资源作用域、韧性策略、`/health/*` 探针、配置与连接池轮询热重载、优雅停机 |
 | **持久化与缓存** | PostgreSQL（异步 `libpq`、流式查询、COPY、LISTEN/NOTIFY、Outbox/Inbox 归档）、SQLite 3、MySQL/MariaDB 适配器、类型化仓储与 `TypedQuery`/`DataLoader`/`@DataSource` 路由、原生 Redis 缓存／共享限流／跨实例失效 |
-| **多端与离线同步** | KMP 客户端（JVM / Android / iOS / Native / JS）、单订阅与多路复用 WebSocket、离线缓存策略、有序写队列、游标增量同步、Apple Keychain / Linux Secret Service / 可选 Android Room & Keystore 适配 |
-| **可观测性与工程工具** | 结构化 JSON 日志、Prometheus 与 OTLP/HTTP 增量批导出、文件审计与单进程调度器；[KoTandem CLI](kotandem-cli/README.md)（`minimal` / `backend` / `kmp-mobile` 项目脚手架、HTTP/RPC/仓储/迁移生成、OpenAPI 3.1、TS/Swift SDK、离线诊断）与只读[本地开发控制台](tools/dev_console.py) |
+| **多端与离线同步** | KMP 客户端（JVM / Android / iOS / Native / JS）、单订阅与多路复用 WebSocket、批量化 `LocalStore`/`RoomLocalStore`、离线缓存与有序写队列、Refresh Token 单飞轮换、WorkManager 启动恢复与礼让、[浏览器持久化](docs/engineering/offline-operations.md#浏览器离线测试)、Apple Keychain / Linux Secret Service / Android Keystore |
+| **可观测性与工程工具** | 结构化 JSON 日志、Prometheus 与 OTLP/HTTP 增量批导出、文件审计与单进程调度器；[KoTandem CLI](kotandem-cli/README.md)（`minimal` / `backend` / `kmp-mobile` / `fullstack` 脚手架、`generate feature --full / offline / test`、OpenAPI 3.1、TS/Swift SDK、离线诊断）、[在线文档与调试台](https://kairowan.github.io/KoTandem/debugger/) 及只读[本地开发控制台](tools/dev_console.py) |
 
+> [!NOTE]
 > **当前状态与边界**　本仓库为持续演进的开发快照。Linux x64 与 macOS ARM64 已接入 CI 自动回归（含三库后端、同步、Redis、故障注入、脚手架与调试发布包），`v*` 标签会构建 Linux x64 / Linux ARM64 / macOS ARM64 原生发布包，框架模块与 `kotandem-bom` 支持本地/暂存 Maven 发布（未配置 GPG 签名与 Maven Central）。真实生产上线仍需目标环境验收、24 小时压测与移动端真机验证，完整进展见 [路线图实现状态](docs/engineering/roadmap-status.md)。
 
-## 文档导航
+## 文档与工具导航
 
-| 主题 | 入口 |
-|---|---|
-| **总览与架构** | [文档中心](docs/README.md) · [目标架构图册](docs/architecture/README.md) · [工程架构与分层规范](docs/engineering/README.md) · [强制代码与分包规范](docs/engineering/coding.md) |
-| **核心专题** | [框架通用能力](docs/engineering/framework-capabilities.md) · [路由分组与响应格式](docs/engineering/routing-and-responses.md) · [数据库方言与适配器](docs/engineering/database-adapters.md) · [声明式业务开发](docs/engineering/declarative.md) · [离线业务与运维](docs/engineering/offline-operations.md) |
-| **工具与示例** | [KoTandem CLI 手册](kotandem-cli/README.md) · [Gradle 插件](kotandem-gradle-plugin/README.md) · [接入示例导览](samples/README.md) · [独立工程示例](examples/engineering/README.md) · [测试助手](docs/engineering/testing.md) |
-| **发布与运维** | [原生发布包与部署](deploy/README.md) · [Maven 构件与 BOM](docs/release/README.md) · [路线图实现状态](docs/engineering/roadmap-status.md) |
+| 主题 | 仓库文档 | 在线门户（GitHub Pages） |
+|---|---|---|
+| **总览与架构** | [文档中心](docs/README.md) · [目标架构图册](docs/architecture/README.md) · [工程架构与分层规范](docs/engineering/README.md) · [强制代码规范](docs/engineering/coding.md) | [门户首页](https://kairowan.github.io/KoTandem/) · [在线架构图册](https://kairowan.github.io/KoTandem/architecture/) |
+| **核心专题** | [框架通用能力](docs/engineering/framework-capabilities.md) · [路由分组与响应](docs/engineering/routing-and-responses.md) · [数据库适配器](docs/engineering/database-adapters.md) · [声明式开发](docs/engineering/declarative.md) · [离线与运维](docs/engineering/offline-operations.md) | [在线文档中心](https://kairowan.github.io/KoTandem/docs/) |
+| **脚手架与调试** | [KoTandem CLI 手册](kotandem-cli/README.md) · [Gradle 插件](kotandem-gradle-plugin/README.md) · [接入示例导览](samples/README.md) · [测试助手](docs/engineering/testing.md) | [在线调试台 &amp; 契约浏览器](https://kairowan.github.io/KoTandem/debugger/) · [项目初始化向导](https://kairowan.github.io/KoTandem/initializer/) |
+| **发布与运维** | [原生发布包与部署](deploy/README.md) · [Maven 构件与 BOM](docs/release/README.md) · [路线图实现状态](docs/engineering/roadmap-status.md) | [文档中心 · 发布指南](https://kairowan.github.io/KoTandem/docs/?doc=release/README.md) |
 
 <details>
-<summary>本页目录（点击展开）</summary>
+<summary><strong>📖 本页完整技术手册目录（点击展开）</strong></summary>
 
 - [先跑一次完整调用](#先跑一次完整调用)
 - [创建自己的项目](#创建自己的项目)（[命令行诊断与契约预览](#命令行诊断与契约预览) · [OpenAPI 与轻量 SDK 生成](#openapi-与轻量-sdk-生成)）
@@ -52,10 +128,11 @@
 
 ## 创建自己的项目
 
-在 SDK 根目录使用 [KoTandem CLI](kotandem-cli/README.md) 创建项目。默认命令会在仓库旁边生成一个独立的最小 Gradle 工程（`minimal` 预设），包含共享接口 `contract`、原生服务端 `server` 和原生客户端 `client`；也可以通过 `--preset`、`--client`、`--db`、`--offline`、`--sdk-mode` 生成 KMP 移动端共享库（JVM + iOS + XCFramework + 可选离线缓存）以及 SQLite／PostgreSQL／MySQL 后台模板（完整参数与预设说明见 [kotandem-cli/README.md](kotandem-cli/README.md)）：
+在 SDK 根目录使用 [KoTandem CLI](kotandem-cli/README.md) 创建项目。默认命令会在仓库旁边生成一个独立的最小 Gradle 工程（`minimal` 预设），包含共享接口 `contract`、原生服务端 `server` 和原生客户端 `client`；也可以通过 `--preset`（`minimal` / `backend` / `kmp-mobile` / `fullstack`）、`--client`、`--db`、`--offline`、`--android-app`、`--ios-app`、`--sdk-mode` 一次性生成包含后端、KMP 共享库、Android App（Room + Keystore + WorkManager）和 iOS SwiftUI 壳的全栈工程（完整参数与预设说明见 [kotandem-cli/README.md](kotandem-cli/README.md)）：
 
 ```sh
 ./kotandem init ../hello-world --package dev.example.hello
+./kotandem init ../my-shop --package dev.example.shop --preset fullstack
 ./kotandem init ../mobile-app --package dev.example.mobile --preset kmp-mobile
 ./kotandem init ../service-app --package dev.example.service --preset backend --db postgres
 cd ../hello-world
@@ -66,12 +143,14 @@ cd ../hello-world
 
 本地模式（`--sdk-mode local`，默认）通过 Gradle 复合构建使用本地 SDK 源码，生成工程的 `.kotandem-home` 存放本机路径并已加入忽略列表；换机器或在 CI 构建时，设置 `KOTANDEM_HOME` 指向对应版本的 SDK 根目录。`--sdk-mode maven` 则生成基于 `kotandem-bom` 与 `mavenLocal()`／`--maven-repo` 的分模块工程（若 Gradle 插件尚未发布到目标 Maven 仓库，仍可通过 `KOTANDEM_HOME` 本地加载插件）。插件、CLI 和生成器仅在构建机使用 JVM。
 
-CLI 的完整命令列表为 `init`、`generate feature|repository`、`migration create|status|preview`、`inspect`、`openapi`、`sdk`、`doctor`、`dev`、`--version` 和 `--help`：
+CLI 的完整命令列表为 `init`、`generate feature|repository|offline|test`、`migration create|status|preview`、`inspect`、`openapi`、`sdk`、`doctor`、`dev`、`--version` 和 `--help`：
 
 ```sh
-./kotandem init DIRECTORY [--package io.example.app] [--preset minimal|backend|kmp-mobile] [--client native-cli|kmp-shared] [--db none|sqlite|postgres|mysql] [--offline] [--sdk-mode local|maven] [--sdk-version VERSION] [--maven-repo URL] [--dry-run] [--json]
-./kotandem generate feature NAME [--http]
+./kotandem init DIRECTORY [--package io.example.app] [--preset minimal|backend|kmp-mobile|fullstack] [--client native-cli|kmp-shared] [--db none|sqlite|postgres|mysql] [--offline] [--android-app] [--ios-app] [--sdk-mode local|maven] [--sdk-version VERSION] [--maven-repo URL] [--dry-run] [--json]
+./kotandem generate feature NAME [--http] [--full]
 ./kotandem generate repository NAME
+./kotandem generate offline NAME
+./kotandem generate test NAME
 ./kotandem migration create NAME | status [--json] [--connect] | preview [VERSION|NAME] [--json] [--sql]
 ./kotandem inspect SELECTOR [--json] [--contract FILE]
 ./kotandem openapi [--contract FILE] [--out FILE] [--check]
@@ -315,7 +394,7 @@ RemoteUserUpdates(connection).observeUser(id).collect { user ->
 
 ## 离线资料与写队列
 
-[Android 示例](samples/android-client)通过 Room 持久化资料、队列与订阅游标，使用 Keystore 保护短期凭证。接入和验收步骤见[离线业务与运维](docs/engineering/offline-operations.md)。
+[Android 示例](samples/android-client)通过 Room 持久化资料、队列与订阅游标，使用 Keystore 保护访问令牌和刷新令牌，支持[WorkManager 后台提交与启动恢复](docs/engineering/offline-operations.md#android-后台提交)。接入和验收步骤见[离线业务与运维](docs/engineering/offline-operations.md)。
 
 桌面示例客户端通过 `--offline <文件> <端口> <命令> [参数]` 显式启用。普通命令不读写离线文件。沿用[手动调用](#手动调用)的 `client` 和 `KOTANDEM_TOKEN`，在服务运行时先取得一次资料。以下命令逐条执行，每次都启动新进程。
 
@@ -1246,7 +1325,7 @@ python3 tools/test_release.py macosArm64 release
 - Linux ARM64 在本机虚拟机中实际运行了客户端测试程序和独立的 Native 客户端、服务端，覆盖 RPC、订阅快照、在途请求排空及两种退出信号。Linux 使用[信号处理器](kotandem-server/src/nativeInterop/cinterop/shutdown.def)记录退出请求，由[服务协程](kotandem-server/src/commonMain/kotlin/io/kotandem/server/transport/KoTandem.kt)每 50 毫秒检查标志。信号处理器属于整个进程，部署采用每进程一个服务端实例。
 - 编译通过只说明该目标产物可构建。实际部署仍须在对应系统验证网络、动态库、退出行为和凭证策略。`/ready` 和 `/health/ready` 要求服务已经接受流量，再评估已注册的 readiness 检查；样例在配置 PostgreSQL 时注册 `SELECT 1` 探针，因此会访问数据库，没有 Redis 探针。`/health/live` 只评估 liveness，不执行 readiness／startup 依赖。Native 引擎收到 `SIGTERM` 或 `SIGINT` 后撤销就绪状态并停止接入。服务等待进行中的请求限时结束，再取消后台监听、逆序释放模块和插件。端口关闭后探针会连接失败。部署时还需在目标环境核对停机时限。
 
-[CI 工作流](.github/workflows/ci.yml)配置为在 Linux x64 与 macOS ARM64 的 GitHub 托管运行器上安装 JDK 17、Python 3.12、PostgreSQL 17、Redis、libpq 和 OpenSSL 3，然后调用 `./build.sh ci`。另有三库后端、Android Room 模拟器、Collector、控制台、钥匙串与生成 SDK 的检查。工作流由推送、拉取请求、手工和每周定时触发。定时任务额外运行一小时 PostgreSQL HTTP 长稳并上传报告。Linux ARM64 需要匹配宿主运行器。
+[CI 工作流](.github/workflows/ci.yml)配置为在 Linux x64 与 macOS ARM64 的 GitHub 托管运行器上安装 JDK 17、Python 3.12、PostgreSQL 17、Redis、libpq 和 OpenSSL 3，然后调用 `./build.sh ci`。另有三库后端、Android Room 模拟器、Collector、控制台、[Linux Secret Service 和 Apple 钥匙串](docs/engineering/offline-operations.md#平台凭证存储验收)与生成 SDK 的检查。工作流由推送、拉取请求、手工和每周定时触发。定时任务额外运行一小时 PostgreSQL HTTP 长稳并上传报告。Linux ARM64 需要匹配宿主运行器。
 
 验证工具一览（新增模块的单元测试随 `./build.sh test jvm`／宿主机 Native 测试运行；`./build.sh one <模块> <目标>` 只编译目标模块）：
 
@@ -1260,7 +1339,7 @@ python3 tools/test_release.py macosArm64 release
 | [`tools/test_backend_databases.py`](tools/test_backend_databases.py) | 临时 SQLite 和 MySQL 8.4 的后端迁移、资料、轮询订阅、账号与事务幂等测试 |
 | [`tools/test_postgres.py`](tools/test_postgres.py)、[`tools/test_auth.py`](tools/test_auth.py)、[`tools/test_sync.py`](tools/test_sync.py) | 临时 PostgreSQL 的迁移／结构、账号、并发和订阅；由 `./build.sh postgres`／`sync` 编排 |
 | [`tools/test_redis.py`](tools/test_redis.py) | 由 `./build.sh redis` 启动的临时 PostgreSQL 与 Redis，覆盖缓存、限流与故障降级 |
-| [`tools/test_keychain.py`](tools/test_keychain.py)、[`tools/test_android_profiles.py`](tools/test_android_profiles.py) | macOS 临时钥匙串离线登录与 Android 模拟器 Room/Keystore 联调验证 |
+| [`tools/test_keychain.py`](tools/test_keychain.py)、[`tools/test_secret_service.sh`](tools/test_secret_service.sh)、[`tools/test_ios_keychain.py`](tools/test_ios_keychain.py)、[`tools/test_android_profiles.py`](tools/test_android_profiles.py) | [macOS 与 Linux 离线登录、iOS 模拟器钥匙串](docs/engineering/offline-operations.md#平台凭证存储验收)与 [Android Room、Doze、双模拟器游标恢复验证](docs/engineering/offline-operations.md#6-回归与长稳) |
 | [`tools/test_collector.py`](tools/test_collector.py) | 本地 OTLP Collector 接收端追踪 ID、RPC 名与凭证脱敏验收 |
 | [`tools/dev_console.py`](tools/dev_console.py)、[`tools/test_dev_console.py`](tools/test_dev_console.py) | 本地只读开发控制台（服务、契约、事件与离线队列摘要）及其回归测试 |
 | [`tools/test_scaffold.py`](tools/test_scaffold.py) | 独立模板工程的规范检查、增量构建和原生调用 |

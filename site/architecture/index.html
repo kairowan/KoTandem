@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>架构与工程图册 · KoTandem</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+  <style>
+    .gallery-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; }
+    .diagram-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      cursor: pointer;
+      transition: transform 0.14s, border-color 0.14s;
+    }
+    .diagram-card:hover { transform: translateY(-2px); border-color: var(--sky); }
+    .diagram-thumb {
+      background: #ffffff;
+      padding: 12px;
+      aspect-ratio: 16 / 10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .diagram-thumb img { max-height: 100%; max-width: 100%; object-fit: contain; }
+    .diagram-meta { padding: 14px 16px; }
+    .diagram-meta h3 { margin: 6px 0 4px; font-size: 16px; color: var(--text-strong); }
+    .diagram-meta p { margin: 0; font-size: 13px; color: var(--text-muted); }
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.88);
+      z-index: 120;
+      display: none;
+      flex-direction: column;
+      padding: 20px;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #f8fafc;
+      margin-bottom: 12px;
+      gap: 12px;
+    }
+    .lightbox-body {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: auto;
+      background: #ffffff;
+      border-radius: 14px;
+      padding: 18px;
+    }
+    .lightbox-body img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="../"><span class="brand-mark">K</span> KoTandem</a>
+      <nav class="nav-links">
+        <a href="../">首页</a>
+        <a href="../docs/">文档中心</a>
+        <a href="../debugger/">在线调试台</a>
+        <a href="../initializer/">初始化向导</a>
+        <a class="active" href="./">架构图册</a>
+      </nav>
+      <div class="nav-actions">
+        <button id="themeToggleBtn" class="icon-btn" type="button">☀️ 亮色</button>
+        <a class="icon-btn" href="https://github.com/kairowan/KoTandem" target="_blank" rel="noopener">GitHub ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container-wide">
+    <div class="section-header">
+      <div>
+        <h1 class="section-title">KoTandem 矢量架构与工程图册</h1>
+        <p class="section-sub">共 14 页高清 SVG 架构与工程规范图，点击任意卡片可放大全屏预览，支持键盘左右键切换。</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn btn-sm" href="../docs/?doc=architecture/README.md">阅读架构说明</a>
+        <a class="btn btn-sm" href="../docs/?doc=engineering/README.md">阅读工程规范</a>
+      </div>
+    </div>
+
+    <div class="tabs" id="galleryTabs">
+      <button class="tab-btn active" data-filter="all">全部 (14)</button>
+      <button class="tab-btn" data-filter="architecture">目标架构图册 (8)</button>
+      <button class="tab-btn" data-filter="engineering">工程分层与构建规范 (6)</button>
+    </div>
+
+    <div class="gallery-grid" id="galleryGrid"></div>
+  </main>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true">
+    <div class="lightbox-bar">
+      <strong id="lightboxTitle"></strong>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-sm" id="lbPrev" type="button">← 上一张</button>
+        <button class="btn btn-sm" id="lbNext" type="button">下一张 →</button>
+        <a class="btn btn-sm" id="lbOpen" target="_blank" rel="noopener">新窗口打开 SVG</a>
+        <button class="btn btn-sm" id="lbClose" type="button">关闭 (Esc)</button>
+      </div>
+    </div>
+    <div class="lightbox-body"><img id="lightboxImg" alt="" /></div>
+  </div>
+
+  <footer class="footer">
+    KoTandem 矢量图册 · 与仓库 <a href="https://github.com/kairowan/KoTandem/tree/main/docs" target="_blank" rel="noopener">docs/</a> 同步生成
+  </footer>
+
+  <script src="../assets/common.js"></script>
+  <script>
+    const DIAGRAMS = [
+      { group: "architecture", badge: "架构 01", title: "总体架构总览", desc: "共享契约、编译期生成、无 JVM 原生后端与多端客户端的整体边界。", src: "../assets/diagrams/architecture/01-architecture.svg" },
+      { group: "architecture", badge: "架构 02", title: "核心模块依赖图", desc: "严格单向依赖与零反向耦合的框架分层关系。", src: "../assets/diagrams/architecture/02-graph.svg" },
+      { group: "architecture", badge: "架构 03", title: "模块职责划分", desc: "core / contract / rpc / server / client / data / cache / offline 模块地图。", src: "../assets/diagrams/architecture/03-modules.svg" },
+      { group: "architecture", badge: "架构 04", title: "多端生态矩阵", desc: "JVM、Linux/macOS Native、Android、iOS 与浏览器端的交付形态。", src: "../assets/diagrams/architecture/04-ecosystem.svg" },
+      { group: "architecture", badge: "架构 05", title: "核心能力地图", desc: "契约、协议、持久化、缓存、同步、安全与可观测性全量能力映射。", src: "../assets/diagrams/architecture/05-capabilities.svg" },
+      { group: "architecture", badge: "架构 06", title: "请求与订阅调用时序", desc: "单次 RPC、鉴权、幂等事务与 WebSocket 游标增量订阅时序。", src: "../assets/diagrams/architecture/06-flows.svg" },
+      { group: "architecture", badge: "架构 07", title: "关键架构取舍", desc: "无反射编译期生成、显式迁移、默认拒绝安全等核心设计权衡。", src: "../assets/diagrams/architecture/07-decisions.svg" },
+      { group: "architecture", badge: "架构 08", title: "生产部署拓扑示例", desc: "多实例 Native 后端、PostgreSQL、Redis 与 Outbox/Inbox 协作部署。", src: "../assets/diagrams/architecture/08-deployment.svg" },
+      { group: "engineering", badge: "工程 01", title: "工程分层与依赖方向", desc: "业务代码与基础设施适配层的依赖边界。", src: "../assets/diagrams/engineering/01-layers.svg" },
+      { group: "engineering", badge: "工程 02", title: "编译期模块装配与生命周期", desc: "静态 DI 工厂、插件钩子与逆序资源释放。", src: "../assets/diagrams/engineering/02-assembly.svg" },
+      { group: "engineering", badge: "工程 03", title: "构建与增量编译流程", desc: "JVM 契约与代码生成阶段 vs Native 单目标链接流程。", src: "../assets/diagrams/engineering/03-build.svg" },
+      { group: "engineering", badge: "工程 04", title: "构建产物与发布包结构", desc: "Native 发布包、动态库边界与 Maven/BOM 坐标结构。", src: "../assets/diagrams/engineering/04-artifacts.svg" },
+      { group: "engineering", badge: "工程 05", title: "编码与分包自动化规范", desc: "KDoc 校验、包路径映射与禁止星号导入检查。", src: "../assets/diagrams/engineering/05-standards.svg" },
+      { group: "engineering", badge: "工程 06", title: "日志与指标脱敏采集链路", desc: "结构化事件白名单、Prometheus 与 OTLP 批导出边界。", src: "../assets/diagrams/engineering/06-logging.svg" },
+    ];
+
+    let visible = DIAGRAMS;
+    let activeIdx = 0;
+
+    function render(filter) {
+      visible = filter === "all" ? DIAGRAMS : DIAGRAMS.filter((d) => d.group === filter);
+      const grid = document.getElementById("galleryGrid");
+      grid.innerHTML = visible.map((item, idx) => `
+        <article class="diagram-card" data-idx="${idx}">
+          <div class="diagram-thumb"><img src="${item.src}" alt="${item.title}" loading="lazy" /></div>
+          <div class="diagram-meta">
+            <span class="badge ${item.group === "architecture" ? "badge-teal" : "badge-violet"}">${item.badge}</span>
+            <h3>${item.title}</h3>
+            <p>${item.desc}</p>
+          </div>
+        </article>
+      `).join("");
+      grid.querySelectorAll(".diagram-card").forEach((card) => {
+        card.addEventListener("click", () => openLightbox(Number(card.getAttribute("data-idx"))));
+      });
+    }
+
+    function openLightbox(idx) {
+      activeIdx = (idx + visible.length) % visible.length;
+      const item = visible[activeIdx];
+      document.getElementById("lightboxTitle").textContent = `${item.badge} · ${item.title}`;
+      document.getElementById("lightboxImg").src = item.src;
+      document.getElementById("lightboxImg").alt = item.title;
+      document.getElementById("lbOpen").href = item.src;
+      document.getElementById("lightbox").classList.add("open");
+    }
+
+    function closeLightbox() {
+      document.getElementById("lightbox").classList.remove("open");
+    }
+
+    document.querySelectorAll("#galleryTabs .tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#galleryTabs .tab-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        render(btn.getAttribute("data-filter"));
+      });
+    });
+
+    document.getElementById("lbPrev").addEventListener("click", () => openLightbox(activeIdx - 1));
+    document.getElementById("lbNext").addEventListener("click", () => openLightbox(activeIdx + 1));
+    document.getElementById("lbClose").addEventListener("click", closeLightbox);
+    document.getElementById("lightbox").addEventListener("click", (e) => {
+      if (e.target.id === "lightbox") closeLightbox();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (!document.getElementById("lightbox").classList.contains("open")) return;
+      if (e.key === "Escape") closeLightbox();
+      if (e.key === "ArrowLeft") openLightbox(activeIdx - 1);
+      if (e.key === "ArrowRight") openLightbox(activeIdx + 1);
+    });
+
+    render("all");
+  </script>
+</body>
+</html>

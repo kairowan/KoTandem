@@ -1,5 +1,6 @@
-"""macOS only. Use a disposable native keychain and PostgreSQL cluster for cross-process CLI checks."""
-from contextlib import contextmanager
+"""Verify CLI credentials against an isolated macOS keychain or Linux Secret Service and temporary PostgreSQL."""
+import argparse
+from contextlib import contextmanager, nullcontext
 import ctypes
 import json
 import os
@@ -38,12 +39,17 @@ def verify(target, info, sql, directory, keychain):
     client = binary("user-client", target)
     secret = secrets.token_hex(24)
     state = directory / "profiles.json"
-    env = dict(process_env(None), KOTANDEM_LOGIN="keychain_test", KOTANDEM_CLIENT_KEYCHAIN=keychain)
+    env = dict(process_env(None), KOTANDEM_LOGIN="keychain_test")
 
-    def run(command, *args, expected=0, path=state, login="keychain_test", chain=keychain):
+    def run(command, *args, expected=0, path=state, login="keychain_test", chain=keychain, offline_bus=False):
+        settings = dict(env, KOTANDEM_LOGIN=login)
+        if chain is not None:
+            settings["KOTANDEM_CLIENT_KEYCHAIN"] = chain
+        if offline_bus:
+            settings["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={directory}/missing"
         result = subprocess.run([client, "--keychain", path, str(port), command, *args],
                                 input=secret + "\n" if command == "login" else "",
-                                env=dict(env, KOTANDEM_LOGIN=login, KOTANDEM_CLIENT_KEYCHAIN=chain),
+                                env=settings,
                                 text=True, capture_output=True, timeout=18)
         assert secret not in result.stdout + result.stderr
         assert result.returncode == expected, (command, result.returncode)
@@ -53,7 +59,8 @@ def verify(target, info, sql, directory, keychain):
         subprocess.run([client, "--register", str(port)], input=secret + "\n", env=env, capture_output=True,
                        check=True, text=True, timeout=18)
         assert run("login", path="relative.json", expected=1) == "invalid_request"
-        assert run("login", chain="relative.keychain", expected=1) == "offline_error"
+        if keychain is not None:
+            assert run("login", chain="relative.keychain", expected=1) == "offline_error"
         assert not state.exists()
         assert run("login") == "authenticated"
         assert run("login", expected=1) == "conflict"
@@ -61,6 +68,8 @@ def verify(target, info, sql, directory, keychain):
         assert profile["username"] == "Member"
         assert run("cached", login="other_user", expected=1) == "unauthenticated"
         assert run("cached", path=directory / "another.json", expected=1) == "unauthenticated"
+    if keychain is None:
+        assert run("cached", offline_bus=True, expected=1) == "offline_error"
     assert json.loads(run("cached"))["username"] == "Member"
     assert run("queue", "Offline") == "queued"
     assert json.loads(run("status"))[0]["state"] == "PENDING"
@@ -86,12 +95,21 @@ def verify(target, info, sql, directory, keychain):
     content = state.read_text()
     assert all(value not in content for value in (secret, "accessToken", "refreshToken", "keychain_test"))
     assert set(re.findall(r"[0-9a-f]{64}", content)) == {profile["id"]}
-    print("macOS keychain login, offline reads and writes, restart, server rejection and logout passed")
+    print(target, "keychain login, offline reads and writes, restart, server rejection and logout passed")
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as temp, temporary_keychain(Path(temp)) as path:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", nargs="?", default="macosArm64", choices=["macosArm64", "linuxX64", "linuxArm64"])
+    target = parser.parse_args().target
+    if not __debug__:
+        parser.error("Run without Python optimization so credential checks are enabled")
+    if target.startswith("linux") and os.environ.get("KOTANDEM_TEST_SECRET_SERVICE") != "1":
+        parser.error("Use tools/test_secret_service.sh to create a disposable Linux keyring")
+    with tempfile.TemporaryDirectory() as temp, (
+        temporary_keychain(Path(temp)) if target == "macosArm64" else nullcontext()
+    ) as path:
         with isolated_postgres() as (_, info, sql, _):
             for migration in sorted((ROOT / "samples/backend/sql").glob("*.sql")):
                 sql("-f", migration)
-            verify("macosArm64", info, sql, Path(temp), path)
+            verify(target, info, sql, Path(temp), path)

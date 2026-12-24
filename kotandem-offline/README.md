@@ -8,7 +8,7 @@ Okio。接入口应在应用层选择 `LocalStore`、凭证存储和时钟实现
 
 | 包 | 职责 |
 |---|---|
-| `io.kotandem.offline.store` | `LocalStore`、`InMemoryLocalStore`、`JsonFileLocalStore`、`SecureCredentialStore`、事务端口、内存、Apple Keychain 和 Linux Secret Service 实现 |
+| `io.kotandem.offline.store` | `LocalStore`、`InMemoryLocalStore`、`JsonFileLocalStore`、`BrowserLocalStore`、`SecureCredentialStore`、事务端口、内存、Apple Keychain 和 Linux Secret Service 实现 |
 | `io.kotandem.offline.cache` | `FetchPolicy`、`OfflineCodec`、`OfflineRepository`、缓存条目和 `OptimisticHandle` |
 | `io.kotandem.offline.queue` | `OfflineMutation`、`MutationResult`、`ConflictResolution` 与持久化 `OfflineWriteQueue` |
 | `io.kotandem.offline.sync` | `OfflineCursorStore` 与按版本应用的 `OfflineSync` |
@@ -18,7 +18,9 @@ Okio。接入口应在应用层选择 `LocalStore`、凭证存储和时钟实现
 - `LocalStore` 是按命名空间隔离的字符串/字节 KV 端口，提供 `getString`/`putString`、`getBytes`/`putBytes`、
   `list(namespace, prefix)` 和 `delete`。命名空间和键不能为空白；`list` 返回按字典序升序的键。字符串键与字节键
   不会互相冒充；字节输入和输出在边界复制。端口声明挂起方法，内存和 JSON 实现用互斥锁串行化实例内并发访问。
+- 批量操作包括 `getStrings`、`getAllStrings`、`putStrings`、`deleteAll` 和 `deleteNamespace`。普通文本查询忽略字节值。写队列使用 `readTextNamespace`，遇到非文本记录立即停止，防止跳过损坏的队首。自定义存储可沿用默认实现，批量写入的原子性取决于存储实现。
 - `InMemoryLocalStore` 只用于测试或显式选择非持久化会话，不保证跨进程、跨实例共享。
+- `BrowserLocalStore(name)` 用同源 Web Locks 与 localStorage 事务保存小型明文数据。浏览器凭证由宿主管理，详情见[浏览器离线测试](../docs/engineering/offline-operations.md#浏览器离线测试)。
 - `JsonFileLocalStore(path)` 用 Okio `FileSystem.SYSTEM` 把全部命名空间写入一个带格式版本的 JSON 文件，每次修改
   先写同目录的 `.tmp` 文件再原子移动。它不依赖 JVM API，可供桌面和 Native 使用；浏览器等没有文件系统的平台
   不应在运行时构造它。互斥锁只覆盖同一实例：不支持多个进程同时写同一文件，也没有文件锁。文件内容为明文，
@@ -123,16 +125,16 @@ JSON 包装中保存 `writtenAt`、`version`、可选 `ttlMillis` 和 `payload`�
 
 ## 验证范围
 
-本次实测环境为 macOS ARM64 + JVM 17。已执行：
+以下检查分别覆盖 JVM、原生平台和 JS 编译。
 
 - `./gradlew -PkoTarget=jvm checkStandards :kotandem-offline:jvmTest`：规范检查通过；单元测试
   通过，覆盖所有策略与回退、编码、TTL/版本、账户/键/策略隔离、并发写、存储重启、队列持久化/取消/重试/
   幂等键/冲突、乐观提交与回滚、游标和增量去重。
 - `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./gradlew -PkoTarget=macosArm64 :kotandem-offline:macosArm64Test`：
   原生测试通过，覆盖 commonTest、Okio Native 文件和临时钥匙串的读写、覆盖、隔离与移除。
-- `./gradlew -PkoTarget=js :kotandem-offline:compileKotlinJs :kotandem-offline:compileTestKotlinJs`：main 与
-  commonTest 均通过编译；JS 运行时没有可用的文件系统实现。
+- [浏览器离线测试](../docs/engineering/offline-operations.md#浏览器离线测试)在 Chrome Headless 159 上运行。JS 目标可选 `BrowserLocalStore`，通过 Web Locks 与 localStorage 保存小型明文缓存、队列和游标。测试验证同源页面重载与事务回滚。
 
-Android API 35 模拟器已验证 Room 和 Keystore。仍需验证 iOS 真机、Android 真机、Linux Secret Service、浏览器运行时、生产服务端、跨进程同时访问
-`JsonFileLocalStore`、后台调度和省电生命周期。JS 编译只证明 commonMain 在该目标可编译，浏览器没有可用的
-`FileSystem.SYSTEM` 持久文件存储。未进行多实例同时写同一游标、同一缓存键的分布式一致性验收。
+在临时 Debian 12 ARM64 虚拟机内，ARM64 与 QEMU 用户模式下的 x64 均通过 34 项离线模块测试、3 项 Secret Service 测试和账号客户端离线登录联调。iOS 27.2 模拟器通过 34 项离线模块测试及真实 Keychain 读写隔离测试。平台运行命令见[凭证存储验收](../docs/engineering/offline-operations.md#平台凭证存储验收)。
+
+Android API 35 模拟器已验证 Room、Keystore 和 WorkManager 跨进程恢复。仍需验证 iOS 与 Android 真机、生产服务端、跨进程同时访问
+`JsonFileLocalStore`、系统回收和省电生命周期。未进行多实例同时写同一游标、同一缓存键的分布式一致性验收。

@@ -20,6 +20,7 @@ import io.kotandem.offline.queue.MutationState
 import io.kotandem.offline.queue.OfflineMutation
 import io.kotandem.offline.queue.OfflineWriteQueue
 import io.kotandem.offline.store.LocalStore
+import io.kotandem.offline.store.TransactionalLocalStore
 import io.kotandem.offline.sync.OfflineCursorStore
 import io.kotandem.offline.sync.OfflineSync
 import io.kotandem.sync.subscription.Change
@@ -39,7 +40,7 @@ private const val DAY_MILLIS = 86_400_000L
  * 同一个文件只由一个客户端顺序使用。待提交的改名不会覆盖已确认的资料。
  */
 class OfflineProfiles internal constructor(
-    store: LocalStore,
+    private val store: LocalStore,
     endpoint: String,
     accounts: Boolean,
     private val subject: String,
@@ -146,6 +147,16 @@ class OfflineProfiles internal constructor(
             sync.applyChanges(account, PROFILE, subscription, listOf(change))
             emit(change.value)
         }
+    }
+
+    /** 清除当前账号在本设备上的资料缓存、同步游标和离线写队列，不影响其他账号。 */
+    suspend fun clearLocalData() {
+        suspend fun clear() {
+            cache.invalidateAll(account)
+            cursors.clearAll(account)
+            queue.clear(account)
+        }
+        if (store is TransactionalLocalStore) store.transaction { clear() } else clear()
     }
 
     private fun checked(user: UserDto): UserDto {

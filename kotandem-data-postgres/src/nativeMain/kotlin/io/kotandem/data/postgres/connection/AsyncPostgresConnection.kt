@@ -17,6 +17,7 @@ import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.convert
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.invoke
 import kotlinx.cinterop.memScoped
@@ -33,10 +34,13 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import platform.posix.POLLIN
+import platform.posix.poll
+import platform.posix.pollfd
 import kotlin.time.TimeSource
 
 private const val CANCEL_DRAIN_TIMEOUT_MILLIS = 5_000L
-// ponytail: 建连、查询与 COPY 等待均以可取消的 1 毫秒协程轮询让出线程；之后可按 PQsocket 可读可写事件等待。
+// ponytail: 套接字无可读数据时用可取消的 1 毫秒轮询，后续可接入事件驱动的读写等待。
 private const val POLL_DELAY_MILLIS = 1L
 private const val POLLING_FAILED = 0
 private const val POLLING_READING = 1
@@ -318,6 +322,7 @@ internal class AsyncPostgresConnection(handle: COpaquePointer) : PostgresConnect
     }
 
     private suspend fun awaitResultOrNull(): COpaquePointer? {
+        var reads = 0
         while (pq.busy(handle) != 0) {
             currentCoroutineContext().ensureActive()
             if (pq.consume(handle) != 1) {
@@ -326,10 +331,27 @@ internal class AsyncPostgresConnection(handle: COpaquePointer) : PostgresConnect
             }
             if (pq.busy(handle) != 0) {
                 currentCoroutineContext().ensureActive()
-                delay(POLL_DELAY_MILLIS)
+                if (hasBufferedSocketInput()) {
+                    if (++reads % 16 == 0) yield()
+                } else {
+                    reads = 0
+                    delay(POLL_DELAY_MILLIS)
+                }
             }
         }
         return pq.getResult(handle)
+    }
+
+    // 连续可读时直接消费，避免每批数据都引入固定延迟。空闲时仍挂起，连续读取也定期让出线程。
+    private fun hasBufferedSocketInput(): Boolean {
+        val fd = pq.socket(handle)
+        if (fd < 0) return false
+        return memScoped {
+            val descriptor = alloc<pollfd>()
+            descriptor.fd = fd
+            descriptor.events = POLLIN.convert()
+            poll(descriptor.ptr, 1.convert(), 0) > 0
+        }
     }
 
     private fun streamSchema(result: COpaquePointer): SqlRowSchema {
@@ -462,7 +484,11 @@ internal class AsyncPostgresConnection(handle: COpaquePointer) : PostgresConnect
                             throw DatabaseUnavailable()
                         }
                         currentCoroutineContext().ensureActive()
-                        delay(POLL_DELAY_MILLIS)
+                        if (hasBufferedSocketInput()) {
+                            yield()
+                        } else {
+                            delay(POLL_DELAY_MILLIS)
+                        }
                     }
                 }
             }
@@ -640,18 +666,7 @@ internal class AsyncPostgresConnection(handle: COpaquePointer) : PostgresConnect
         val results = mutableListOf<COpaquePointer>()
         try {
             while (true) {
-                while (pq.busy(handle) != 0) {
-                    currentCoroutineContext().ensureActive()
-                    if (pq.consume(handle) != 1) {
-                        unusable = true
-                        throw DatabaseUnavailable()
-                    }
-                    if (pq.busy(handle) != 0) {
-                        currentCoroutineContext().ensureActive()
-                        delay(POLL_DELAY_MILLIS)
-                    }
-                }
-                val result = pq.getResult(handle) ?: break
+                val result = awaitResultOrNull() ?: break
                 results.add(result)
             }
             pending = false
@@ -692,11 +707,17 @@ internal class AsyncPostgresConnection(handle: COpaquePointer) : PostgresConnect
     private suspend fun drainCancelledQuery(): Boolean {
         val started = TimeSource.Monotonic.markNow()
         while (true) {
+            var reads = 0
             while (pq.busy(handle) != 0) {
                 if (pq.consume(handle) != 1) return false
                 if (pq.busy(handle) != 0) {
                     if (started.elapsedNow().inWholeMilliseconds >= CANCEL_DRAIN_TIMEOUT_MILLIS) return false
-                    delay(POLL_DELAY_MILLIS)
+                    if (hasBufferedSocketInput()) {
+                        if (++reads % 16 == 0) yield()
+                    } else {
+                        reads = 0
+                        delay(POLL_DELAY_MILLIS)
+                    }
                 }
             }
             val result = pq.getResult(handle) ?: return pq.status(handle) == CONNECTION_OK

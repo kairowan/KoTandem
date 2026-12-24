@@ -51,8 +51,13 @@ class LocalStoreTest {
     }
 
     @Test
-    fun jsonFileStorePersistsAcrossInstancesAndConcurrentWrites() = runTest {
-        if (!testFileStorageAvailable()) return@runTest
+    fun jsonFileStorePersistsAcrossInstancesOrRejectsUnsupportedStorage() = runTest {
+        if (!testFileStorageAvailable()) {
+            val store = JsonFileLocalStore("unavailable.json")
+            assertFailsWith<UnsupportedOperationException> { store.getString("account:a", "alpha") }
+            assertFailsWith<UnsupportedOperationException> { store.putString("account:a", "alpha", "one") }
+            return@runTest
+        }
         val path = testStorePath("persistence")
         try {
             val first = JsonFileLocalStore(path)
@@ -147,4 +152,38 @@ private suspend fun assertStoreContract(store: LocalStore) {
     assertFailsWith<IllegalArgumentException> { store.putBytes("", "key", byteArrayOf(1)) }
     assertFailsWith<IllegalArgumentException> { store.list(" ") }
     assertFailsWith<IllegalArgumentException> { store.delete("account:a", " ") }
+
+    store.putBytes("batch:ns", "b-blob", byteArrayOf(1, 2))
+    store.putStrings("batch:ns", linkedMapOf("b-2" to "two", "b-1" to "one", "a-1" to "alpha", "b-blob" to "text-now"))
+    assertNull(store.getBytes("batch:ns", "b-blob"))
+    assertEquals(
+        linkedMapOf("b-2" to "two", "b-1" to "one"),
+        store.getStrings("batch:ns", listOf("b-2", "missing", "b-1", "b-2")),
+    )
+    assertEquals(
+        listOf("a-1", "b-1", "b-2", "b-blob"),
+        store.getAllStrings("batch:ns").keys.toList(),
+    )
+    assertEquals(
+        linkedMapOf("b-1" to "one", "b-2" to "two", "b-blob" to "text-now"),
+        store.getAllStrings("batch:ns", prefix = "b-"),
+    )
+    assertEquals(store.getAllStrings("batch:ns"), store.readTextNamespace("batch:ns"))
+    store.putBytes("batch:ns", "b-raw", byteArrayOf(9))
+    assertFailsWith<IllegalStateException> { store.readTextNamespace("batch:ns") }
+    assertEquals(
+        linkedMapOf("b-1" to "one", "b-2" to "two", "b-blob" to "text-now"),
+        store.getAllStrings("batch:ns", prefix = "b-"),
+    )
+    assertEquals(2, store.deleteAll("batch:ns", listOf("b-1", "b-1", "missing", "b-raw")))
+    assertNull(store.getBytes("batch:ns", "b-raw"))
+    assertEquals(2, store.deleteNamespace("batch:ns", prefix = "b-"))
+    assertEquals(linkedMapOf("a-1" to "alpha"), store.getAllStrings("batch:ns"))
+    assertEquals(1, store.deleteNamespace("batch:ns"))
+    assertEquals(emptyMap(), store.getAllStrings("batch:ns"))
+    assertFailsWith<IllegalArgumentException> { store.getStrings(" ", listOf("k")) }
+    assertFailsWith<IllegalArgumentException> { store.getStrings("batch:ns", listOf(" ")) }
+    assertFailsWith<IllegalArgumentException> { store.putStrings("batch:ns", mapOf(" " to "v")) }
+    assertFailsWith<IllegalArgumentException> { store.deleteAll("batch:ns", listOf(" ")) }
+    assertFailsWith<IllegalArgumentException> { store.deleteNamespace(" ") }
 }

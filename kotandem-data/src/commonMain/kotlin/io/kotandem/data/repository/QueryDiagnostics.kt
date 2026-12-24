@@ -89,8 +89,6 @@ class QueryDiagnostics(private val session: SqlSession) : SqlSession {
     }
 }
 
-private val repeatedBindings = Regex("\\?(?:\\s*,\\s*\\?)+")
-
 private const val FNV_OFFSET = 14695981039346656037uL
 private const val FNV_PRIME = 1099511628211uL
 
@@ -134,7 +132,7 @@ private fun canonical(sql: String): String {
                         index++
                     }
                 }
-                text.append('?')
+                text.appendBinding()
             }
             char == '"' -> {
                 text.append(char)
@@ -156,17 +154,21 @@ private fun canonical(sql: String): String {
             char == '$' && index + 1 < sql.length && sql[index + 1].isDigit() -> {
                 index++
                 while (index < sql.length && sql[index].isDigit()) index++
-                text.append('?')
+                text.appendBinding()
             }
             char.isLetter() || char == '_' -> {
                 val start = index
                 while (index < sql.length && (sql[index].isLetterOrDigit() || sql[index] == '_')) index++
                 text.append(sql.substring(start, index).uppercase())
             }
+            char == '?' -> {
+                text.appendBinding()
+                index++
+            }
             char.isDigit() -> {
                 index++
                 while (index < sql.length && (sql[index].isDigit() || sql[index] == '.')) index++
-                text.append('?')
+                text.appendBinding()
             }
             else -> {
                 text.append(char)
@@ -174,7 +176,22 @@ private fun canonical(sql: String): String {
             }
         }
     }
-    return repeatedBindings.replace(text.toString().trim(), "?")
+    return text.toString().trim()
+}
+
+/** 空白已折叠成单个空格，只检查上一个占位符，避免长 IN 列表触发正则递归。 */
+private fun StringBuilder.appendBinding() {
+    var previous = lastIndex
+    if (getOrNull(previous) == ' ') previous--
+    if (getOrNull(previous) == ',') {
+        previous--
+        if (getOrNull(previous) == ' ') previous--
+        if (getOrNull(previous) == '?') {
+            setLength(previous + 1)
+            return
+        }
+    }
+    append('?')
 }
 
 private fun fingerprint(sql: String): String {

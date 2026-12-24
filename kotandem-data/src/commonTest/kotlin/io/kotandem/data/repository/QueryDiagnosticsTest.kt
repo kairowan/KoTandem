@@ -95,6 +95,18 @@ class QueryDiagnosticsTest {
     }
 
     @Test
+    fun longBindingListsCollapseWithoutRecursingOrMergingNonBindings() = runTest {
+        session.onQuery = { _, _ -> emptyList() }
+        val diagnostics = QueryDiagnostics(session)
+        val bindings = List(20_000) { "?" }.joinToString(" ,\n ")
+        diagnostics.query("SELECT * FROM items WHERE id IN ($bindings)")
+        diagnostics.query("SELECT * FROM items WHERE id IN ($1, 2, 'three')")
+        diagnostics.query("SELECT * FROM items WHERE id IN (?)")
+        diagnostics.query("SELECT * FROM items WHERE id IN (?, label, ?)")
+        assertEquals(listOf(3L, 1L), diagnostics.snapshot().patterns.values.toList())
+    }
+
+    @Test
     fun failedCallsAreCountedOnceBeforeDelegation() = runTest {
         session.onQuery = { _, _ -> error("driver failure") }
         val diagnostics = QueryDiagnostics(session)

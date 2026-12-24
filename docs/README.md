@@ -31,7 +31,7 @@
 | [数据库方言与适配器](engineering/database-adapters.md) | PostgreSQL、SQLite、MySQL/MariaDB 方言差异、迁移、目录校验与 `@DataSource` 多数据源路由 |
 | [声明式业务开发](engineering/declarative.md) | `@RequireRole` / `@RateLimit` / `@Cacheable` / `@Transactional` / `@Audited` / `@Scheduled` 编译期包装 |
 | [文件审计存储](engineering/audit-storage.md) | `AuditLog` 与 `FileAuditSink` 的白名单字段与单备份轮转 |
-| [离线业务与运维](engineering/offline-operations.md) | 离线写队列、多设备版本冲突、Android Room/Keystore、前台同步、连接池重载、消息归档与控制台 |
+| [离线业务与运维](engineering/offline-operations.md) | 离线写队列、多设备版本冲突、Android Room/Keystore、前台同步与 WorkManager 后台提交、连接池重载、消息归档与控制台 |
 | [测试服务助手](engineering/testing.md) | `kotandem-test` 进程内测试服务、身份、SSE/WebSocket 断言与三库仓储兼容性套件 |
 
 ## 4. 模块专题说明

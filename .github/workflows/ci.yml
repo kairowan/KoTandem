@@ -45,6 +45,16 @@ jobs:
           echo "KOTANDEM_PG_BIN=/usr/lib/postgresql/17/bin" >> "$GITHUB_ENV"
       - name: Install sync test dependency
         run: python3 -m pip install websockets==13.1
+      - name: Exercise isolated Linux Secret Service
+        run: |
+          sudo apt-get install -y --no-install-recommends dbus-daemon dbus-session-bus-common gnome-keyring libsecret-1-0
+          ./gradlew -PkoTarget=linuxX64 :backend:linkDebugExecutableLinuxX64 :user-client:linkDebugExecutableLinuxX64
+          ./gradlew -PkoTarget=linuxX64 -PkoSecretServiceTest=true :kotandem-offline:linkDebugTestLinuxX64
+          ./tools/test_secret_service.sh kotandem-offline/build/integration/bin/linuxX64/debugTest/test.kexe linuxX64
+      - name: Test offline storage and profile sync in headless Chrome
+        run: ./gradlew -PkoTarget=js :kotandem-offline:jsBrowserTest :user-client:jsBrowserTest
+      - name: Verify subscription recovery before ACK and after disconnect
+        run: python3 tools/test_subscription_soak.py linuxX64 --variant debug --seconds 10
       - name: Run acceptance suite
         run: ./build.sh ci
       - name: Check the read-only local console
@@ -81,15 +91,22 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-37.0" "platforms;android-36" "build-tools;36.0.0"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-37.0 platforms;android-36 build-tools;36.0.0'
       - name: Prepare a disposable database and the Native backend
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-16 postgresql-client-16 libpq5 openssl
           echo "KOTANDEM_PG_BIN=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
-          ./build.sh one backend linuxX64
-          ./gradlew -PkoTarget=jvm -PkoAndroid=true :android-client:assembleDebugAndroidTest
+          # Reclaim this job's Native toolchain before the emulator reserves its userdata partition.
+          native=$(mktemp -d "$RUNNER_TEMP/konan.XXXXXXXX")
+          trap 'rm -rf -- "$native"' EXIT
+          KONAN_DATA_DIR="$native" ./gradlew --no-daemon -PkoTarget=linuxX64 -Pkonan.data.dir="$native" :backend:linkDebugExecutableLinuxX64
+      - name: Assemble test APKs before booting the emulator
+        run: |
+          ./gradlew -PkoTarget=jvm -PkoAndroid=true :android-client:assembleDebugAndroidTest :kotandem-offline-room:assembleDebugAndroidTest
+          df -h "$HOME"
       - name: Enable KVM
         run: sudo chmod a+rw /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
@@ -138,6 +155,8 @@ jobs:
           python3 tools/test_sdk_websocket.py macosArm64
       - name: Exercise isolated Keychain and PostgreSQL
         run: python3 tools/test_keychain.py
+      - name: Exercise Keychain on the iOS simulator
+        run: python3 tools/test_ios_keychain.py
       - name: Exercise isolated MySQL 8.4 backend
         run: |
           brew install mysql@8.4

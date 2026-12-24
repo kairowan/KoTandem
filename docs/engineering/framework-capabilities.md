@@ -283,7 +283,7 @@ Gradle 插件用 `kotandem { mappers(project(":server"), "demo.mapping", "src/co
 
 [桌面资料示例](../../README.md#离线资料与写队列)显式启用文件持久化。连续改名使用 `flushInOrder`，任何未成功项都会阻止后续项越过它。单订阅 `KoTandemClient.observeChanges` 接受起始游标，保留 `Change` 元数据。客户端保存资料和游标后再返回上游确认。普通 `observe` 仍只返回值。
 
-已验证 macOS ARM64、JVM、临时 PostgreSQL 和 Android API 35 模拟器。Chrome Headless 159 已运行[离线模块和资料客户端测试](offline-operations.md#浏览器离线测试)。Linux ARM64 和 QEMU 用户模式下的 x64 已在隔离的 D-Bus 会话中验证 [Secret Service 跨进程存取与离线登录](offline-operations.md#平台凭证存储验收)。iOS 27.2 模拟器已验证钥匙串读写和隔离。移动真机和原生 Linux x64 桌面凭证仍需验证，浏览器跨页面重载持久化尚未接入。多设备冲突由用户确认。宿主负责后台调度，Android 示例提供[WorkManager 后台提交、会话轮换与启动恢复](offline-operations.md#android-后台提交)。
+已验证 macOS ARM64、JVM、临时 PostgreSQL 和 Android API 35 模拟器。Chrome Headless 159 已运行[离线模块和资料客户端测试](offline-operations.md#浏览器离线测试)。Linux ARM64 和 QEMU 用户模式下的 x64 已在隔离的 D-Bus 会话中验证 [Secret Service 跨进程存取与离线登录](offline-operations.md#平台凭证存储验收)。iOS 27.2 模拟器已验证钥匙串读写和隔离。GitHub Linux x64 运行器已通过凭证联调。浏览器可用 `BrowserLocalStore` 恢复缓存、队列和游标。移动真机仍需验证。多设备冲突由用户确认。宿主负责后台调度，Android 示例提供[WorkManager 后台提交、会话轮换与启动恢复](offline-operations.md#android-后台提交)。
 
 ## 14. 可观测性、配置重载与调度（第十三阶段）
 

@@ -45,5 +45,6 @@
 - Android API 35 模拟器与临时 PostgreSQL 已验证 620 条 Room 批量操作、前台占用、服务不可达时原键重试、账号清理隔离、双会话版本冲突和人工确认。进程重启测试覆盖未调度与已提交但未确认两种情况，访问令牌过期后均只轮换一次，数据库各保留一条改名记录。队列批量读取遇到非文本记录会停止。
 - [Android 扩展验收](offline-operations.md#6-回归与长稳)已在两台独立 API 35 模拟器和临时 PostgreSQL 上验证。断网退避后进入深度 Doze，恢复连接、强制停止并重启测试应用后，原 WorkManager 任务只提交一次。跨设备用例验证重启后按游标补读两条连续改名、旧版本写入冲突、人工确认和另一端缓存更新。
 - [平台凭证存储验收](offline-operations.md#平台凭证存储验收)在 Debian 12 ARM64 虚拟机通过。ARM64 与 QEMU 用户模式下的 x64 客户端和后端均通过 GNOME Keyring、libsecret 和临时 PostgreSQL 联调，覆盖跨进程读写、服务不可用时保留凭证、排队、重启提交、重新登录和注销。数据库和钥匙串服务运行在 ARM64。macOS 临时钥匙串与 iOS 27.2 模拟器（iPhone 18 Pro 和 iPhone Duo）均通过按服务和账号隔离、覆盖与删除检查。
-- [浏览器离线测试](offline-operations.md#浏览器离线测试)在 Chrome Headless 159 运行，覆盖内存存储、队列、资料同步和会话。JS 文件存储不受支持。
-- **待验收**　远程 CI 三平台重跑（Android、Linux x64 Redis、macOS ARM64 PostgreSQL）、Linux x64 原生环境 Secret Service、iOS 真机钥匙串、浏览器跨页面重载持久化、Android 真机系统回收与省电策略、弱网长稳和多台物理设备联调。冲突保留人工确认，不自动合并。
+- [浏览器离线测试](offline-operations.md#浏览器离线测试)在 Chrome Headless 159 运行，覆盖 `BrowserLocalStore` 同源重载、回滚、原键重放与游标恢复。JS 本机文件存储不受支持。
+- [Linux x64 原生运行器](https://github.com/kairowan/KoTandem/actions/runs/51494979575)已通过 Secret Service 和 PostgreSQL 离线登录联调。macOS ARM64 发布构建通过[短时 HTTP 负载与断线重连](offline-operations.md#发布构建与订阅重连)检查。
+- **待验收**　远程 CI 其余检查、iOS 真机钥匙串、Android 真机系统回收与省电策略、弱网长稳和多台物理设备联调。冲突保留人工确认，不自动合并。

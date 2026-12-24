@@ -53,6 +53,8 @@ jobs:
           ./tools/test_secret_service.sh kotandem-offline/build/integration/bin/linuxX64/debugTest/test.kexe linuxX64
       - name: Test offline storage and profile sync in headless Chrome
         run: ./gradlew -PkoTarget=js :kotandem-offline:jsBrowserTest :user-client:jsBrowserTest
+      - name: Verify subscription recovery before ACK and after disconnect
+        run: python3 tools/test_subscription_soak.py linuxX64 --variant debug --seconds 10
       - name: Run acceptance suite
         run: ./build.sh ci
       - name: Check the read-only local console
@@ -106,6 +108,7 @@ jobs:
           api-level: 35
           arch: x86_64
           emulator-port: 5554
+          disk-size: 2048M
           script: |
             ./gradlew -PkoTarget=jvm -PkoAndroid=true :kotandem-offline-room:connectedDebugAndroidTest
             python3 tools/test_android_profiles.py linuxX64 emulator-5554

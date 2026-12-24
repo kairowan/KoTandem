@@ -21,13 +21,19 @@ import kotlinx.serialization.json.put
  * 不应在运行时调用本类：JS 目标可编译，但文件操作会抛出 UnsupportedOperationException；JVM 与 Native
  * 使用 Okio 的平台文件系统。
  */
-class JsonFileLocalStore(private val filePath: String) : LocalStore {
+class JsonFileLocalStore internal constructor(
+    private val readDocument: () -> String?,
+    private val writeDocument: (String) -> Unit,
+) : LocalStore {
     private val mutex = Mutex()
     private var loaded = false
     private var texts: Map<String, Map<String, String>> = emptyMap()
     private var blobs: Map<String, Map<String, ByteArray>> = emptyMap()
 
-    init {
+    constructor(filePath: String) : this(
+        { readLocalFileText(filePath) },
+        { document -> writeLocalFileTextAtomically(filePath, document) },
+    ) {
         require(filePath.isNotBlank()) { "Missing file path" }
     }
 
@@ -210,7 +216,7 @@ class JsonFileLocalStore(private val filePath: String) : LocalStore {
 
     private fun ensureLoaded() {
         if (loaded) return
-        val raw = readLocalFileText(filePath)
+        val raw = readDocument()
         if (raw == null) {
             texts = emptyMap()
             blobs = emptyMap()
@@ -286,7 +292,7 @@ class JsonFileLocalStore(private val filePath: String) : LocalStore {
                 }
             })
         }.toString()
-        writeLocalFileTextAtomically(filePath, document)
+        writeDocument(document)
     }
 
     private fun mutableTexts(source: Map<String, Map<String, String>>): MutableMap<String, MutableMap<String, String>> =

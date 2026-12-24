@@ -1,4 +1,4 @@
-"""Run the Android sample against a temporary PostgreSQL backend on an explicitly selected emulator."""
+"""Run the Android sample against a temporary PostgreSQL backend on dedicated Android test devices."""
 import argparse
 import re
 import secrets
@@ -21,7 +21,7 @@ def check_devices(primary, peer, adb, instrument, sql):
     def stage(device, name):
         instrument("ProfileDeviceTest", 1, "-e", "koDeviceStage", name, device=device)
 
-    # The temporary password travels through stdin and an app-private FIFO on each emulator.
+    # The temporary password travels through stdin and an app-private FIFO on each device.
     for device, name in ((primary, "queue"), (peer, "change")):
         adb("shell", "run-as", APP, "mkfifo", "-m", "600", pipe, device=device)
         try:
@@ -50,7 +50,7 @@ def check_idle(address, adb, instrument, sql):
         return adb("shell", "dumpsys", "deviceidle", *args).strip()
 
     if device_idle("get", "force") != "false" or device_idle("get", "deep") != "ACTIVE":
-        raise RuntimeError("Use an active dedicated emulator without a forced idle state")
+        raise RuntimeError("Use an active dedicated test device without a forced idle state")
     stage("queue")
     updates = ("SELECT count(*) FROM kotandem.user_updates WHERE username='Restored' AND user_id="
                "(SELECT user_id FROM kotandem.accounts WHERE login='retry_user')")
@@ -75,20 +75,32 @@ def check_idle(address, adb, instrument, sql):
     print("Doze, offline backoff and original WorkManager job recovery passed")
 
 
-def verify(target, serial, idle=False, peer=None):
+def verify(target, serial, idle=False, peer=None, physical=False):
     if not __debug__:
         raise RuntimeError("Enable Python assertions for integration tests")
     devices = [serial] if peer is None else [serial, peer]
-    if len(set(devices)) != len(devices) or not all(re.fullmatch(r"emulator-[0-9]+", item) for item in devices):
-        raise ValueError("Select distinct dedicated emulators")
+    if physical:
+        if peer or not re.fullmatch(r"[A-Za-z0-9_.-]+", serial) or serial.startswith("emulator-"):
+            raise ValueError("Select a single dedicated USB device by serial with --physical")
+    elif len(set(devices)) != len(devices) or not all(re.fullmatch(r"emulator-[0-9]+", item) for item in devices):
+        raise ValueError("Select distinct emulators or explicitly opt in with --physical")
 
     def adb(*args, device=serial):
         return subprocess.check_output(["adb", "-s", device, *args], timeout=100, text=True)
 
     apk = ROOT / "samples/android-client/build/outputs/apk/androidTest/debug/android-client-debug-androidTest.apk"
-    for device in devices:
-        if "Success" not in adb("install", "-r", str(apk), device=device):
+    if physical:
+        if adb("get-state").strip() != "device" or adb("shell", "getprop", "ro.kernel.qemu").strip() == "1":
+            raise RuntimeError("Expected an authorized physical test device")
+        if "package:" + APP in adb("shell", "pm", "list", "packages", APP).splitlines():
+            raise RuntimeError("Use a dedicated device without an existing KoTandem test installation")
+        # Do not replace or remove a pre-existing installation on hardware.
+        if "Success" not in adb("install", "-t", str(apk)):
             raise RuntimeError("Unable to install Android test package")
+    else:
+        for device in devices:
+            if "Success" not in adb("install", "-r", str(apk), device=device):
+                raise RuntimeError("Unable to install Android test package")
     with isolated_postgres() as (_, info, sql, _):
         for script in sorted((ROOT / "samples/backend/sql").glob("*.sql")):
             sql("-f", script)
@@ -137,5 +149,6 @@ if __name__ == "__main__":
     parser.add_argument("target")
     parser.add_argument("serial")
     parser.add_argument("--peer", help="Second dedicated emulator for cross-device synchronization")
-    parser.add_argument("--idle", action="store_true", help="Force Doze temporarily on the dedicated emulator")
+    parser.add_argument("--physical", action="store_true", help="Use a dedicated USB device without the test APK")
+    parser.add_argument("--idle", action="store_true", help="Force Doze temporarily on the dedicated test device")
     verify(**vars(parser.parse_args()))

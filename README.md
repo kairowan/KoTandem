@@ -11,7 +11,7 @@
 | **共享契约与协议** | `@RpcMethod` 与 HTTP `@Get`/`@Post` + `@Group` 路由、双端一致响应编解码、无反射参数校验、业务错误 `BusinessError`、源码级与运行时契约兼容检查、CBOR／gzip（JVM）／批量 `/rpc/batch`／SSE `/events/*` |
 | **原生后端运行时** | Ktor CIO 原生引擎（`macosArm64` / `linuxX64` / `linuxArm64`）、`kotandemApplication` 启动与预检、编译期静态模块装配、资源作用域、韧性策略、`/health/*` 探针、配置与连接池轮询热重载、优雅停机 |
 | **持久化与缓存** | PostgreSQL（异步 `libpq`、流式查询、COPY、LISTEN/NOTIFY、Outbox/Inbox 归档）、SQLite 3、MySQL/MariaDB 适配器、类型化仓储与 `TypedQuery`/`DataLoader`/`@DataSource` 路由、原生 Redis 缓存／共享限流／跨实例失效 |
-| **多端与离线同步** | KMP 客户端（JVM / Android / iOS / Native / JS）、单订阅与多路复用 WebSocket、离线缓存策略、有序写队列、游标增量同步、Apple Keychain / Linux Secret Service / 可选 Android Room & Keystore 适配 |
+| **多端与离线同步** | KMP 客户端（JVM / Android / iOS / Native / JS）、单订阅与多路复用 WebSocket、离线缓存策略、有序写队列、游标增量同步、[浏览器持久化](docs/engineering/offline-operations.md#浏览器离线测试)、Apple Keychain / Linux Secret Service / 可选 Android Room & Keystore 适配 |
 | **可观测性与工程工具** | 结构化 JSON 日志、Prometheus 与 OTLP/HTTP 增量批导出、文件审计与单进程调度器；[KoTandem CLI](kotandem-cli/README.md)（`minimal` / `backend` / `kmp-mobile` 项目脚手架、HTTP/RPC/仓储/迁移生成、OpenAPI 3.1、TS/Swift SDK、离线诊断）与只读[本地开发控制台](tools/dev_console.py) |
 
 > **当前状态与边界**　本仓库为持续演进的开发快照。Linux x64 与 macOS ARM64 已接入 CI 自动回归（含三库后端、同步、Redis、故障注入、脚手架与调试发布包），`v*` 标签会构建 Linux x64 / Linux ARM64 / macOS ARM64 原生发布包，框架模块与 `kotandem-bom` 支持本地/暂存 Maven 发布（未配置 GPG 签名与 Maven Central）。真实生产上线仍需目标环境验收、24 小时压测与移动端真机验证，完整进展见 [路线图实现状态](docs/engineering/roadmap-status.md)。

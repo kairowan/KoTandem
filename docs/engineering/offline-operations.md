@@ -125,6 +125,8 @@ python3 tools/test_android_profiles.py macosArm64 "$ANDROID_SERIAL" --idle --pee
 
 两项均在 Android API 35 模拟器上运行。强制停止应用后由测试重新启动，不覆盖低内存回收、设备重启、厂商省电策略或长时间丢包。
 
+专用 Android 真机需通过 USB 连接并授权 ADB，使用 `python3 tools/test_android_profiles.py macosArm64 "$ANDROID_SERIAL" --physical --idle`。只允许单台设备，检测到已有同名测试包会停止。脚本会安装调试测试包、临时改变端口转发、强制进入并解除 Doze，结束后保留测试包。强制停止进程无法证明系统在低内存或厂商省电策略下的行为，仍需单独验收。
+
 ### 浏览器离线测试
 
 安装 Chrome 后运行以下命令。若 Chrome 未安装在默认位置，将 `CHROME_BIN` 指向浏览器可执行文件。Gradle 使用 Yarn 锁文件安装测试依赖并通过 Karma 启动 Chrome Headless。
@@ -133,7 +135,29 @@ python3 tools/test_android_profiles.py macosArm64 "$ANDROID_SERIAL" --idle --pee
 ./gradlew -PkoTarget=js :kotandem-offline:jsBrowserTest :user-client:jsBrowserTest
 ```
 
-覆盖内存缓存、写队列、游标恢复与会话逻辑。JS 目标不支持本机文件系统，测试要求 `JsonFileLocalStore` 读写明确失败。页面重载后保留队列和凭证需要另行接入浏览器持久化存储。
+在 `jsMain` 通过 [BrowserLocalStore](../../kotandem-offline/src/jsMain/kotlin/io/kotandem/offline/store/BrowserLocalStore.kt) 接入同源持久化。为应用选一个稳定的文档名，业务仓储继续按端点、认证方式和用户隔离。
+
+```kotlin
+val store = BrowserLocalStore("profiles-v1")
+val profiles = client.offlineProfiles(store, endpoint, accounts = true, subject = userId)
+```
+
+使用 HTTPS 或本机回环地址，浏览器需支持 Web Locks 和 localStorage。每次事务持锁读取最新文档，一次替换缓存与游标。仅用于小型明文数据，避免存入令牌、密码和敏感资料。存储被禁用、配额耗尽或文档损坏会报错。清除站点数据会丢失尚未提交的队列。一个账号只运行一个同步器，文档锁不覆盖网络请求。JS 本机文件读写仍明确失败。
+
+Chrome 测试覆盖同源 iframe 重载、重建仓储后恢复缓存、原幂等键、游标和账号隔离，以及并发写入、取消和失败回滚。未覆盖浏览器主动清除存储或多标签页同时提交。
+
+### 发布构建与订阅重连
+
+[订阅负载脚本](../../tools/test_subscription_soak.py)在临时 PostgreSQL 上用实际 RPC 写入。收到事件后先断开连接，保留最后一次已提交的游标。离线期间继续写入，再重连逐条核对版本和内容，延迟确认。报告中的差值是该订阅已写入版本减客户端已应用版本，无法表示服务端全部订阅的积压。
+
+```sh
+./gradlew -PkoTarget=macosArm64 :backend:linkReleaseExecutableMacosArm64
+python3 tools/test_soak.py macosArm64 --variant release --storage postgres --hours 0.1 --workers 4 --pause 0.1 --sample-interval 5
+python3 tools/test_subscription_soak.py macosArm64 --seconds 360 --batch 5 --pause 0.5 --ack-delay 0.08
+python3 tools/test_subscription_soak.py macosArm64 --seconds 86400 --batch 3 --pause 2 --ack-delay 0.1
+```
+
+2026-12-24 的两组 6 分钟本机测试中，HTTP 共 24,102 次成功请求，P99 为 16.919 毫秒。订阅重连 313 次，按序应用 1,878 条更新，版本差最大为 6，结束时为 0。这些数据仅描述本机负载和人为断线，不包含生产流量、真实无线网络抖动和丢包。
 
 ### 平台凭证存储验收
 
@@ -148,6 +172,8 @@ Linux 集成测试使用 [test_secret_service.sh](../../tools/test_secret_servic
 ./gradlew -PkoTarget=linuxX64 :backend:linkDebugExecutableLinuxX64 :user-client:linkDebugExecutableLinuxX64
 ./tools/test_secret_service.sh kotandem-offline/build/integration/bin/linuxX64/debugTest/test.kexe linuxX64
 ```
+
+设备目标可用 `./gradlew -PkoTarget=iosArm64 :kotandem-offline:compileTestKotlinIosArm64` 编译同一套钥匙串用例。真机实测需要已授权设备和签名测试宿主。
 
 macOS 使用临时钥匙串。iOS 的[验收脚本](../../tools/test_ios_keychain.py)创建临时 iPhone 模拟器，等待完整启动后运行测试，退出时只删除本次创建的模拟器。普通 Kotlin 测试的独立启动模式无法访问钥匙串服务。`-PkoKeychainSimulator=<UDID>` 仅为模拟器集成测试程序链接应用标识并选择已启动的设备。测试使用随机服务名，结束时清理测试条目。以下命令适用于 Apple Silicon 主机，最后一条需要 Xcode 已安装可用的 iOS 模拟器运行时。可用 `xcrun simctl list runtimes` 核对。
 

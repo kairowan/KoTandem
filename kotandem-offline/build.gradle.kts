@@ -8,6 +8,8 @@ kotlin {
         implementation(libs.okio)
     }
     sourceSets.commonTest.dependencies { implementation(libs.coroutines.test) }
+    // 真机复用相同测试代码，签名和钥匙串权限由设备测试宿主提供。
+    sourceSets.matching { it.name == "iosArm64Test" }.configureEach { kotlin.srcDir("src/iosKeychainTest/kotlin") }
 }
 
 // 真实 Secret Service 仅由隔离的 D-Bus 会话驱动，普通 Linux 测试不接触桌面钥匙串。

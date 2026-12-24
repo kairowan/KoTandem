@@ -401,42 +401,122 @@
 
     function highlightLine(raw, lang) {
       const l = (lang || "").toLowerCase();
-      const escaped = esc(raw);
-      if (l === "text" || l === "plain") return escaped;
-      const tokens = [];
-      const stash = (cls, text) => {
-        const idx = tokens.length;
-        tokens.push(`<span class="${cls}">${text}</span>`);
-        return `\u0001T${idx}\u0001`;
+      if (!raw || l === "text" || l === "plain") return esc(raw);
+
+      const kotlinKw = new Set([
+        "package", "import", "interface", "class", "data", "object", "enum", "sealed", "value",
+        "fun", "suspend", "val", "var", "override", "private", "internal", "protected", "public",
+        "return", "if", "else", "when", "try", "catch", "finally", "throw", "for", "while", "do",
+        "in", "is", "as", "true", "false", "null", "this", "super", "companion", "init", "by", "typealias"
+      ]);
+      const swiftKw = new Set([
+        "import", "struct", "final", "class", "enum", "protocol", "extension", "func", "async",
+        "await", "throws", "throw", "try", "catch", "do", "let", "var", "private", "public",
+        "internal", "return", "if", "else", "guard", "switch", "case", "for", "in", "while",
+        "true", "false", "nil", "self", "init", "deinit", "some", "any", "actor"
+      ]);
+      const jsKw = new Set([
+        "import", "export", "from", "default", "interface", "type", "class", "extends", "implements",
+        "function", "async", "await", "const", "let", "var", "return", "if", "else", "for", "of",
+        "in", "while", "try", "catch", "finally", "throw", "new", "true", "false", "null", "undefined"
+      ]);
+      const sqlKw = new Set([
+        "BEGIN", "COMMIT", "ROLLBACK", "SELECT", "INSERT", "INTO", "VALUES", "UPDATE", "SET",
+        "DELETE", "FROM", "WHERE", "CREATE", "ALTER", "DROP", "TABLE", "INDEX", "UNIQUE", "IF",
+        "NOT", "EXISTS", "PRIMARY", "KEY", "FOREIGN", "REFERENCES", "ORDER", "BY", "GROUP",
+        "LIMIT", "OFFSET", "AND", "OR", "IN", "AS", "ON", "JOIN", "LEFT", "INNER", "NULL",
+        "DEFAULT", "TEXT", "INT", "INTEGER", "BIGINT", "BOOLEAN", "TIMESTAMPTZ", "JSONB", "RETURNING"
+      ]);
+      const shKw = new Set([
+        "export", "cd", "unset", "kill", "wait", "echo", "curl", "if", "then", "else", "fi",
+        "for", "do", "done", "while", "set", "local", "kotandem", "gradle", "git", "python3"
+      ]);
+      const pyKw = new Set([
+        "import", "from", "as", "def", "async", "await", "class", "return", "if", "elif", "else",
+        "for", "in", "while", "try", "except", "finally", "raise", "with", "True", "False", "None", "and", "or", "not"
+      ]);
+
+      const span = (cls, text) => `<span class="${cls}">${esc(text)}</span>`;
+      const tokenize = (regex, classify) => {
+        let out = "";
+        let last = 0;
+        let m;
+        while ((m = regex.exec(raw)) !== null) {
+          if (m.index > last) out += esc(raw.slice(last, m.index));
+          out += classify(m);
+          last = regex.lastIndex;
+          if (m[0].length === 0) regex.lastIndex++;
+        }
+        if (last < raw.length) out += esc(raw.slice(last));
+        return out;
       };
-      let s = escaped;
+
       if (["kotlin", "kt", "swift", "ts", "typescript", "js", "javascript"].includes(l)) {
-        s = s.replace(/(\/\/[^\n]*)/g, (m) => stash("tok-com", m));
-      } else if (["sh", "bash", "shell", "yaml", "yml", "python", "py"].includes(l)) {
-        s = s.replace(/(^|\s)(#[^\n]*)/g, (_, pre, c) => pre + stash("tok-com", c));
-      } else if (l === "sql") {
-        s = s.replace(/(--[^\n]*)/g, (m) => stash("tok-com", m));
+        const kwSet = (l === "swift") ? swiftKw : (["kotlin", "kt"].includes(l) ? kotlinKw : jsKw);
+        const allowAnn = ["kotlin", "kt", "swift"].includes(l);
+        const rx = /(\/\/.*$)|(\/\*.*?\*\/)|("(?:\\.|[^"\\])*")|('(?:\\.|[^'\\])*')|(@[A-Za-z_][A-Za-z0-9_]*)|\b(\d+(?:_\d+)*(?:\.\d+)?(?:UL|L|f|F)?)\b|\b([A-Za-z_][A-Za-z0-9_]*)\b/g;
+        return tokenize(rx, (m) => {
+          if (m[1] || m[2]) return span("tok-com", m[0]);
+          if (m[3] || m[4]) return span("tok-str", m[0]);
+          if (m[5]) return allowAnn ? span("tok-ann", m[5]) : esc(m[5]);
+          if (m[6]) return span("tok-num", m[6]);
+          if (m[7]) {
+            if (kwSet.has(m[7])) return span("tok-kw", m[7]);
+            if (/^[A-Z][A-Za-z0-9_]*$/.test(m[7])) return span("tok-type", m[7]);
+            return esc(m[7]);
+          }
+          return esc(m[0]);
+        });
       }
-      s = s.replace(/(&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;)/g, (m) => stash("tok-str", m));
-      if (["kotlin", "kt", "swift"].includes(l)) {
-        s = s.replace(/(@[A-Za-z_][A-Za-z0-9_]*)/g, (m) => stash("tok-ann", m));
+
+      if (l === "sql") {
+        const rx = /(--.*$)|('(?:''|[^'])*')|\b(\d+(?:\.\d+)?)\b|\b([A-Za-z_][A-Za-z0-9_]*)\b/g;
+        return tokenize(rx, (m) => {
+          if (m[1]) return span("tok-com", m[1]);
+          if (m[2]) return span("tok-str", m[2]);
+          if (m[3]) return span("tok-num", m[3]);
+          if (m[4]) return sqlKw.has(m[4].toUpperCase()) ? span("tok-kw", m[4]) : esc(m[4]);
+          return esc(m[0]);
+        });
       }
-      const kwMap = {
-        kotlin: /\b(package|import|interface|class|data|object|enum|sealed|fun|suspend|val|var|override|private|internal|return|if|else|when|try|catch|finally|throw|for|while|in|is|as|true|false|null)\b/g,
-        kt: /\b(package|import|interface|class|data|object|enum|sealed|fun|suspend|val|var|override|private|internal|return|if|else|when|try|catch|finally|throw|for|while|in|is|as|true|false|null)\b/g,
-        swift: /\b(import|struct|final|class|func|async|await|try|catch|do|let|var|private|return|if|else|true|false|nil|deinit)\b/g,
-        sql: /\b(BEGIN|COMMIT|ROLLBACK|SELECT|INSERT|UPDATE|DELETE|FROM|WHERE|CREATE|TABLE|INDEX|IF|NOT|EXISTS|PRIMARY|KEY|ORDER|BY|AND|OR|NULL|TEXT|INT|BIGINT)\b/g,
-        sh: /\b(export|cd|unset|kill|wait|echo|curl)\b/g,
-      };
-      if (kwMap[l]) s = s.replace(kwMap[l], (m) => stash("tok-kw", m));
-      if (["kotlin", "kt", "swift"].includes(l)) {
-        s = s.replace(/\b([A-Z][A-Za-z0-9_]*)\b/g, (m) => stash("tok-type", m));
+
+      if (["sh", "bash", "shell", "zsh", "python", "py"].includes(l)) {
+        const kwSet = ["python", "py"].includes(l) ? pyKw : shKw;
+        const rx = /(^|\s)(#.*$)|("(?:\\.|[^"\\])*")|('(?:\\.|[^'\\])*')|(--[A-Za-z0-9-]+)|\b(\d+(?:\.\d+)?)\b|\b([A-Za-z_][A-Za-z0-9_]*)\b/g;
+        return tokenize(rx, (m) => {
+          if (m[2]) return esc(m[1]) + span("tok-com", m[2]);
+          if (m[3] || m[4]) return span("tok-str", m[0]);
+          if (m[5]) return span("tok-ann", m[5]);
+          if (m[6]) return span("tok-num", m[6]);
+          if (m[7]) return kwSet.has(m[7]) ? span("tok-kw", m[7]) : esc(m[7]);
+          return esc(m[0]);
+        });
       }
-      if (l === "yaml" || l === "yml") {
-        s = s.replace(/^([ \t]*[A-Za-z0-9_.-]+)(:)/gm, (_, k, colon) => stash("tok-type", k) + colon);
+
+      if (["yaml", "yml", "toml"].includes(l)) {
+        const rx = /^([ \t]*[A-Za-z0-9_.-]+)(\s*[:=])|(^|\s)(#.*$)|("(?:\\.|[^"\\])*")|('(?:\\.|[^'\\])*')|\b(true|false|null)\b|\b(\d+(?:\.\d+)?)\b/g;
+        return tokenize(rx, (m) => {
+          if (m[1]) return span("tok-type", m[1]) + esc(m[2]);
+          if (m[4]) return esc(m[3]) + span("tok-com", m[4]);
+          if (m[5] || m[6]) return span("tok-str", m[0]);
+          if (m[7]) return span("tok-kw", m[7]);
+          if (m[8]) return span("tok-num", m[8]);
+          return esc(m[0]);
+        });
       }
-      s = s.replace(/\b(\d+(?:_\d+)*)\b/g, (m) => stash("tok-num", m));
-      return s.replace(/\u0001T(\d+)\u0001/g, (_, idx) => tokens[Number(idx)]);
+
+      if (l === "json") {
+        const rx = /("(?:\\.|[^"\\])*")(\s*:)|("(?:\\.|[^"\\])*")|\b(true|false|null)\b|(-?\b\d+(?:\.\d+)?\b)/g;
+        return tokenize(rx, (m) => {
+          if (m[1]) return span("tok-type", m[1]) + esc(m[2]);
+          if (m[3]) return span("tok-str", m[3]);
+          if (m[4]) return span("tok-kw", m[4]);
+          if (m[5]) return span("tok-num", m[5]);
+          return esc(m[0]);
+        });
+      }
+
+      return esc(raw);
     }
 
     function renderCodeBlock(codeLines, meta, id) {

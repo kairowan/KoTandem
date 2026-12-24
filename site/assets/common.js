@@ -155,7 +155,7 @@
     if (!mount) return;
     const base = basePrefix();
     const active = document.body.getAttribute("data-nav") || "home";
-    mount.innerHTML = `
+    mount.outerHTML = `
       <header class="topbar">
         <div class="topbar-inner">
           <div class="topbar-left">

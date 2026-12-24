@@ -76,6 +76,96 @@ class InMemoryLocalStore : LocalStore {
         }
     }
 
+    override suspend fun getStrings(namespace: String, keys: Collection<String>): Map<String, String> {
+        requireOfflineIdentifier(namespace, "namespace")
+        for (key in keys) requireOfflineIdentifier(key, "key")
+        if (keys.isEmpty()) return emptyMap()
+        return mutex.withLock {
+            val entries = texts[namespace] ?: return@withLock emptyMap()
+            val result = LinkedHashMap<String, String>()
+            for (key in keys) {
+                if (key !in result) entries[key]?.let { result[key] = it }
+            }
+            result
+        }
+    }
+
+    override suspend fun getAllStrings(namespace: String, prefix: String): Map<String, String> {
+        requireOfflineIdentifier(namespace, "namespace")
+        return mutex.withLock {
+            val entries = texts[namespace] ?: return@withLock emptyMap()
+            val result = LinkedHashMap<String, String>()
+            for (key in entries.keys.filter { it.startsWith(prefix) }.sorted()) {
+                result[key] = entries.getValue(key)
+            }
+            result
+        }
+    }
+
+    override suspend fun readTextNamespace(namespace: String): Map<String, String> {
+        requireOfflineIdentifier(namespace, "namespace")
+        return mutex.withLock {
+            check(blobs[namespace].isNullOrEmpty()) { "Invalid text namespace" }
+            texts[namespace].orEmpty().toMap()
+        }
+    }
+
+    override suspend fun putStrings(namespace: String, entries: Map<String, String>) {
+        requireOfflineIdentifier(namespace, "namespace")
+        for (key in entries.keys) requireOfflineIdentifier(key, "key")
+        if (entries.isEmpty()) return
+        mutex.withLock {
+            val textEntries = texts.getOrPut(namespace) { mutableMapOf() }
+            val blobEntries = blobs[namespace]
+            for ((key, value) in entries) {
+                blobEntries?.remove(key)
+                textEntries[key] = value
+            }
+            if (blobEntries != null && blobEntries.isEmpty()) blobs.remove(namespace)
+        }
+    }
+
+    override suspend fun deleteAll(namespace: String, keys: Collection<String>): Int {
+        requireOfflineIdentifier(namespace, "namespace")
+        val distinct = LinkedHashSet<String>(keys.size)
+        for (key in keys) {
+            requireOfflineIdentifier(key, "key")
+            distinct.add(key)
+        }
+        if (distinct.isEmpty()) return 0
+        return mutex.withLock {
+            val textEntries = texts[namespace]
+            val blobEntries = blobs[namespace]
+            var removed = 0
+            for (key in distinct) {
+                val existed = (textEntries?.remove(key) != null) or (blobEntries?.remove(key) != null)
+                if (existed) removed++
+            }
+            if (textEntries != null && textEntries.isEmpty()) texts.remove(namespace)
+            if (blobEntries != null && blobEntries.isEmpty()) blobs.remove(namespace)
+            removed
+        }
+    }
+
+    override suspend fun deleteNamespace(namespace: String, prefix: String): Int {
+        requireOfflineIdentifier(namespace, "namespace")
+        return mutex.withLock {
+            val keys = mutableSetOf<String>()
+            texts[namespace]?.keys?.filterTo(keys) { it.startsWith(prefix) }
+            blobs[namespace]?.keys?.filterTo(keys) { it.startsWith(prefix) }
+            if (keys.isEmpty()) return@withLock 0
+            val textEntries = texts[namespace]
+            val blobEntries = blobs[namespace]
+            for (key in keys) {
+                textEntries?.remove(key)
+                blobEntries?.remove(key)
+            }
+            if (textEntries != null && textEntries.isEmpty()) texts.remove(namespace)
+            if (blobEntries != null && blobEntries.isEmpty()) blobs.remove(namespace)
+            keys.size
+        }
+    }
+
     private fun validate(namespace: String, key: String) {
         requireOfflineIdentifier(namespace, "namespace")
         requireOfflineIdentifier(key, "key")

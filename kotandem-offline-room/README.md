@@ -25,4 +25,6 @@ adb -s "$ANDROID_SERIAL" shell am instrument -w \
   io.kotandem.offline.room.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-完整业务接入示例（`AndroidProfiles`、前台同步、多设备冲突与退出语义）见 [离线业务与运维](../docs/engineering/offline-operations.md#3-android-room-和桌面存储)。
+批量按键读取与删除每组最多 500 个键。写队列通过一次查询读取同一命名空间的键和文本，遇到二进制记录立即报错。批量操作不改变表结构。
+
+完整业务接入示例（`AndroidProfiles`、前台同步、WorkManager 后台提交、多设备冲突与退出语义）见 [离线业务与运维](../docs/engineering/offline-operations.md#3-android-room-和桌面存储)。

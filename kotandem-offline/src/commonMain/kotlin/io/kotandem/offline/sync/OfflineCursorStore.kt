@@ -35,6 +35,12 @@ class OfflineCursorStore(internal val store: LocalStore) {
         return store.delete(namespace(account), subscription)
     }
 
+    /** 删除指定账户下的全部订阅游标，返回删除的键数量。 */
+    suspend fun clearAll(account: String): Int {
+        requireOfflineIdentifier(account, "account")
+        return store.deleteNamespace(namespace(account))
+    }
+
     private fun namespace(account: String): String = "offline.cursor:$account"
 
     private fun validate(account: String, subscription: String) {

@@ -104,6 +104,110 @@ class JsonFileLocalStore(private val filePath: String) : LocalStore {
         }
     }
 
+    override suspend fun getStrings(namespace: String, keys: Collection<String>): Map<String, String> {
+        requireOfflineIdentifier(namespace, "namespace")
+        for (key in keys) requireOfflineIdentifier(key, "key")
+        if (keys.isEmpty()) return emptyMap()
+        return mutex.withLock {
+            ensureLoaded()
+            val entries = texts[namespace] ?: return@withLock emptyMap()
+            val result = LinkedHashMap<String, String>()
+            for (key in keys) {
+                if (key !in result) entries[key]?.let { result[key] = it }
+            }
+            result
+        }
+    }
+
+    override suspend fun getAllStrings(namespace: String, prefix: String): Map<String, String> {
+        requireOfflineIdentifier(namespace, "namespace")
+        return mutex.withLock {
+            ensureLoaded()
+            val entries = texts[namespace] ?: return@withLock emptyMap()
+            val result = LinkedHashMap<String, String>()
+            for (key in entries.keys.filter { it.startsWith(prefix) }.sorted()) {
+                result[key] = entries.getValue(key)
+            }
+            result
+        }
+    }
+
+    override suspend fun readTextNamespace(namespace: String): Map<String, String> {
+        requireOfflineIdentifier(namespace, "namespace")
+        return mutex.withLock {
+            ensureLoaded()
+            check(blobs[namespace].isNullOrEmpty()) { "Invalid text namespace" }
+            texts[namespace].orEmpty().toMap()
+        }
+    }
+
+    override suspend fun putStrings(namespace: String, entries: Map<String, String>) {
+        requireOfflineIdentifier(namespace, "namespace")
+        for (key in entries.keys) requireOfflineIdentifier(key, "key")
+        if (entries.isEmpty()) return
+        mutex.withLock {
+            ensureLoaded()
+            val nextTexts = mutableTexts(texts)
+            val nextBlobs = mutableBlobs(blobs)
+            val textValues = nextTexts.getOrPut(namespace) { mutableMapOf() }
+            for ((key, value) in entries) {
+                removeFromNamespace(nextBlobs, namespace, key)
+                textValues[key] = value
+            }
+            persist(nextTexts, nextBlobs)
+            texts = nextTexts
+            blobs = nextBlobs
+        }
+    }
+
+    override suspend fun deleteAll(namespace: String, keys: Collection<String>): Int {
+        requireOfflineIdentifier(namespace, "namespace")
+        val distinct = LinkedHashSet<String>(keys.size)
+        for (key in keys) {
+            requireOfflineIdentifier(key, "key")
+            distinct.add(key)
+        }
+        if (distinct.isEmpty()) return 0
+        return mutex.withLock {
+            ensureLoaded()
+            val nextTexts = mutableTexts(texts)
+            val nextBlobs = mutableBlobs(blobs)
+            var removed = 0
+            for (key in distinct) {
+                val existed = removeFromNamespace(nextTexts, namespace, key) or
+                    removeFromNamespace(nextBlobs, namespace, key)
+                if (existed) removed++
+            }
+            if (removed > 0) {
+                persist(nextTexts, nextBlobs)
+                texts = nextTexts
+                blobs = nextBlobs
+            }
+            removed
+        }
+    }
+
+    override suspend fun deleteNamespace(namespace: String, prefix: String): Int {
+        requireOfflineIdentifier(namespace, "namespace")
+        return mutex.withLock {
+            ensureLoaded()
+            val keys = mutableSetOf<String>()
+            texts[namespace]?.keys?.filterTo(keys) { it.startsWith(prefix) }
+            blobs[namespace]?.keys?.filterTo(keys) { it.startsWith(prefix) }
+            if (keys.isEmpty()) return@withLock 0
+            val nextTexts = mutableTexts(texts)
+            val nextBlobs = mutableBlobs(blobs)
+            for (key in keys) {
+                removeFromNamespace(nextTexts, namespace, key)
+                removeFromNamespace(nextBlobs, namespace, key)
+            }
+            persist(nextTexts, nextBlobs)
+            texts = nextTexts
+            blobs = nextBlobs
+            keys.size
+        }
+    }
+
     private fun ensureLoaded() {
         if (loaded) return
         val raw = readLocalFileText(filePath)

@@ -315,7 +315,7 @@ RemoteUserUpdates(connection).observeUser(id).collect { user ->
 
 ## 离线资料与写队列
 
-[Android 示例](samples/android-client)通过 Room 持久化资料、队列与订阅游标，使用 Keystore 保护短期凭证。接入和验收步骤见[离线业务与运维](docs/engineering/offline-operations.md)。
+[Android 示例](samples/android-client)通过 Room 持久化资料、队列与订阅游标，使用 Keystore 保护访问令牌和刷新令牌，支持[WorkManager 后台提交与启动恢复](docs/engineering/offline-operations.md#android-后台提交)。接入和验收步骤见[离线业务与运维](docs/engineering/offline-operations.md)。
 
 桌面示例客户端通过 `--offline <文件> <端口> <命令> [参数]` 显式启用。普通命令不读写离线文件。沿用[手动调用](#手动调用)的 `client` 和 `KOTANDEM_TOKEN`，在服务运行时先取得一次资料。以下命令逐条执行，每次都启动新进程。
 
@@ -1246,7 +1246,7 @@ python3 tools/test_release.py macosArm64 release
 - Linux ARM64 在本机虚拟机中实际运行了客户端测试程序和独立的 Native 客户端、服务端，覆盖 RPC、订阅快照、在途请求排空及两种退出信号。Linux 使用[信号处理器](kotandem-server/src/nativeInterop/cinterop/shutdown.def)记录退出请求，由[服务协程](kotandem-server/src/commonMain/kotlin/io/kotandem/server/transport/KoTandem.kt)每 50 毫秒检查标志。信号处理器属于整个进程，部署采用每进程一个服务端实例。
 - 编译通过只说明该目标产物可构建。实际部署仍须在对应系统验证网络、动态库、退出行为和凭证策略。`/ready` 和 `/health/ready` 要求服务已经接受流量，再评估已注册的 readiness 检查；样例在配置 PostgreSQL 时注册 `SELECT 1` 探针，因此会访问数据库，没有 Redis 探针。`/health/live` 只评估 liveness，不执行 readiness／startup 依赖。Native 引擎收到 `SIGTERM` 或 `SIGINT` 后撤销就绪状态并停止接入。服务等待进行中的请求限时结束，再取消后台监听、逆序释放模块和插件。端口关闭后探针会连接失败。部署时还需在目标环境核对停机时限。
 
-[CI 工作流](.github/workflows/ci.yml)配置为在 Linux x64 与 macOS ARM64 的 GitHub 托管运行器上安装 JDK 17、Python 3.12、PostgreSQL 17、Redis、libpq 和 OpenSSL 3，然后调用 `./build.sh ci`。另有三库后端、Android Room 模拟器、Collector、控制台、钥匙串与生成 SDK 的检查。工作流由推送、拉取请求、手工和每周定时触发。定时任务额外运行一小时 PostgreSQL HTTP 长稳并上传报告。Linux ARM64 需要匹配宿主运行器。
+[CI 工作流](.github/workflows/ci.yml)配置为在 Linux x64 与 macOS ARM64 的 GitHub 托管运行器上安装 JDK 17、Python 3.12、PostgreSQL 17、Redis、libpq 和 OpenSSL 3，然后调用 `./build.sh ci`。另有三库后端、Android Room 模拟器、Collector、控制台、[Linux Secret Service 和 Apple 钥匙串](docs/engineering/offline-operations.md#平台凭证存储验收)与生成 SDK 的检查。工作流由推送、拉取请求、手工和每周定时触发。定时任务额外运行一小时 PostgreSQL HTTP 长稳并上传报告。Linux ARM64 需要匹配宿主运行器。
 
 验证工具一览（新增模块的单元测试随 `./build.sh test jvm`／宿主机 Native 测试运行；`./build.sh one <模块> <目标>` 只编译目标模块）：
 
@@ -1260,7 +1260,7 @@ python3 tools/test_release.py macosArm64 release
 | [`tools/test_backend_databases.py`](tools/test_backend_databases.py) | 临时 SQLite 和 MySQL 8.4 的后端迁移、资料、轮询订阅、账号与事务幂等测试 |
 | [`tools/test_postgres.py`](tools/test_postgres.py)、[`tools/test_auth.py`](tools/test_auth.py)、[`tools/test_sync.py`](tools/test_sync.py) | 临时 PostgreSQL 的迁移／结构、账号、并发和订阅；由 `./build.sh postgres`／`sync` 编排 |
 | [`tools/test_redis.py`](tools/test_redis.py) | 由 `./build.sh redis` 启动的临时 PostgreSQL 与 Redis，覆盖缓存、限流与故障降级 |
-| [`tools/test_keychain.py`](tools/test_keychain.py)、[`tools/test_android_profiles.py`](tools/test_android_profiles.py) | macOS 临时钥匙串离线登录与 Android 模拟器 Room/Keystore 联调验证 |
+| [`tools/test_keychain.py`](tools/test_keychain.py)、[`tools/test_secret_service.sh`](tools/test_secret_service.sh)、[`tools/test_ios_keychain.py`](tools/test_ios_keychain.py)、[`tools/test_android_profiles.py`](tools/test_android_profiles.py) | [macOS 与 Linux 离线登录、iOS 模拟器钥匙串](docs/engineering/offline-operations.md#平台凭证存储验收)与 [Android Room、Doze、双模拟器游标恢复验证](docs/engineering/offline-operations.md#6-回归与长稳) |
 | [`tools/test_collector.py`](tools/test_collector.py) | 本地 OTLP Collector 接收端追踪 ID、RPC 名与凭证脱敏验收 |
 | [`tools/dev_console.py`](tools/dev_console.py)、[`tools/test_dev_console.py`](tools/test_dev_console.py) | 本地只读开发控制台（服务、契约、事件与离线队列摘要）及其回归测试 |
 | [`tools/test_scaffold.py`](tools/test_scaffold.py) | 独立模板工程的规范检查、增量构建和原生调用 |

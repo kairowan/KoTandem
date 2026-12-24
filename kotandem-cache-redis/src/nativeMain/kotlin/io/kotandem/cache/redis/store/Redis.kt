@@ -21,6 +21,7 @@ import io.ktor.utils.io.readFully
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -94,7 +95,7 @@ class Redis private constructor(
     }
 
     private val prefix = "kotandem:$namespace:v1:"
-    private val selector = SelectorManager(Dispatchers.Default)
+    private val selector = SelectorManager(Dispatchers.IO)
     private val slots = Semaphore(maxConnections)
     private val idle = Channel<Connection>(maxConnections, onUndeliveredElement = { it.socket.close() })
 

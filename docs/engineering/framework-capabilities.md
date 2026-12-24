@@ -169,7 +169,7 @@ python3 tools/test_faults.py macosArm64 --variant debug
 ./build.sh package macosArm64 debug
 ```
 
-`tools/test_soak.py` 以真实后端、临时 PostgreSQL／Redis 执行读写负载并输出分位数；`--hours 24` 才是 24 小时稳定性门槛，短时运行只验证脚本和基本恢复，不能替代长稳结论。`tools/test_faults.py` 注入截断请求、准入过载、非法关联头和重启恢复；更细的取消、超时和断线下游场景由客户端、连接池和数据模块的单测覆盖。
+`tools/test_soak.py` 以真实后端、临时 PostgreSQL／Redis 执行读写负载并输出分位数；`--hours 24` 才是 24 小时稳定性门槛，短时运行只验证脚本和基本恢复。macOS ARM64 调试构建已完成[低负载 PostgreSQL HTTP 长稳](offline-operations.md#6-回归与长稳)，未覆盖 WebSocket 和积压。`tools/test_faults.py` 注入截断请求、准入过载、非法关联头和重启恢复；更细的取消、超时和断线下游场景由客户端、连接池和数据模块的单测覆盖。
 
 已知未覆盖或刻意保留的边界：普通 PostgreSQL 连接仍同步建连；异步驱动的 1ms 轮询未做吞吐基准；流式查询使用独立只读事务，不提供加入当前事务的游标；COPY 仅支持固定 CSV 文本、无任意导出查询；默认并发值未做目标部署压测；调度器为单进程内存调度，JobLock 只有内存实现，JobStore 支持 JSON 文件持久化；资料失效中继仅覆盖 PostgreSQL，系统凭证存储已在 macOS ARM64 和 Android 模拟器验证；配置重载已接入正式入口 API、候选提交前回调和显式轮询，但没有文件系统事件监视，应用仍需为资源重建提供自己的原子回调；OTLP 已能按配置接入样例入口并由资源生命周期排空，但尚未有真实 Collector 的持续集成验收；续传会话可选目录持久化，但目录只支持单实例、无跨进程锁；源码契约清单不展开继承、泛型、类型别名或自定义序列化器；iOS／JS／Linux 的运行行为没有在本次环境中逐一验证。所有“未验证”项都应视为上线前仍需完成的工作，而不是已通过。
 
@@ -283,7 +283,7 @@ Gradle 插件用 `kotandem { mappers(project(":server"), "demo.mapping", "src/co
 
 [桌面资料示例](../../README.md#离线资料与写队列)显式启用文件持久化。连续改名使用 `flushInOrder`，任何未成功项都会阻止后续项越过它。单订阅 `KoTandemClient.observeChanges` 接受起始游标，保留 `Change` 元数据。客户端保存资料和游标后再返回上游确认。普通 `observe` 仍只返回值。
 
-已验证 macOS ARM64、JVM、临时 PostgreSQL 和 Android API 35 模拟器。JS、Linux 和 iOS 客户端已编译。移动真机、浏览器运行时和 Linux 桌面凭证仍需验证。多设备冲突由用户确认，宿主负责后台调度。
+已验证 macOS ARM64、JVM、临时 PostgreSQL 和 Android API 35 模拟器。Chrome Headless 159 已运行[离线模块和资料客户端测试](offline-operations.md#浏览器离线测试)。Linux ARM64 和 QEMU 用户模式下的 x64 已在隔离的 D-Bus 会话中验证 [Secret Service 跨进程存取与离线登录](offline-operations.md#平台凭证存储验收)。iOS 27.2 模拟器已验证钥匙串读写和隔离。移动真机和原生 Linux x64 桌面凭证仍需验证，浏览器跨页面重载持久化尚未接入。多设备冲突由用户确认。宿主负责后台调度，Android 示例提供[WorkManager 后台提交、会话轮换与启动恢复](offline-operations.md#android-后台提交)。
 
 ## 14. 可观测性、配置重载与调度（第十三阶段）
 

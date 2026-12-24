@@ -183,6 +183,12 @@ class OfflineRepository<T>(
         return mutex.withLock { store.delete(cacheNamespace(account), key) }
     }
 
+    /** 清除指定账户下的全部缓存条目，返回删除的键数量。 */
+    suspend fun invalidateAll(account: String): Int {
+        require(account.isNotBlank()) { "Missing account" }
+        return mutex.withLock { store.deleteNamespace(cacheNamespace(account)) }
+    }
+
     /**
      * 在当前有效缓存上应用 [transform] 并返回可回滚句柄，供调用方在提交成功时保留、失败时撤销。
      *

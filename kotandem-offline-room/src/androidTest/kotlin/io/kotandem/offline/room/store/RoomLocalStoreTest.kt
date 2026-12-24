@@ -53,6 +53,22 @@ class RoomLocalStoreTest {
                 store.putBytes("b", "k", byteArrayOf(0, -1))
                 assertEquals(null, store.getString("b", "k"))
                 assertTrue(byteArrayOf(0, -1).contentEquals(store.getBytes("b", "k")))
+
+                val large = (0 until 620).associate { index ->
+                    val suffix = index.toString().padStart(4, '0')
+                    "item-$suffix" to "value-$suffix"
+                }
+                store.putStrings("batch", large)
+                assertEquals(large, store.getAllStrings("batch"))
+                assertEquals(large, store.readTextNamespace("batch"))
+                assertTrue(runCatching { store.readTextNamespace("b") }.exceptionOrNull() is IllegalStateException)
+                assertEquals(620, store.getStrings("batch", large.keys).size)
+                assertEquals(large.entries.take(10).associate { it.toPair() }, store.getAllStrings("batch", prefix = "item-000"))
+                assertEquals(620, store.deleteAll("batch", large.keys))
+                assertTrue(store.getAllStrings("batch").isEmpty())
+                store.putStrings("clear-me", mapOf("a" to "1", "b" to "2"))
+                assertEquals(2, store.deleteNamespace("clear-me"))
+                assertTrue(store.list("clear-me").isEmpty())
             }
         } finally {
             db.close()

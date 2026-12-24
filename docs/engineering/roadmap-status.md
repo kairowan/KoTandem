@@ -29,7 +29,8 @@
 - 正式入口支持候选提交前应用回调、失败保留旧快照和可选轮询。示例后端通过 `monitoring.otlp.reloadIntervalMillis` 启用 OTLP HTTP 客户端切换，原生 smoke 使用两个本地接收端验证端点热更新和静态字段变化拒绝。
 - PostgreSQL 资料更新可选接入[跨实例缓存失效](../../README.md#可选的跨实例资料缓存失效)。Outbox 随资料与幂等记录提交，Inbox 按消费者和消息去重。临时 PostgreSQL 与 Redis 双实例回归覆盖写入回滚、主题隔离、删除与广播重试、本地缓存清理、重启重投。默认关闭，外部操作允许重复。
 - 持久化后端允许热更新连接池容量和超时，旧池在最后一个借用者退出后关闭。PostgreSQL 增加发件箱统计、死信和收件记录的显式分批归档。真实 OTLP Collector 0.128.0 已在 macOS ARM64 验证追踪 ID 与 RPC 名。
-- **待验收**　远程 CI、24 小时 HTTP 长稳和生产负载。端口和数据库连接身份变更仍需重启，续传目录仍需多实例协调、加密与物理断电验证。
+- 2026-12-23 至 24 日，macOS ARM64 调试构建通过临时 PostgreSQL 的 [24 小时 HTTP 长稳](offline-operations.md#6-回归与长稳)。两个工作线程每轮暂停 2 秒，共 170,368 次成功请求，读写各 85,184 次，错误和就绪检查失败均为 0，P95 为 19.318 毫秒，P99 为 21.886 毫秒。结果仅适用于启动时的构建和这组低负载参数。
+- **待验收**　远程 CI、发布构建的生产负载、订阅长稳与积压。端口和数据库连接身份变更仍需重启，续传目录仍需多实例协调、加密与物理断电验证。
 
 ## 第五阶段：开发者体验
 - CLI 支持契约检查、OpenAPI 与 SDK 生成；`kotandem-test` 测试助手已扩展。
@@ -40,4 +41,9 @@
 - [桌面客户端资料](../../README.md#离线资料与写队列)已接入按端点和用户隔离的缓存、有序改名队列与单订阅游标恢复。macOS ARM64 的临时 PostgreSQL 测试覆盖断网回退、客户端与服务重启、原键重放、连续增量与快照重置。JS 与 iOS ARM64 模拟器客户端通过编译。
 - macOS ARM64 账号客户端可选用[钥匙串模式](../../README.md#macos-钥匙串与离线登录)。临时钥匙串与 PostgreSQL 验证了跨进程离线读取、排队、恢复提交、拒绝后重新登录和注销。仅保留短期访问凭证，满 14 分钟需要联网登录。
 - 资料写入支持首次尝试期限、容量限制、服务端版本检查、人工冲突处理和可取消的前台重试。桌面 SQLite 与 Android Room 对每条订阅变更事务提交。Android API 35 模拟器已验证 Room 回滚、Keystore、重新打开、临时 PostgreSQL 登录、离线排队、恢复提交、订阅和注销。
-- **待验收**　Linux Secret Service 与 iOS Keychain 已编译，仍需平台运行。移动真机、浏览器、系统后台调度、弱网长稳和多设备自动合并未覆盖。
+- Android 示例支持[WorkManager 后台提交](offline-operations.md#android-后台提交)。宿主可通过 `recoverBackgroundSync()` 恢复已入队但未调度的写入。前台占用期间保留原任务，调度失败尝试还原任务描述。Android 用 Keystore 保护令牌，并发续期只发起一次轮换，结果未知时禁止重放旧刷新令牌。
+- Android API 35 模拟器与临时 PostgreSQL 已验证 620 条 Room 批量操作、前台占用、服务不可达时原键重试、账号清理隔离、双会话版本冲突和人工确认。进程重启测试覆盖未调度与已提交但未确认两种情况，访问令牌过期后均只轮换一次，数据库各保留一条改名记录。队列批量读取遇到非文本记录会停止。
+- [Android 扩展验收](offline-operations.md#6-回归与长稳)已在两台独立 API 35 模拟器和临时 PostgreSQL 上验证。断网退避后进入深度 Doze，恢复连接、强制停止并重启测试应用后，原 WorkManager 任务只提交一次。跨设备用例验证重启后按游标补读两条连续改名、旧版本写入冲突、人工确认和另一端缓存更新。
+- [平台凭证存储验收](offline-operations.md#平台凭证存储验收)在 Debian 12 ARM64 虚拟机通过。ARM64 与 QEMU 用户模式下的 x64 客户端和后端均通过 GNOME Keyring、libsecret 和临时 PostgreSQL 联调，覆盖跨进程读写、服务不可用时保留凭证、排队、重启提交、重新登录和注销。数据库和钥匙串服务运行在 ARM64。macOS 临时钥匙串与 iOS 27.2 模拟器（iPhone 18 Pro 和 iPhone Duo）均通过按服务和账号隔离、覆盖与删除检查。
+- [浏览器离线测试](offline-operations.md#浏览器离线测试)在 Chrome Headless 159 运行，覆盖内存存储、队列、资料同步和会话。JS 文件存储不受支持。
+- **待验收**　远程 CI 三平台重跑（Android、Linux x64 Redis、macOS ARM64 PostgreSQL）、Linux x64 原生环境 Secret Service、iOS 真机钥匙串、浏览器跨页面重载持久化、Android 真机系统回收与省电策略、弱网长稳和多台物理设备联调。冲突保留人工确认，不自动合并。

@@ -264,6 +264,14 @@ class OfflineWriteQueue(
         }
     }
 
+    /** 清除指定账户下的全部排队记录，返回删除的记录数量；仅应在账号移除或显式重置时调用。 */
+    suspend fun clear(account: String): Int {
+        validateAccount(account)
+        return withAccountLock(account) {
+            store.deleteNamespace(queueNamespace(account))
+        }
+    }
+
     private suspend fun filter(account: String, state: MutationState): List<OfflineMutation> {
         validateAccount(account)
         return withAccountLock(account) { readAll(account).filter { it.state == state } }
@@ -271,8 +279,7 @@ class OfflineWriteQueue(
 
     private suspend fun readAll(account: String): List<OfflineMutation> {
         val namespace = queueNamespace(account)
-        return store.list(namespace).map { key ->
-            val raw = store.getString(namespace, key) ?: throw IllegalStateException("Corrupt offline mutation")
+        return store.readTextNamespace(namespace).map { (key, raw) ->
             val mutation = try {
                 decodeMutation(raw)
             } catch (_: IllegalArgumentException) {

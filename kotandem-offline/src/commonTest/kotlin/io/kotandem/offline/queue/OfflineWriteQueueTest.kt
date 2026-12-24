@@ -346,6 +346,72 @@ class OfflineWriteQueueTest {
         assertEquals(1, calls)
         assertTrue(queue.all("acc").isEmpty())
     }
+
+    @Test
+    fun corruptBinaryHeadCannotBeSkippedByBatchRead() = runTest {
+        val store = InMemoryLocalStore()
+        val queue = newQueue(store)
+        val first = queue.enqueue("acc", "rename", "first", "key-first")
+        queue.enqueue("acc", "rename", "second", "key-second")
+        store.putBytes(queueNamespace("acc"), first.id, byteArrayOf(42))
+        var submitted = false
+        assertFailsWith<IllegalStateException> {
+            queue.flushInOrder("acc") { submitted = true; MutationResult.Applied }
+        }
+        assertFalse(submitted)
+        assertEquals(2, store.list(queueNamespace("acc")).size)
+    }
+
+    @Test
+    fun readingLargeQueueUsesSingleBatchQueryAndClearRemovesAccountOnly() = runTest {
+        val delegate = InMemoryLocalStore()
+        var singleReads = 0
+        var batchReads = 0
+        val countingStore = object : LocalStore {
+            override suspend fun getString(namespace: String, key: String): String? {
+                singleReads++
+                return delegate.getString(namespace, key)
+            }
+
+            override suspend fun putString(namespace: String, key: String, value: String) =
+                delegate.putString(namespace, key, value)
+
+            override suspend fun getBytes(namespace: String, key: String): ByteArray? =
+                delegate.getBytes(namespace, key)
+
+            override suspend fun putBytes(namespace: String, key: String, value: ByteArray) =
+                delegate.putBytes(namespace, key, value)
+
+            override suspend fun list(namespace: String, prefix: String): List<String> =
+                delegate.list(namespace, prefix)
+
+            override suspend fun delete(namespace: String, key: String): Boolean =
+                delegate.delete(namespace, key)
+
+            override suspend fun getAllStrings(namespace: String, prefix: String): Map<String, String> {
+                batchReads++
+                return delegate.getAllStrings(namespace, prefix)
+            }
+
+            override suspend fun deleteNamespace(namespace: String, prefix: String): Int =
+                delegate.deleteNamespace(namespace, prefix)
+        }
+        val queue = newQueue(countingStore)
+        repeat(60) { index ->
+            queue.enqueue("acc", "rename", "name-$index", "key-$index")
+        }
+        queue.enqueue("other", "rename", "other-name", "key-0")
+        singleReads = 0
+        batchReads = 0
+
+        val records = queue.all("acc")
+        assertEquals(60, records.size)
+        assertEquals(0, singleReads)
+        assertEquals(1, batchReads)
+        assertEquals(60, queue.clear("acc"))
+        assertTrue(queue.all("acc").isEmpty())
+        assertEquals(1, queue.all("other").size)
+    }
 }
 
 private fun newQueue(

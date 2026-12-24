@@ -17,6 +17,7 @@ import io.ktor.utils.io.readFully
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -209,12 +210,17 @@ private suspend fun withFakeRedis(
     handler: suspend (connection: Int, input: ByteReadChannel, output: ByteWriteChannel) -> Unit,
     block: suspend (port: Int) -> Unit,
 ) = coroutineScope {
-    val selector = SelectorManager(Dispatchers.Default)
+    val selector = SelectorManager(Dispatchers.IO)
     val server = aSocket(selector).tcp().bind("127.0.0.1", 0)
-    val job = launch(Dispatchers.Default) {
+    val job = launch(Dispatchers.IO) {
         var connections = 0
         while (isActive) {
-            val socket = server.accept()
+            val socket = try {
+                server.accept()
+            } catch (error: Exception) {
+                if (isActive) throw error
+                break
+            }
             val connection = ++connections
             launch {
                 try {

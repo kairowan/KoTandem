@@ -18,9 +18,6 @@ import platform.Security.errSecSuccess
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 /**
  * Project Name: KoTandem
@@ -43,20 +40,7 @@ class MacKeychainCredentialStoreTest {
                 assertEquals(errSecSuccess, status)
                 val chain = checkNotNull(ref.value)
                 try {
-                    val first = MacKeychainCredentialStore("io.kotandem.test.first", path)
-                    val second = MacKeychainCredentialStore("io.kotandem.test.second", path)
-                    assertNull(first.get("one"))
-                    first.put("one", "资料\u0000test")
-                    assertEquals("资料\u0000test", first.get("one"))
-                    first.put("two", "other")
-                    second.put("one", "separate")
-                    first.put("one", "replaced")
-                    assertEquals("replaced", MacKeychainCredentialStore("io.kotandem.test.first", path).get("one"))
-                    assertTrue(first.remove("one"))
-                    assertFalse(first.remove("one"))
-                    assertNull(first.get("one"))
-                    assertEquals("other", first.get("two"))
-                    assertEquals("separate", second.get("one"))
+                    checkCredentialStore { service -> MacKeychainCredentialStore(service, path) }
                 } finally {
                     val deleted = SecKeychainDelete(chain)
                     CFRelease(chain)

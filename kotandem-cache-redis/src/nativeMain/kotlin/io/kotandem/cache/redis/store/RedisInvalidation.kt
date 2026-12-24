@@ -20,6 +20,7 @@ import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
@@ -84,8 +85,8 @@ class RedisInvalidationChannel private constructor(
     }
 
     private val channelName = "kotandem:$namespace:v1:invalidate"
-    private val selector = SelectorManager(Dispatchers.Default)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val selector = SelectorManager(Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var closed = false
 
     override suspend fun publish(keys: List<String>) {

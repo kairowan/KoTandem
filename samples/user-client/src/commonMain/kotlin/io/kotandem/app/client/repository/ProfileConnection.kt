@@ -14,13 +14,29 @@ fun KoTandemClient.offlineProfiles(
     endpoint: String,
     accounts: Boolean,
     subject: String,
+): OfflineProfiles = boundProfiles(store, endpoint, accounts, subject, null, null)
+
+internal fun KoTandemClient.boundProfiles(
+    store: LocalStore,
+    endpoint: String,
+    accounts: Boolean,
+    subject: String,
+    access: RememberedAccess?,
+    sessionId: String?,
 ): OfflineProfiles {
     val connection = this
+    // 仅重试只读快照或携带原始幂等键的单次写入。UI 回调、队列操作和订阅收集均不重放。
+    suspend fun <T> request(call: suspend () -> T): T =
+        if (access == null) call() else access.runRetryable(sessionId) { _, _ -> call() }
+
     return OfflineProfiles(
         store, endpoint, accounts, subject,
-        fetch = { RemoteUserApi(connection).snapshotUser(subject) },
-        rename = { request, key, version ->
-            RemoteUserApi(IdempotentRpcClient(connection, updateVersionedMethod, key)).updateVersioned(subject, request, version)
+        fetch = { request { RemoteUserApi(connection).snapshotUser(subject) } },
+        rename = { input, key, version ->
+            request {
+                val client = IdempotentRpcClient(connection, updateVersionedMethod, key)
+                RemoteUserApi(client).updateVersioned(subject, input, version)
+            }
         },
         subscribe = { cursor -> connection.observeChanges(observeUserMethod, ObserveUser(subject), cursor) },
     )

@@ -65,7 +65,8 @@ internal fun planRepository(
     val moduleBuildPath = "$module/build.gradle.kts"
     val moduleBuildOriginal = moduleBuildOverride ?: readExisting(project.root, moduleBuildPath)
     var moduleBuild = moduleBuildOriginal
-    if (registrations.none { it.second == persistencePackage }) {
+    val usesAutoDiscovery = Regex("\\bapplication\\s*\\(").containsMatchIn(build)
+    if (!usesAutoDiscovery && registrations.none { it.second == persistencePackage }) {
         val serverLet = findServerLetBlock(build, module)
         build = if (serverLet != null) {
             appendToBlock(build, serverLet.second, "repositories($module, \"$persistencePackage\")")

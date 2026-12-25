@@ -26,8 +26,9 @@ fun main(args: Array<String>) {
     val (contractSources, positional) = splitContractSources(args)
     require(positional.size >= 5) { "Expected source, interface, proxy package, binding package and output directory" }
     val (source, name, proxy, binding, destination) = positional
-    val api = parseApi(name, File(source).readText())
-    val types = contractSources?.let { parseValidationTypes(File(it)) } ?: emptyValidationTypes
+    val contractRoot = contractSources?.let(::File)
+    val api = parseApi(name, File(source).readText(), contractRoot)
+    val types = contractRoot?.let { parseValidationTypes(it) } ?: emptyValidationTypes
     val files = api.generate(proxy, binding, positional.drop(5).toSet(), types)
     val root = File(destination)
     for ((path, content) in files) {
@@ -126,6 +127,9 @@ internal fun Api.generate(
             source("contract", requestPackage, "${method.request}Validator") {
                 appendLine("import io.kotandem.contract.validation.FieldViolation")
                 appendLine("import io.kotandem.contract.validation.RequestValidator")
+                if (checks.any { it.validatable }) {
+                    appendLine("import io.kotandem.contract.validation.collectValidatableViolations")
+                }
                 appendLine()
                 appendValidator(method, checks)
             }
@@ -155,6 +159,18 @@ internal fun Api.generate(
                     policy.isEmpty() -> appendLine("    procedure(\"${method.route}\", RpcMethodPolicy(), $http)")
                     else -> appendLine("    procedure(\"${method.route}\", RpcMethodPolicy($policy), $http)")
                 }
+            }
+            val declaredErrors = methods.flatMap { it.errorCodes }.distinct().sorted()
+            if (declaredErrors.isNotEmpty()) {
+                appendLine()
+                classDoc("${name}Errors", "汇总 $name 契约声明的业务错误码常量，供服务端抛出与客户端匹配共用。")
+                appendLine("object ${name}Errors {")
+                for (code in declaredErrors) {
+                    val constant = code.uppercase()
+                    appendLine("    const val $constant: String = \"$code\"")
+                }
+                appendLine("    val all: Set<String> = setOf(${declaredErrors.joinToString(", ") { it.uppercase() }})")
+                appendLine("}")
             }
         }
         source("client", proxyPackage, "Remote$name") {

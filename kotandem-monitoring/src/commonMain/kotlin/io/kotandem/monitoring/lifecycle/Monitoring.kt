@@ -14,7 +14,6 @@ import io.kotandem.monitoring.export.OtlpJsonExporter
 import io.kotandem.monitoring.metrics.LatencyHistogram
 import io.kotandem.monitoring.metrics.PrometheusMetrics
 import io.kotandem.monitoring.metrics.RpcRouteKey
-import io.kotandem.monitoring.metrics.procedureLabel
 import io.kotandem.monitoring.tracing.NANOS_PER_MILLISECOND
 import io.kotandem.monitoring.tracing.SpanContext
 import io.kotandem.monitoring.tracing.TraceSnapshot
@@ -31,8 +30,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -100,9 +97,23 @@ class Monitoring(
             if (event.shouldLog()) enqueue(event)
             return
         }
+        if (event is RpcCompleted) {
+            val key = RpcRouteKey.of(event.procedure, event.status)
+            counters.update { it.recordRpc(event, key) }
+            recordSpan(
+                traceId = event.traceId,
+                requestId = event.requestId,
+                kind = TraceSpanKind.RPC,
+                status = event.status,
+                durationMillis = event.durationMillis,
+                procedure = event.procedure?.let { key.procedure },
+                spanContext = spanContext,
+            )
+            enqueue(event)
+            return
+        }
         counters.update { m ->
             when (event) {
-                is RpcCompleted -> m.recordRpc(event)
                 is SubscriptionClosed -> m.copy(
                     subscriptionsClosed = m.subscriptionsClosed + 1,
                     acknowledged = m.acknowledged + event.acknowledged,
@@ -115,17 +126,8 @@ class Monitoring(
                 else -> m
             }
         }
-        when (event) {
-            is RpcCompleted -> recordSpan(
-                traceId = event.traceId,
-                requestId = event.requestId,
-                kind = TraceSpanKind.RPC,
-                status = event.status,
-                durationMillis = event.durationMillis,
-                procedure = event.procedure?.let(::procedureLabel),
-                spanContext = spanContext,
-            )
-            is SubscriptionClosed -> recordSpan(
+        if (event is SubscriptionClosed) {
+            recordSpan(
                 traceId = event.traceId,
                 requestId = event.requestId,
                 kind = TraceSpanKind.SUBSCRIPTION,
@@ -134,7 +136,6 @@ class Monitoring(
                 procedure = null,
                 spanContext = spanContext,
             )
-            else -> Unit
         }
         if (event !is CacheEvent && event != SyncEvent.NOTIFIED) enqueue(event)
     }
@@ -184,19 +185,20 @@ class Monitoring(
     override fun start(): AutoCloseable {
         check(started.compareAndSet(false, true)) { "Monitoring already started" }
         scope.launch(Dispatchers.IO) {
+            val line = LogLine()
             try {
-                for (event in queue) output(event)
+                for (event in queue) output(event, line)
             } finally {
                 queue.close()
-                while (true) output(queue.tryReceive().getOrNull() ?: break)
+                while (true) output(queue.tryReceive().getOrNull() ?: break, line)
             }
         }
         return AutoCloseable { queue.close() }
     }
 
-    private fun output(entry: Entry) {
+    private fun output(entry: Entry, line: LogLine) {
         try {
-            write(encode(entry, snapshot()))
+            write(line.encode(entry, snapshot()))
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -210,24 +212,22 @@ class Monitoring(
     }
 }
 
-private fun Metrics.recordRpc(event: RpcCompleted): Metrics {
-    val updated = copy(
+private fun Metrics.recordRpc(event: RpcCompleted, key: RpcRouteKey): Metrics {
+    val existing = rpcRoutes[key]
+    val overflow = existing == null && rpcRoutes.size >= RpcRouteKey.MAX_KEYS
+    val routes = if (overflow) rpcRoutes else {
+        rpcRoutes + (key to (existing ?: LatencyHistogram()).record(event.durationMillis))
+    }
+    return copy(
         calls = calls + 1,
         failures = failures + if (event.status >= 500) 1 else 0,
         rpcLatency = rpcLatency.record(event.durationMillis),
+        rpcRoutes = routes,
+        rpcRouteOverflow = rpcRouteOverflow + if (overflow) 1 else 0,
     )
-    val key = RpcRouteKey.of(event.procedure, event.status)
-    val existing = rpcRoutes[key]
-    return when {
-        existing != null -> updated.copy(rpcRoutes = updated.rpcRoutes + (key to existing.record(event.durationMillis)))
-        updated.rpcRoutes.size < RpcRouteKey.MAX_KEYS -> updated.copy(
-            rpcRoutes = updated.rpcRoutes + (key to LatencyHistogram().record(event.durationMillis)),
-        )
-        else -> updated.copy(rpcRouteOverflow = updated.rpcRouteOverflow + 1)
-    }
 }
 
-private fun encode(entry: Entry, metrics: Metrics): String = buildJsonObject {
+private fun LogLine.encode(entry: Entry, metrics: Metrics): String = encode {
     val event = entry.event
     put("timestamp", entry.at.toString())
     val status = when (event) {
@@ -267,7 +267,7 @@ private fun encode(entry: Entry, metrics: Metrics): String = buildJsonObject {
         is CacheEvent -> error("Counters are not queued")
     }
     if (status != null) put("status", status)
-    metrics.database?.let { put("database", it.json()) }
+    metrics.database?.let { database(it) }
     put("rpc_total", metrics.calls)
     put("rpc_5xx_total", metrics.failures)
     put("subscriptions_closed_total", metrics.subscriptionsClosed)
@@ -279,4 +279,4 @@ private fun encode(entry: Entry, metrics: Metrics): String = buildJsonObject {
     put("cache_failures_total", metrics.cacheFailures)
     put("dropped_total", metrics.dropped)
     put("write_failures_total", metrics.writeFailures)
-}.toString()
+}

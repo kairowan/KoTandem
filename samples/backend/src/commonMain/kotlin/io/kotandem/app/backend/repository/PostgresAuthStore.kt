@@ -1,5 +1,6 @@
 package io.kotandem.app.backend.repository
 
+import io.kotandem.app.backend.query.activeSessionsEnabled
 import io.kotandem.app.backend.query.checkAccounts
 import io.kotandem.app.backend.query.checkSessions
 import io.kotandem.app.backend.query.checkUsedRefresh
@@ -19,19 +20,42 @@ import io.kotandem.auth.authentication.Account
 import io.kotandem.auth.authentication.AuthStore
 import io.kotandem.auth.authentication.SessionHashes
 import io.kotandem.core.context.Principal
+import io.kotandem.data.repository.Column
+import io.kotandem.data.repository.SqlTable
+import io.kotandem.data.statement.SqlParameter
 import io.kotandem.data.transaction.Database
+
+// sessions.access_hash 唯一，accounts.user_id 为主键，联表后仍然至多一行。
+private val activeSessions = run {
+    val key = Column<String>("access_hash", SqlParameter::text)
+    val fields = listOf(
+        key,
+        Column<String>("user_id", SqlParameter::text),
+        Column<String>("id", SqlParameter::text),
+        Column<String>("role", SqlParameter::text),
+    )
+    SqlTable("kotandem.active_sessions", key, fields, emptySet()) {
+        Principal(text("user_id"), text("id"), setOf(text("role")))
+    }
+}
 
 /**
  * Project Name: KoTandem
  * Class Name: PostgresAuthStore
  * Description: 在数据库事务中创建账号、管理独立登录会话并原子消费刷新凭证。
  */
-internal class PostgresAuthStore(private val db: Database) : AuthStore {
-    /** 开放端口前检查账号、会话与重放记录的表结构。 */
-    suspend fun checkSchema(): Unit = db.transaction {
-        checkAccounts()
-        checkSessions()
-        checkUsedRefresh()
+internal class PostgresAuthStore private constructor(
+    private val db: Database,
+    private val useView: Boolean,
+) : AuthStore {
+    companion object {
+        /** 开放端口前校验账号表，只在启动时选择查询路径。 */
+        suspend fun open(db: Database, sessionLookup: Boolean): PostgresAuthStore = db.transaction {
+            checkAccounts()
+            checkSessions()
+            checkUsedRefresh()
+            PostgresAuthStore(db, sessionLookup && activeSessionsEnabled().enabled)
+        }
     }
 
     override suspend fun register(login: String, account: Account): Unit = db.transaction {
@@ -49,8 +73,11 @@ internal class PostgresAuthStore(private val db: Database) : AuthStore {
         insertSession(subject, hashes.access, hashes.refresh)
     }
 
-    override suspend fun resolve(accessHash: String): Principal? = db.transaction {
-        resolveSession(accessHash)?.let { Principal(it.userId, it.id, setOf(it.role)) }
+    override suspend fun resolve(accessHash: String): Principal? {
+        if (useView) return activeSessions.findById(db, accessHash)
+        return db.transaction {
+            resolveSession(accessHash)?.let { Principal(it.userId, it.id, setOf(it.role)) }
+        }
     }
 
     override suspend fun rotate(refreshHash: String, next: SessionHashes): String? = db.transaction {

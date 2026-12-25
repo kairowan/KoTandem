@@ -1,77 +1,122 @@
-# Maven 构件与 BOM
+# Maven Central 发布与 Gradle 消费指南
 
-根工程为 `settings.gradle.kts` 中所有 `kotandem-*` 框架模块启用 `maven-publish`，并包含一个 `java-platform` 约束 BOM。`kotandem-cli`、`kotandem-gradle-plugin`、样例工程和独立示例不在根构建中，本阶段不发布；见[未发布范围](#未发布范围)。原生发布包与部署流程仍见[发布包与部署](../../deploy/README.md)。
+KoTandem 通过 Maven Central（坐标组 `io.github.kairowan`，开源协议 Apache-2.0）发布全部框架模块、`kotandem-bom`、`kotandem-codegen` 以及 `kotandem-gradle-plugin`（插件 ID：`io.github.kairowan.kotandem`）。外部项目只需标准 Gradle 脚本即可直接引入，无需 clone 仓库、无需 `includeBuild`、也无需手写 `kotandemGenerator` 依赖。
 
-## 坐标与版本
+原生服务运行包与部署说明仍见 [发布包与部署](../../deploy/README.md)。
 
-- `group` 为 `io.kotandem`，`version` 来自 `gradle.properties` 的 `koVersion`（默认 `0.1.0-SNAPSHOT`），根构建允许用 `-PkoVersion=<版本>` 覆盖。`build.sh` 的 `KOTANDEM_VERSION` 环境变量仍由脚本转换为 `-PkoVersion`；直接调用 Gradle 发布时请显式传 `-PkoVersion`。
-- 每个框架模块发布 Kotlin Multiplatform 默认 publications：公共根 publication（如 `io.kotandem:kotandem-core`）以及已配置目标的 publication（如 `kotandem-core-jvm`、`kotandem-core-macosarm64`）。各目标 publication 由 Kotlin Gradle 插件按 `koTarget` 及根脚本的目标规则生成。
-- `kotandem-codegen` 只配置 JVM 目标，发布 `kotandem-codegen` 与 `kotandem-codegen-jvm`。
-- `kotandem-bom` 的坐标为 `io.kotandem:kotandem-bom`，使用 `java-platform`，发布 packaging 为 `pom` 的 BOM。
+## 外部项目如何通过 Gradle 直接使用 `0.0.1`
 
-当前根 `settings.gradle.kts` 中会随条件进入构建的框架模块包括 `kotandem-core`、`kotandem-contract`、`kotandem-config`、`kotandem-sync`、`kotandem-rpc`、`kotandem-client`、`kotandem-server`、`kotandem-data`、`kotandem-data-postgres`、`kotandem-data-sqlite`、`kotandem-data-mysql`、`kotandem-cache`、`kotandem-cache-redis`、`kotandem-auth`、`kotandem-monitoring`、`kotandem-scheduler`、`kotandem-offline`、`kotandem-file`、`kotandem-declarative` 和 `kotandem-codegen`。根脚本按名称前缀统一开启发布；新增的 `kotandem-*` 根模块会自动获得相同配置并出现在 BOM 约束中。
-
-## 发布命令
-
-默认暂存仓库是根目录的 `build/repository`，仓库名为 `staging`；可用 `-PkoPublishUrl=<URL>` 指向其他本地目录或远程 Maven 仓库。脚本不配置任何推送凭证。以下命令均在仓库根目录执行：
-
-```sh
-# 发布单个模块到本地 Maven 缓存或 build/repository
-./gradlew -PkoTarget=jvm :kotandem-core:publishToMavenLocal
-./gradlew -PkoTarget=jvm :kotandem-core:publishAllPublicationsToStagingRepository
-./gradlew -PkoTarget=jvm :kotandem-bom:publishAllPublicationsToStagingRepository
-
-# 发布当前 koTarget 包含的全部模块、目标 publication 和 BOM
-./gradlew -PkoTarget=jvm publishAllPublicationsToStagingRepository
-
-# 指定版本或发布仓库
-./gradlew -PkoTarget=jvm -PkoVersion=0.2.0 \
-  -PkoPublishUrl=file:///tmp/kotandem-maven publishAllPublicationsToStagingRepository
-```
-
-`publishAllPublicationsToStagingRepository` 也会在根工程下匹配所有子项目的同名任务。不带 `-PkoTarget` 时根脚本会配置 `settings.gradle.kts` 允许的全部模块和目标（含 Native 与 JS）；Native 或 JS publication 需要能够在当前宿主构建对应产物，未在本阶段做全目标发布验收。
-
-`-PkoTarget` 仍决定哪些项目实际进入构建。例如 `-PkoTarget=jvm` 的 `settings.gradle.kts` 不包含 `kotandem-data-postgres`、`kotandem-data-sqlite`、`kotandem-data-mysql` 和 `kotandem-cache-redis`，根 BOM 因而不会为它们生成约束；`kotandem-data-postgres` 与 `kotandem-cache-redis` 也不配置 JVM 目标。使用 `-PkoTarget=macosArm64` 等非 JVM 目标时这些模块会进入构建并出现在 BOM 中。BOM 约束只读取当前 `rootProject.subprojects` 的 `kotandem-*` 项目（排除 BOM 自身），不会为被排除的模块生成占位约束。
-
-`koPublishUrl` 支持 `file:` URL 或其他 Gradle Maven 仓库 URL。需要认证的远端仓库应在仓库外通过用户 Gradle 属性、init script 或 CI 注入凭证；不要提交凭证。当前构建未应用签名插件，没有生成 `.asc` 签名，也未配置 Maven Central/Sonatype 发布或相应的准入检查。
-
-## BOM 使用
+### 1. `settings.gradle.kts`
 
 ```kotlin
-repositories {
-    mavenLocal()
-    // 或已配置的发布仓库，例如构建根目录下的 build/repository
+pluginManagement {
+    repositories {
+        mavenCentral()
+        gradlePluginPortal()
+    }
 }
 
-dependencies {
-    implementation(platform("io.kotandem:kotandem-bom:0.1.0-SNAPSHOT"))
-    implementation("io.kotandem:kotandem-rpc")
-    implementation("io.kotandem:kotandem-server")
+dependencyResolutionManagement {
+    repositories {
+        mavenCentral()
+    }
+}
+
+rootProject.name = "my-app"
+include("contract", "client", "server")
+```
+
+### 2. 根 `build.gradle.kts`
+
+```kotlin
+import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
+
+plugins {
+    kotlin("multiplatform") version "2.4.10" apply false
+    kotlin("plugin.serialization") version "2.4.10" apply false
+    id("io.github.kairowan.kotandem") version "0.0.1"
+}
+
+subprojects {
+    val role = name
+    apply(plugin = "org.jetbrains.kotlin.multiplatform")
+    if (role == "contract") apply(plugin = "org.jetbrains.kotlin.plugin.serialization")
+    extensions.configure<KotlinMultiplatformExtension> {
+        jvm()
+        macosArm64()
+        sourceSets.commonMain.dependencies {
+            implementation(project.dependencies.platform("io.github.kairowan:kotandem-bom:0.0.1"))
+            if (role == "contract") {
+                api("io.github.kairowan:kotandem-contract")
+            } else {
+                implementation(project(":contract"))
+                implementation("io.github.kairowan:kotandem-$role")
+                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+            }
+        }
+    }
+}
+
+kotandem {
+    application(
+        packageName = "com.example.myapp",
+        contract = project(":contract"),
+        client = project(":client"),
+        server = project(":server"),
+    )
 }
 ```
 
-`kotandem-bom` 以 `dependencyManagement` 约束当前根构建实际包含的每个框架模块，坐标形如 `io.kotandem:<模块名>:<版本>`，版本与模块 publication 一致。BOM 只约束公共根坐标；KMP 使用带 `-jvm`、`-macosarm64` 等后缀的目标构件时由 Kotlin Gradle 插件发布的 Gradle Module Metadata 关联。需要强制统一版本时可使用 `enforcedPlatform`。
+> 正式版本（如 `0.0.1`）下，`io.github.kairowan.kotandem` 插件会自动在 `kotandemGenerator` 配置中关联同版本的 `io.github.kairowan:kotandem-codegen:0.0.1`，无需额外声明。
 
-## 签名、SNAPSHOT 与发布边界
+## 安全与敏感信息隔离（严禁上传本地配置）
 
-- 默认 `koVersion=0.1.0-SNAPSHOT` 适合本地验证；SNAPSHOT 发布到文件仓库会生成带时间戳的构件和 `maven-metadata.xml`，`publishToMavenLocal` 只用于开发机消费。
-- 仓库未配置 GPG 签名、签名校验、javadoc 发布或中央仓库所需的凭证/发布流程，因此当前产物不能视为可提交 Maven Central 的正式发布。正式发布前需另行配置签名、凭证、仓库准入和全部目标构建。
-- 本阶段的验证范围为 JVM 目标的 publication 与 BOM POM/metadata；Native、iOS、JS 的 publication 任务可生成，但未做全目标产物发布验证，也未验证签名或远端仓库上传。
-- 默认 publication 包含根模块 metadata 与已配置的模块 sources jar（Kotlin Gradle 插件行为）；不包含 Dokka/javadoc 构件。发布前应按消费者需要补齐。
+- **绝不提交任何密钥、GPG 私钥、Sonatype Token 或本地配置文件到 Git**。
+- `.gitignore` 已强制忽略 `.env`、`.env.*`、`local.properties`、`publish.local.properties`、`gradle-local.properties`、`*.gpg`、`*.asc`、`*.key`、`*.pem`、`*.p12`、`*.jks`、`secring*` 以及 `config/*-local.*`、`config/*.secret.*`。
+- `tools/publish_central.py` 在每次 `stage` / `verify` 前都会自动扫描 `git ls-files`，若检测到任何本地配置文件或私钥标记被 Git 跟踪将立即中止构建。
+- 发布凭证与 GPG 私钥仅通过环境变量（推荐直接配置在 GitHub Repository Secrets）读取：
+  - `CENTRAL_USERNAME`：Sonatype Central Portal User Token 用户名
+  - `CENTRAL_PASSWORD`：Sonatype Central Portal User Token 密码
+  - `SIGNING_KEY`：ASCII-armored GPG 私钥（支持原文或 Base64 编码）
+  - `SIGNING_PASSWORD`：GPG 私钥口令
 
-## 未发布范围
+## 推送 `v0.0.1` 到 Maven Central 的标准步骤
 
-- `kotandem-cli` 与 `kotandem-gradle-plugin`：有各自的独立 Gradle 构建（插件通过 `pluginManagement.includeBuild` 使用），不在根 `settings.gradle.kts` 的 `subprojects` 中，本阶段没有为它们配置 Maven 发布，仍沿用 `./build.sh one kotandem-cli jvm` 或 `./build.sh one kotandem-gradle-plugin jvm` 的本地构建入口。
-- `samples/user-contract`、`user-client`、`user-service`、`backend`：根构建中的接入示例，不发布 Maven 构件。
-- `examples/engineering`：独立示例工程，不在根构建中。
-- 根工程本身：没有 `maven-publish` publication；只发布框架模块和 `kotandem-bom`。
+1. **在 Sonatype Central Portal 验证命名空间**
+   - 使用 GitHub 账号 `kairowan` 登录 [central.sonatype.com](https://central.sonatype.com)，一键验证 `io.github.kairowan` 命名空间，并生成 User Token。
+2. **准备 GPG 密钥并上传公钥**
+   - 本地生成 GPG 密钥对，将公钥上传到 `keys.openpgp.org` / `keyserver.ubuntu.com`；将私钥导出后填入 GitHub Secrets（本地密钥文件不要放在仓库目录内）。
+3. **在 GitHub 仓库配置 4 个 Secrets**
+   - 路径：`Settings -> Secrets and variables -> Actions -> Repository secrets`
+   - 依次添加：`CENTRAL_USERNAME`、`CENTRAL_PASSWORD`、`SIGNING_KEY`、`SIGNING_PASSWORD`。
+4. **推送标签触发自动发布**
+   ```sh
+   git tag v0.0.1
+   git push origin v0.0.1
+   ```
+   [.github/workflows/release.yml](../../.github/workflows/release.yml) 中的 `maven-central` 任务会自动在 `macos-15` Runner 上执行全目标构建、GPG 签名、POM/javadoc/sources/命名空间校验、打包并上传到 Sonatype Central Portal。
 
-## 本地核对
+## 本地演练与校验命令
+
+在不上传远程仓库、不触碰敏感凭证的前提下，可在本地随时验证构建与 Maven Central 合规性：
 
 ```sh
-./gradlew -PkoTarget=jvm checkStandards
-./gradlew -PkoTarget=jvm :kotandem-bom:generatePomFileForBomPublication
-./gradlew -PkoTarget=jvm :kotandem-core:publishAllPublicationsToStagingRepository
+# 1. 本地暂存、合规检查并打包（不签名、不上传）
+python3 tools/publish_central.py all --version 0.0.1 --group io.github.kairowan --target jvm
+
+# 2. 全目标（JVM + macOS/Linux/iOS Native + JS）本地演练
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+  python3 tools/publish_central.py all --version 0.0.1 --group io.github.kairowan
+
+# 3. 若需要本地带签名演练并手动上传（通过环境变量注入，严禁写入仓库文件）
+export SIGNING_KEY="$(gpg --armor --export-secret-keys <KEY_ID>)"
+export SIGNING_PASSWORD="<passphrase>"
+export CENTRAL_USERNAME="<token-user>"
+export CENTRAL_PASSWORD="<token-pass>"
+python3 tools/publish_central.py all --version 0.0.1 --group io.github.kairowan --require-signing --upload
 ```
 
-生成文件位于各模块的 `build/publications/<publication>/`（如 `kotandem-bom/build/publications/bom/pom-default.xml`）；发布到默认暂存仓库后的文件位于 `build/repository/io/kotandem/`。
+## 内部构建兼容说明
+
+- 仓库内部开发与复合构建（`includeBuild`）仍保持默认 `koGroup=io.kotandem`、`koVersion=0.1.0-SNAPSHOT` 与插件 ID `io.kotandem`，与现有示例和脚手架测试完全兼容。
+- 当传入 `-PkoGroup=io.github.kairowan` 时，[tools/publishing.gradle.kts](../../tools/publishing.gradle.kts) 与 [kotandem-gradle-plugin/build.gradle.kts](../../kotandem-gradle-plugin/build.gradle.kts) 会自动切换到 `io.github.kairowan` 坐标并跳过 `io.kotandem` 插件标记发布，确保 100% 满足 Maven Central 命名空间校验。

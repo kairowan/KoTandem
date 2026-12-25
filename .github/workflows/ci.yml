@@ -21,6 +21,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -74,6 +76,27 @@ jobs:
           tar -xzf collector.tgz otelcol
           cd "$GITHUB_WORKSPACE"
           python3 tools/test_collector.py linuxX64 "$RUNNER_TEMP/otelcol"
+      - name: Validate the performance gate
+        run: python3 tools/test_benchmark.py
+      - name: Verify authenticated profile writes across accounts
+        run: python3 tools/test_soak.py linuxX64 --storage postgres --accounts 8 --workers 4 --hours 0.001 --pairs-per-second 120 --refresh-seconds 1
+      - name: Compare PostgreSQL release performance with the first parent
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          base="$RUNNER_TEMP/kotandem-base"
+          git worktree add --detach "$base" HEAD^
+          (cd "$base" && ./gradlew -PkoTarget=linuxX64 :backend:linkReleaseExecutableLinuxX64)
+          cp "$base/samples/backend/build/bin/linuxX64/releaseExecutable/backend.kexe" "$RUNNER_TEMP/baseline.kexe"
+          ./gradlew -PkoTarget=linuxX64 :backend:linkReleaseExecutableLinuxX64
+          python3 tools/benchmark.py linuxX64 --variant release --storage postgres --workers 4 --processes \
+            --requests 8000 --warmup 1000 --rounds 4 --compare-native "$RUNNER_TEMP/baseline.kexe" > performance.jsonl
+          python3 tools/check_benchmark.py performance.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        with:
+          name: postgres-performance
+          path: performance.jsonl
       - name: Weekly PostgreSQL soak
         if: github.event_name == 'schedule'
         run: python3 tools/test_soak.py linuxX64 --storage postgres --hours 1 --pause 0.02 > soak.json

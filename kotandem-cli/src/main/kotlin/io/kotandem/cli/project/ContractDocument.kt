@@ -20,6 +20,7 @@ private val qualifiedNamePattern = Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-
 private val rpcRoutePattern = Regex("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*")
 private val httpSegmentPattern = Regex("[A-Za-z0-9._~-]+")
 private val httpPlaceholderSegmentPattern = Regex("\\{([A-Za-z][A-Za-z0-9_]*)}")
+private val businessErrorCodePattern = Regex("[a-z][a-z0-9_]{0,63}")
 private val httpMethodNames = setOf("GET", "POST", "PUT", "PATCH", "DELETE")
 
 private val builtinTypeArities = mapOf(
@@ -148,6 +149,16 @@ internal fun validateContractDocument(document: ContractDocument) {
                 checkTypeReferences(parameter.type, "$parameterContext.type", declared, origin)
             }
             checkTypeReferences(method.returns, "$context.returns", declared, origin)
+            val seenErrors = mutableSetOf<String>()
+            for ((errorIndex, code) in method.errorCodes.withIndex()) {
+                val errorContext = "$context.errorCodes[$errorIndex]"
+                if (!businessErrorCodePattern.matches(code)) {
+                    contractError(origin, errorContext, "business error code must match [a-z][a-z0-9_]{0,63}")
+                }
+                if (!seenErrors.add(code)) {
+                    contractError(origin, errorContext, "duplicate business error code")
+                }
+            }
             validateHttpMetadata(method, context, origin)
             val verb = method.httpMethod?.uppercase() ?: "POST"
             val path = method.httpPath ?: "/rpc/${method.route}"

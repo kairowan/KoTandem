@@ -5,12 +5,17 @@ import io.kotandem.contract.error.RpcFailure
 import io.kotandem.config.source.ServerSettings
 import io.kotandem.core.context.Deadline
 import io.kotandem.core.context.Principal
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -26,6 +31,8 @@ data class ServerLimits(
     val queueTimeout: Duration = 500.milliseconds,
     val requestConcurrency: Map<String, Int> = emptyMap(),
     val maxBatchItems: Int = 32,
+    /** 可选的准入后执行上下文，认证和业务共享调度器。默认沿用调用方调度器。 */
+    val requestDispatcher: CoroutineDispatcher? = null,
 ) {
     init {
         require(maxRequests > 0 && maxPendingRequests >= 0)
@@ -82,7 +89,7 @@ internal class RequestAdmission(private val limits: ServerLimits) {
                 queueSlots.release()
                 pendingSlot = false
             }
-            if (limit == null) return block()
+            if (limit == null) return dispatch(deadline, block)
             if (!limit.tryAcquire()) {
                 val remaining = minOf(limits.queueTimeout, deadline.remaining)
                 if (remaining <= Duration.ZERO) {
@@ -93,11 +100,25 @@ internal class RequestAdmission(private val limits: ServerLimits) {
                 }
             }
             routeSlot = true
-            return block()
+            return dispatch(deadline, block)
         } finally {
             if (routeSlot) limit?.release()
             if (activeSlot) active.release()
             if (pendingSlot) pending?.release()
+        }
+    }
+
+    private suspend fun <T> dispatch(deadline: Deadline, block: suspend () -> T): T {
+        val dispatcher = limits.requestDispatcher ?: return block()
+        val current = currentCoroutineContext()
+        if (current[ContinuationInterceptor] === dispatcher) {
+            current.ensureActive()
+            if (deadline.expired) throw RpcFailure(RpcError.DEADLINE_EXCEEDED)
+            return block()
+        }
+        return withContext(dispatcher) {
+            if (deadline.expired) throw RpcFailure(RpcError.DEADLINE_EXCEEDED)
+            block()
         }
     }
 

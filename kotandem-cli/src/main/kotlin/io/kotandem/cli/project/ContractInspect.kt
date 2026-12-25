@@ -37,6 +37,7 @@ internal data class ContractMethod(
     val apiVersion: String? = null,
     val deprecatedSince: String? = null,
     val deprecatedReplacement: String? = null,
+    val errorCodes: List<String> = emptyList(),
 )
 
 /** 一个源级 RPC 接口及其按路由排列的方法。 */
@@ -300,6 +301,9 @@ private fun renderInspect(origin: String, manifest: ContractManifest, selection:
             appendLine("    policy: $policy")
             appendLine("    roles: ${method.roles.joinToString(", ").ifEmpty { "(none)" }}")
             appendLine("    permissions: ${method.permissions.joinToString(", ").ifEmpty { "(none)" }}")
+            if (method.errorCodes.isNotEmpty()) {
+                appendLine("    errorCodes: ${method.errorCodes.joinToString(", ")}")
+            }
             if (method.parameters.isEmpty()) {
                 appendLine("    parameters: (none)")
             } else {
@@ -382,6 +386,7 @@ private fun JsonObject.toContractMethod(context: String): ContractMethod = Contr
     apiVersion = optionalString("apiVersion", context),
     deprecatedSince = optionalString("deprecatedSince", context),
     deprecatedReplacement = optionalString("deprecatedReplacement", context),
+    errorCodes = optionalStringList("errorCodes", context),
 )
 
 private fun JsonObject.toContractType(context: String): ContractType {
@@ -490,6 +495,12 @@ private fun JsonObject.requiredArray(key: String, context: String): JsonArray {
 private fun JsonObject.stringList(key: String, context: String): List<String> =
     requiredArray(key, context).mapIndexed { index, item -> stringAt(item, "$context.$key[$index]") }
 
+private fun JsonObject.optionalStringList(key: String, context: String): List<String> {
+    val element = this[key] ?: return emptyList()
+    val items = element as? JsonArray ?: malformed("$context.$key", "expected an array")
+    return items.mapIndexed { index, item -> stringAt(item, "$context.$key[$index]") }
+}
+
 private fun JsonObject.optionalStringGroups(key: String, context: String): List<List<String>> {
     val element = this[key] ?: return emptyList()
     val groups = element as? JsonArray ?: malformed("$context.$key", "expected an array")
@@ -546,6 +557,7 @@ private fun ContractMethod.toJson(): JsonObject = buildJsonObject {
     put("permissions", buildJsonArray { permissions.forEach { add(JsonPrimitive(it)) } })
     put("parameters", buildJsonArray { parameters.forEach { add(it.toJson()) } })
     put("returns", returns.toJson())
+    if (errorCodes.isNotEmpty()) put("errorCodes", buildJsonArray { errorCodes.forEach { add(JsonPrimitive(it)) } })
 }
 
 private fun ContractApi.toJson(): JsonObject = buildJsonObject {

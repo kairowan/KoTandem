@@ -199,6 +199,50 @@ class PostgresTest {
     }
 
     @Test
+    fun primaryKeyReuseRebindsValuesChangesProjectionAndResetsDirtySessions(): Unit = runBlocking {
+        val id = Column<String>("id", SqlParameter::text)
+        val name = Column<String>("username", SqlParameter::text)
+        val ids = SqlTable("kotandem.users", id, listOf(id), emptySet()) { text("id") }
+        val users = SqlTable("kotandem.users", id, listOf(id, name), emptySet()) { text("username") }
+        for (async in listOf(true, false)) {
+            val db = postgres(info, capacity = 1, nonBlocking = async, reusePrimaryKeyReads = true)
+            val control = postgres(info, capacity = 1)
+            try {
+                assertEquals("10001", ids.findById(db, "10001"))
+                assertEquals(null, ids.findById(db, "10001' OR TRUE --"))
+                assertEquals("10001", ids.findById(db, "10001"))
+                val username = checkNotNull(users.findById(db, "10001"))
+                assertEquals(null, users.findById(db, "missing"))
+                assertEquals(username, users.findById(db, "10001"))
+                // 切换投影时解析失败，不能让后续读取沿用已失效的匿名语句。
+                val missing = Column<String>("no_such_column", SqlParameter::text)
+                val invalid = SqlTable("kotandem.users", id, listOf(id, missing), emptySet()) { text("no_such_column") }
+                assertFailsWith<IllegalStateException> { invalid.findById(db, "10001") }
+                assertEquals(username, users.findById(db, "10001"))
+                assertEquals("10001", ids.findById(db, "10001"))
+                val pid = db.transaction {
+                    query("SET application_name = 'dirty_session'")
+                    query("SELECT pg_backend_pid()").single().single()
+                }
+                assertEquals("10001", ids.findById(db, "10001"))
+                db.transaction {
+                    val row = query("SELECT pg_backend_pid(), current_setting('application_name')").single()
+                    assertEquals(pid, row[0])
+                    assertNotEquals("dirty_session", row[1])
+                }
+                assertEquals("10001", ids.findById(db, "10001"))
+                control.transaction {
+                    assertEquals("t", query("SELECT pg_terminate_backend($1::int, 3000)", pid).single().single())
+                }
+                assertEquals("10001", ids.findById(db, "10001"))
+            } finally {
+                control.close()
+                db.close()
+            }
+        }
+    }
+
+    @Test
     fun reusesCleanSessionsAndBindsNullableText(): Unit = runBlocking {
         val db = postgres(info, capacity = 1)
         try {

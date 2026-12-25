@@ -10,7 +10,7 @@ import io.kotandem.data.schema.MigrationStatus
 import io.kotandem.data.transaction.Database
 
 /** 按脱敏配置打开 PostgreSQL 连接池，未提供连接设置时返回 null。 */
-internal fun openConfiguredDatabase(configuration: Configuration): Database? {
+internal actual fun openConfiguredDatabase(configuration: Configuration): Database? {
     val settings = PostgresSettings(configuration)
     val connection = settings.connection ?: return null
     return postgres(

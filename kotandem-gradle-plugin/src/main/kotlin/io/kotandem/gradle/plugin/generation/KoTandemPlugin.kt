@@ -1,5 +1,6 @@
 package io.kotandem.gradle.plugin.generation
 
+import java.util.Properties
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.Task
@@ -7,7 +8,6 @@ import org.gradle.api.artifacts.Configuration
 import org.gradle.api.attributes.Usage
 import org.gradle.api.file.Directory
 import org.gradle.api.provider.Provider
-import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskProvider
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
@@ -15,11 +15,28 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 /** 在构建期隔离生成器类路径，应用运行时无需加载 Gradle 或编译器。 */
 class KoTandemPlugin : Plugin<Project> {
     override fun apply(project: Project) {
+        val metadata = loadPluginMetadata()
+        val autoCodegen = project.providers.gradleProperty("kotandem.autoCodegen").orNull != "false"
         val tools = project.configurations.create("kotandemGenerator") {
             it.isCanBeConsumed = false
             it.attributes.attribute(Usage.USAGE_ATTRIBUTE, project.objects.named(Usage::class.java, Usage.JAVA_RUNTIME))
+            if (autoCodegen && metadata != null && !metadata.second.endsWith("-SNAPSHOT")) {
+                it.defaultDependencies { deps ->
+                    deps.add(project.dependencies.create("${metadata.first}:kotandem-codegen:${metadata.second}"))
+                }
+            }
         }
         project.extensions.add("kotandem", KoTandemExtension(project, tools))
+    }
+
+    private fun loadPluginMetadata(): Pair<String, String>? {
+        val stream = KoTandemPlugin::class.java.classLoader.getResourceAsStream("META-INF/kotandem-plugin.properties")
+            ?: return null
+        val properties = Properties().apply { stream.use(::load) }
+        val group = properties.getProperty("group")?.trim().orEmpty()
+        val version = properties.getProperty("version")?.trim().orEmpty()
+        if (group.isEmpty() || version.isEmpty()) return null
+        return group to version
     }
 }
 
@@ -34,6 +51,70 @@ class KoTandemExtension internal constructor(private val root: Project, private 
 
     /** 返回指定契约已登记的接口全名和匿名路由，供构建期协议检查使用。 */
     fun registeredApis(contract: Project): Map<String, Set<String>> = registrations[contract].orEmpty().toMap()
+
+    /**
+     * 按目录约定自动发现契约接口、契约基线、仓储、迁移、命名 SQL、声明式服务与映射器，
+     * 省去每次新增接口或仓储时手工编辑根构建脚本的步骤；仍支持可选 [Assembly] 装配块。
+     */
+    fun application(
+        packageName: String,
+        contract: Project,
+        client: Project,
+        server: Project? = null,
+        configure: KoTandemApplicationConfig.() -> Unit = {},
+    ) {
+        require(packageName.matches(Regex("[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)+"))) {
+            "Invalid application package: $packageName"
+        }
+        val config = KoTandemApplicationConfig(packageName, client.name, server?.name).apply(configure)
+        val contractSources = contract.file("src/commonMain/kotlin")
+        for (api in discoverContractApis(contractSources, config.apiPackage)) {
+            rpc(
+                api = api,
+                contract = contract,
+                client = client,
+                server = server,
+                proxyPackage = config.proxyPackage,
+                bindingPackage = config.bindingPackage,
+            )
+        }
+        val baseline = config.compatibilityBaseline
+        if (baseline != null && contract.file(baseline).isFile) {
+            compatibility(contract, baseline)
+        }
+        if (server != null) {
+            val serverPackage = "$packageName.${server.name}"
+            val serverKotlin = server.file("src/commonMain/kotlin")
+            if (config.discoverRepositories) {
+                val persistence = "$serverPackage.persistence"
+                if (directoryHasKotlinAnnotation(serverKotlin.resolve(persistence.replace('.', '/')), listOf("@Entity", "@Repository"))) {
+                    repositories(server, persistence)
+                }
+            }
+            if (config.discoverMigrations && directoryHasSqlFiles(server.file("sql"))) {
+                migrations(server, "$serverPackage.migration")
+            }
+            if (config.discoverSql && directoryHasSqlFiles(server.file("src/commonMain/sql"))) {
+                sql(server, "$serverPackage.query")
+            }
+            if (config.discoverDeclaratives) {
+                val service = "$serverPackage.service"
+                val serviceDir = serverKotlin.resolve(service.replace('.', '/'))
+                val declarativeMarks = listOf("@Cacheable", "@CacheEvict", "@RateLimit", "@Audit", "@Scheduled")
+                if (directoryHasKotlinAnnotation(serviceDir, declarativeMarks)) {
+                    declaratives(server, service)
+                } else if (directoryHasKotlinAnnotation(serviceDir, listOf("@Transactional"))) {
+                    transactions(server, service)
+                }
+            }
+            if (config.discoverMappers && directoryHasKotlinAnnotation(serverKotlin, listOf("@Mapper"))) {
+                mappers(server, "$serverPackage.mapping")
+            }
+            config.assemblyBlock?.let { block ->
+                assembly(server, "$serverPackage.bootstrap", sourceSet = config.assemblySourceSet, configure = block)
+            }
+        }
+    }
 
     /** 从显式契约生成请求、代理和绑定。仅客户端目标可以省略服务端。 */
     fun rpc(
@@ -61,15 +142,11 @@ class KoTandemExtension internal constructor(private val root: Project, private 
         require(server == null || generatedNames.add(server to "$bindingPackage.bind$simple")) {
             "Duplicate server binding for $api, choose a distinct bindingPackage"
         }
-        val task = root.tasks.register("generateRpc.$api", JavaExec::class.java) {
-            it.group = "kotandem"
-            it.classpath = tools
-            it.mainClass.set("io.kotandem.codegen.generator.MainKt")
+        val task = registerCodegenTask("generateRpc.$api") {
             it.inputs.dir(contractSources).withPathSensitivity(PathSensitivity.RELATIVE)
             it.inputs.file(source).withPathSensitivity(PathSensitivity.RELATIVE)
             it.outputs.dir(output)
-            it.outputs.cacheIf { true }
-            it.args(arguments)
+            it.arguments.set(arguments)
         }
         // 保留原有短命令，跨包同名时聚合所有同名接口。消费模块只依赖各自的生成任务。
         aliases.getOrPut(simple) {
@@ -80,7 +157,7 @@ class KoTandemExtension internal constructor(private val root: Project, private 
         if (server != null) attach(server, "commonMain", output.map { it.dir("server") }, task)
     }
 
-    /** 生成源码级契约清单并检查其相对基线的兼容性；不编译或加载业务类。 */
+    /** 生成源码级契约清单并检查其相对基线的兼容性；同时注册一键同步基线任务。 */
     fun compatibility(contract: Project, baseline: String = "contract.json") {
         require(compatibilityContracts.add(contract)) {
             "Contract compatibility is already registered for ${contract.path}"
@@ -94,36 +171,37 @@ class KoTandemExtension internal constructor(private val root: Project, private 
         val apiNames: Provider<List<String>> = root.provider {
             registrations[contract].orEmpty().keys.sorted()
         }
-        val generate = root.tasks.register("generate${suffix}Manifest", JavaExec::class.java) {
-            it.group = "kotandem"
+        val manifestArguments = ContractManifestArguments(
+            sources = root.relativePath(sources),
+            output = root.relativePath(manifest.get().asFile),
+            apis = apiNames,
+        )
+        val generate = registerCodegenTask("generate${suffix}Manifest") {
             it.description = "Generate the source-level contract manifest for ${contract.path}"
-            it.classpath = tools
-            it.mainClass.set("io.kotandem.codegen.generator.MainKt")
             it.inputs.files(contract.fileTree(sources) { tree -> tree.include("**/*.kt") })
                 .withPathSensitivity(PathSensitivity.RELATIVE)
             it.inputs.property("apis", apiNames)
             it.outputs.file(manifest)
-            it.outputs.cacheIf { true }
-            it.argumentProviders.add(
-                ContractManifestArguments(
-                    sources = root.relativePath(sources),
-                    output = root.relativePath(manifest.get().asFile),
-                    apis = apiNames,
+            it.arguments.set(root.provider { manifestArguments.asArguments().toList() })
+        }
+        val check = registerCodegenTask("check${suffix}Compatibility", group = "verification") {
+            it.description = "Check the source-level contract manifest for ${contract.path}"
+            it.dependsOn(generate)
+            it.inputs.files(baselineFile, manifest).withPathSensitivity(PathSensitivity.RELATIVE)
+            it.arguments.set(
+                listOf(
+                    "--contract-check",
+                    root.relativePath(baselineFile),
+                    root.relativePath(manifest.get().asFile),
                 ),
             )
         }
-        val check = root.tasks.register("check${suffix}Compatibility", JavaExec::class.java) {
-            it.group = "verification"
-            it.description = "Check the source-level contract manifest for ${contract.path}"
-            it.classpath = tools
-            it.mainClass.set("io.kotandem.codegen.generator.MainKt")
+        root.tasks.register("sync${suffix}Baseline", SyncContractBaselineTask::class.java) {
+            it.group = "kotandem"
+            it.description = "Update the contract compatibility baseline from the generated manifest for ${contract.path}"
             it.dependsOn(generate)
-            it.inputs.files(baselineFile, manifest).withPathSensitivity(PathSensitivity.RELATIVE)
-            it.args(
-                "--contract-check",
-                root.relativePath(baselineFile),
-                root.relativePath(manifest.get().asFile),
-            )
+            it.manifest.set(manifest)
+            it.baseline.set(baselineFile)
         }
         contract.tasks.matching { it.name == "jvmTest" }.configureEach { it.dependsOn(check) }
     }
@@ -140,13 +218,9 @@ class KoTandemExtension internal constructor(private val root: Project, private 
         val destination = root.relativePath(output.get())
         // 生成器配置和执行任务必须属于同一工程，避免并行保存配置缓存时跨工程解析类路径。
         val suffix = target.path.split(':', '-').joinToString("") { it.replaceFirstChar(Char::uppercase) }
-        val task = root.tasks.register("generate${suffix}Assembly", JavaExec::class.java) {
-            it.group = "kotandem"
-            it.classpath = tools
-            it.mainClass.set("io.kotandem.codegen.generator.MainKt")
+        val task = registerCodegenTask("generate${suffix}Assembly") {
             it.outputs.dir(output)
-            it.outputs.cacheIf { true }
-            it.args(listOf("--assembly", packageName, destination) + arguments)
+            it.arguments.set(listOf("--assembly", packageName, destination) + arguments)
         }
         attach(target, sourceSet, output, task)
     }
@@ -202,15 +276,11 @@ class KoTandemExtension internal constructor(private val root: Project, private 
         val arguments = listOf("--mappers", packageName, root.relativePath(output.get())) +
             sources.map { root.relativePath(it) }
         val suffix = target.path.split(':', '-').joinToString("") { it.replaceFirstChar(Char::uppercase) }
-        val task = root.tasks.register("generate${suffix}Mappers", JavaExec::class.java) {
-            it.group = "kotandem"
-            it.classpath = tools
-            it.mainClass.set("io.kotandem.codegen.generator.MainKt")
+        val task = registerCodegenTask("generate${suffix}Mappers") {
             it.inputs.files(sources.map { source -> target.fileTree(source) { tree -> tree.include("**/*.kt") } })
                 .withPathSensitivity(PathSensitivity.RELATIVE)
             it.outputs.dir(output)
-            it.outputs.cacheIf { true }
-            it.args(arguments)
+            it.arguments.set(arguments)
         }
         attach(target, "commonMain", output, task)
     }
@@ -220,19 +290,31 @@ class KoTandemExtension internal constructor(private val root: Project, private 
         val output = target.layout.buildDirectory.dir("generated/kotandem/$kind$variant")
         val arguments = listOf("--$kind", packageName, root.relativePath(source), root.relativePath(output.get()))
         val suffix = target.path.split(':', '-').joinToString("") { it.replaceFirstChar(Char::uppercase) }
-        val task = root.tasks.register("generate$suffix${kind.replaceFirstChar(Char::uppercase)}$variant", JavaExec::class.java) {
-            it.group = "kotandem"
-            it.classpath = tools
-            it.mainClass.set("io.kotandem.codegen.generator.MainKt")
+        val task = registerCodegenTask("generate$suffix${kind.replaceFirstChar(Char::uppercase)}$variant") {
             it.inputs.dir(source).withPathSensitivity(PathSensitivity.RELATIVE)
             it.outputs.dir(output)
-            it.outputs.cacheIf { true }
-            it.args(arguments)
+            it.arguments.set(arguments)
         }
         attach(target, "commonMain", output, task)
     }
 
-    private fun attach(consumer: Project, name: String, path: Provider<Directory>, task: TaskProvider<JavaExec>) {
+    private fun registerCodegenTask(
+        name: String,
+        group: String = "kotandem",
+        configure: (KoTandemCodegenTask) -> Unit,
+    ): TaskProvider<KoTandemCodegenTask> = root.tasks.register(name, KoTandemCodegenTask::class.java) {
+        it.group = group
+        it.generatorClasspath.from(tools)
+        it.workingDirectory.set(root.layout.projectDirectory)
+        configure(it)
+    }
+
+    private fun attach(
+        consumer: Project,
+        name: String,
+        path: Provider<Directory>,
+        task: TaskProvider<KoTandemCodegenTask>,
+    ) {
         val sources = consumer.files(path).builtBy(task)
         consumer.pluginManager.withPlugin("org.jetbrains.kotlin.multiplatform") {
             val kotlin = consumer.extensions.getByType(KotlinMultiplatformExtension::class.java)

@@ -9,6 +9,7 @@ import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtParameter
+import org.jetbrains.kotlin.psi.KtTypeAlias
 
 /** 将构造参数、数据库列和写入权限绑定在同一份描述中。 */
 private class Property(
@@ -21,7 +22,12 @@ private class Property(
 )
 
 /** 提供经过检查的投影与主键，供表映射和方法生成共用。 */
-private class Model(val name: String, val table: String, val fields: List<Property>) {
+private class Model(
+    val name: String,
+    val table: String,
+    val fields: List<Property>,
+    val importPath: String? = null,
+) {
     val id = requireNotNull(fields.singleOrNull { it.key }) { "$name: expected exactly one @Id" }
     val mapping = "${name}Table"
     val version = fields.singleOrNull { it.managed == "version" }
@@ -43,20 +49,45 @@ private const val ANNOTATION_PACKAGE = "io.kotandem.data.annotation"
 
 internal fun generateRepositories(args: List<String>) {
     val (pkg, directory, output) = args
-    val sources = requireNotNull(File(directory).listFiles()).filter { it.isFile && it.extension == "kt" }
+    val dirFile = File(directory)
+    val sources = requireNotNull(dirFile.listFiles()).filter { it.isFile && it.extension == "kt" }
         .associate { it.name to it.readText() }
-    val result = renderRepositories(pkg, sources)
+    val sourceRoot = deriveKotlinSourceRoot(dirFile, pkg)
+    val externalSources = discoverImportedEntitySources(sources, sourceRoot)
+    val result = renderRepositories(pkg, sources, externalSources)
     val file = File(output, "GeneratedRepositories.kt")
     file.parentFile.mkdirs()
     if (!file.exists() || file.readText() != result) file.writeText(result)
 }
 
-// ponytail: 限定同包、显式导入和基础标量。继承、类型别名与跨包实体需要符号解析后再支持。
-internal fun renderRepositories(pkg: String, sources: Map<String, String>): String = withKotlinParser { parser ->
+/** 支持同包与显式导入的跨包实体，以及基础标量顶层类型别名展开。 */
+internal fun renderRepositories(
+    pkg: String,
+    sources: Map<String, String>,
+    externalSources: Map<String, String> = emptyMap(),
+): String = withKotlinParser { parser ->
     require(pkg.matches(packagePattern)) { "Invalid persistence package" }
     val entities = mutableMapOf<String, Model>()
     val interfaces = mutableListOf<Triple<KtClass, String, Map<String, String>>>()
     val names = mutableSetOf<String>()
+    val scalarAliases = collectScalarAliases(sources.values + externalSources.values, parser)
+    for ((fqcn, source) in externalSources.toSortedMap()) {
+        val file = parser.createFile("${fqcn.substringAfterLast('.')}.kt", source.replace("\r\n", "\n"))
+        val error = PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java)
+        require(error == null) { "$fqcn: ${error?.errorDescription}" }
+        val filePkg = file.packageFqName.asString()
+        val imports = file.explicitImports(fqcn)
+        for (type in file.declarations.filterIsInstance<KtClass>()) {
+            val tags = type.tags(imports)
+            val entity = tags["Entity"] ?: continue
+            val name = type.nameIdentifier?.text.orEmpty()
+            if ("$filePkg.$name" != fqcn) continue
+            require(modelName.matches(name) && names.add(name) && type.typeParameters.isEmpty() &&
+                !type.hasModifier(KtTokens.PRIVATE_KEYWORD) && type.superTypeListEntries.isEmpty() &&
+                tags["Repository"] == null) { "$fqcn: invalid or duplicate persistence type $name" }
+            entities[name] = parseEntityModel(type, entity, imports, scalarAliases, importPath = fqcn)
+        }
+    }
     for ((filename, source) in sources.toSortedMap()) {
         val file = parser.createFile(filename, source.replace("\r\n", "\n"))
         val error = PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java)
@@ -73,18 +104,7 @@ internal fun renderRepositories(pkg: String, sources: Map<String, String>): Stri
                 !type.hasModifier(KtTokens.PRIVATE_KEYWORD) && type.superTypeListEntries.isEmpty() &&
                 (entity == null || repository == null)) { "$filename: invalid or duplicate persistence type $name" }
             if (entity != null) {
-                require(!type.isInterface() && !type.isEnum() && !type.isAnnotation() && !type.isSealed() &&
-                    !type.hasModifier(KtTokens.ABSTRACT_KEYWORD) &&
-                    type.primaryConstructor?.hasModifier(KtTokens.PRIVATE_KEYWORD) != true &&
-                    type.primaryConstructor?.hasModifier(KtTokens.PROTECTED_KEYWORD) != true) {
-                    "$name: expected a concrete class with an accessible constructor"
-                }
-                val args = entity.arguments("table", "schema")
-                val table = args.getValue("table").literal()
-                val schema = args.getValue("schema").literal()
-                val fields = type.primaryConstructorParameters.map { it.property(imports) }
-                require(fields.map { it.column }.distinct().size == fields.size) { "$name: duplicate column" }
-                entities[name] = Model(name, "$schema.$table", fields)
+                entities[name] = parseEntityModel(type, entity, imports, scalarAliases)
             } else {
                 require(type.isInterface() && type.declarations.isNotEmpty() && !type.isSealed()) { "$name: expected repository interface" }
                 val ref = requireNotNull(repository).arguments("entity").getValue("entity")
@@ -102,6 +122,9 @@ internal fun renderRepositories(pkg: String, sources: Map<String, String>): Stri
         appendLine("// Generated by KoTandem repositories.")
         appendLine("package $pkg")
         appendLine()
+        for (externalImport in entities.values.mapNotNull { it.importPath }.distinct().sorted()) {
+            appendLine("import $externalImport")
+        }
         appendLine("import io.kotandem.data.repository.Column")
         if (entities.values.any { model -> model.fields.any { it.managed != null } }) {
             appendLine("import io.kotandem.data.repository.ManagedColumns")
@@ -153,7 +176,7 @@ internal fun renderRepositories(pkg: String, sources: Map<String, String>): Stri
                 if (sourceAware && source == null) {
                     throw IllegalArgumentException("${api.name}.${method.name}: expected @DataSource on the repository or every method")
                 }
-                renderOperation(method, model, source)
+                renderOperation(method, model, source, scalarAliases)
             }
             appendLine("}")
         }
@@ -193,9 +216,12 @@ private fun dataSourceLiteral(annotation: KtAnnotationEntry?): String? {
     return value
 }
 
-private fun KtParameter.property(imports: Map<String, String>): Property {
+private fun KtParameter.property(
+    imports: Map<String, String>,
+    scalarAliases: Map<String, String> = emptyMap(),
+): Property {
     val name = nameIdentifier?.text.orEmpty()
-    val type = typeReference?.text.orEmpty()
+    val type = expandScalarAlias(typeReference?.text.orEmpty(), scalarAliases)
     require(propertyName.matches(name) && name != "mapping" && hasValOrVar() && !isMutable && scalar.matches(type)) {
         "$name: expected immutable scalar constructor property"
     }
@@ -238,7 +264,101 @@ private fun StringBuilder.renderTable(model: Model) {
     appendLine("}")
 }
 
-private fun StringBuilder.renderOperation(fn: KtNamedFunction, model: Model, dataSource: String? = null) {
+private fun parseEntityModel(
+    type: KtClass,
+    entity: KtAnnotationEntry,
+    imports: Map<String, String>,
+    scalarAliases: Map<String, String>,
+    importPath: String? = null,
+): Model {
+    val name = type.nameIdentifier?.text.orEmpty()
+    require(!type.isInterface() && !type.isEnum() && !type.isAnnotation() && !type.isSealed() &&
+        !type.hasModifier(KtTokens.ABSTRACT_KEYWORD) &&
+        type.primaryConstructor?.hasModifier(KtTokens.PRIVATE_KEYWORD) != true &&
+        type.primaryConstructor?.hasModifier(KtTokens.PROTECTED_KEYWORD) != true) {
+        "$name: expected a concrete class with an accessible constructor"
+    }
+    val args = entity.arguments("table", "schema")
+    val table = args.getValue("table").literal()
+    val schema = args.getValue("schema").literal()
+    val fields = type.primaryConstructorParameters.map { it.property(imports, scalarAliases) }
+    require(fields.map { it.column }.distinct().size == fields.size) { "$name: duplicate column" }
+    return Model(name, "$schema.$table", fields, importPath)
+}
+
+private fun deriveKotlinSourceRoot(packageDir: File, pkg: String): File? {
+    val normalized = packageDir.normalize().path.replace('\\', '/')
+    val suffix = "/" + pkg.replace('.', '/')
+    return if (normalized.endsWith(suffix)) File(normalized.removeSuffix(suffix)) else null
+}
+
+private fun discoverImportedEntitySources(sources: Map<String, String>, sourceRoot: File?): Map<String, String> {
+    if (sourceRoot == null || !sourceRoot.isDirectory) return emptyMap()
+    val importPattern = Regex("(?m)^\\s*import\\s+([a-z][a-z0-9]*(?:\\.[a-z][a-z0-9]*)+\\.[A-Z][A-Za-z0-9]*)\\s*$")
+    val repoEntityPattern = Regex("@Repository\\s*\\(\\s*([A-Z][A-Za-z0-9]*)::class\\s*\\)")
+    val result = linkedMapOf<String, String>()
+    for (source in sources.values) {
+        val imports = importPattern.findAll(source).associate { m ->
+            val fqcn = m.groupValues[1]
+            fqcn.substringAfterLast('.') to fqcn
+        }
+        for (match in repoEntityPattern.findAll(source)) {
+            val shortName = match.groupValues[1]
+            val fqcn = imports[shortName] ?: continue
+            if (fqcn in result) continue
+            val candidate = File(sourceRoot, "${fqcn.replace('.', '/')}.kt")
+            if (candidate.isFile) result[fqcn] = candidate.readText()
+        }
+    }
+    return result
+}
+
+private fun collectScalarAliases(
+    sources: Iterable<String>,
+    parser: org.jetbrains.kotlin.psi.KtPsiFactory,
+): Map<String, String> {
+    val raw = linkedMapOf<String, String>()
+    for ((index, source) in sources.withIndex()) {
+        val file = parser.createFile("Alias$index.kt", source.replace("\r\n", "\n"))
+        for (alias in file.declarations.filterIsInstance<KtTypeAlias>()) {
+            val name = alias.name ?: continue
+            if (alias.typeParameters.isNotEmpty()) continue
+            val target = alias.getTypeReference()?.text?.trim() ?: continue
+            raw.putIfAbsent(name, target)
+        }
+    }
+    if (raw.isEmpty()) return emptyMap()
+    val resolved = linkedMapOf<String, String>()
+    for (name in raw.keys) {
+        var current = name
+        var nullable = false
+        val seen = mutableSetOf<String>()
+        while (seen.add(current)) {
+            val target = raw[current] ?: break
+            val stripped = target.removeSuffix("?")
+            if (target.endsWith("?")) nullable = true
+            current = stripped
+        }
+        val candidate = if (nullable) "$current?" else current
+        if (scalar.matches(candidate)) resolved[name] = candidate
+    }
+    return resolved
+}
+
+private fun expandScalarAlias(rawType: String, aliases: Map<String, String>): String {
+    val trimmed = rawType.trim()
+    val outerNullable = trimmed.endsWith("?")
+    val base = trimmed.removeSuffix("?")
+    val expanded = aliases[base] ?: return trimmed
+    return if (outerNullable && !expanded.endsWith("?")) "$expanded?" else expanded
+}
+
+private fun StringBuilder.renderOperation(
+    fn: KtNamedFunction,
+    model: Model,
+    dataSource: String? = null,
+    scalarAliases: Map<String, String> = emptyMap(),
+) {
     val name = fn.nameIdentifier?.text.orEmpty()
     require(fn.hasModifier(KtTokens.SUSPEND_KEYWORD) && !fn.hasBody() && fn.receiverTypeReference == null &&
         fn.typeParameters.isEmpty() && fn.contextParameters.isEmpty() && propertyName.matches(name)) {
@@ -247,7 +367,7 @@ private fun StringBuilder.renderOperation(fn: KtNamedFunction, model: Model, dat
     val params = fn.valueParameters.map {
         val param = it.nameIdentifier?.text.orEmpty()
         require(propertyName.matches(param) && !it.isVarArg && !it.hasDefaultValue()) { "$name: invalid parameter" }
-        param to it.typeReference?.text.orEmpty()
+        param to expandScalarAlias(it.typeReference?.text.orEmpty(), scalarAliases)
     }
     require(params.distinctBy { it.first }.size == params.size) { "$name: duplicate parameter" }
     val id = model.id.name to model.id.type

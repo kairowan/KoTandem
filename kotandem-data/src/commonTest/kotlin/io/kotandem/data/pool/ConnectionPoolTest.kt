@@ -1,13 +1,19 @@
 package io.kotandem.data.pool
 
+import io.kotandem.core.logging.DatabaseOutcome
+import io.kotandem.core.logging.EventSink
+import io.kotandem.core.logging.PoolChange
+import io.kotandem.core.logging.PoolWait
 import io.kotandem.data.repository.Column
 import io.kotandem.data.repository.SqlTable
 import io.kotandem.data.error.ConnectionAcquireTimeout
 import io.kotandem.data.statement.SqlParameter
 import io.kotandem.data.statement.SqlResult
+import io.kotandem.data.statement.SqlTelemetry
 import io.kotandem.data.transaction.SqlConnection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -117,6 +123,29 @@ class ConnectionPoolTest {
             pool.close()
         }
         assertEquals(listOf("open", "begin", "fetch", "commit", "begin", "fetch", "rollback", "close"), events)
+    }
+
+    @Test
+    fun cancelledCallerDoesNotAcquireAnAvailableSlot() = runTest {
+        val waits = mutableListOf<DatabaseOutcome>()
+        var releases = 0
+        val telemetry = SqlTelemetry(EventSink {
+            if (it is PoolWait) waits.add(it.outcome)
+            if (it == PoolChange.RELEASED) releases++
+        })
+        val pool = ConnectionPool(1, StandardTestDispatcher(testScheduler), telemetry = telemetry) { open() }
+        try {
+            launch {
+                cancel()
+                pool.transaction { error("Cancelled caller reached transaction") }
+            }.join()
+            assertEquals(emptyList(), events)
+            pool.transaction { Unit }
+            assertEquals(listOf(DatabaseOutcome.CANCELLED, DatabaseOutcome.SUCCESS), waits)
+            assertEquals(1, releases)
+        } finally {
+            pool.close()
+        }
     }
 
     @Test

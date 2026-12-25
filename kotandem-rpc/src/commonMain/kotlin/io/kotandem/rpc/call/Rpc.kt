@@ -43,7 +43,7 @@ internal class Route(
     val input: SerialDescriptor,
     val interceptors: List<RpcInterceptor> = emptyList(),
     val rateLimits: List<RequestRateLimit> = emptyList(),
-    val handle: suspend (Principal?, String) -> String,
+    val handle: suspend (Principal?, RpcPayload, Boolean) -> RpcPayload,
 )
 
 /** 单个作用域的固定窗口限流器；计数按进程和路由共享，窗口到点后重置。 */
@@ -208,15 +208,17 @@ class Bindings internal constructor() {
             method.input.descriptor,
             groupInterceptors.toList(),
             groupRateLimits.toList(),
-        ) { principal, body ->
+        ) { principal, body, asElement ->
             val request = try {
-                requestJson.decodeFromString(method.input, body)
+                body.decode(method.input)
             } catch (_: SerializationException) {
                 throw RpcFailure(RpcError.INVALID_REQUEST)
             }
             validate(policy, request)
             authorize(policy, principal)
-            responseJson.encodeToString(method.output, handler(principal, request))
+            val result = handler(principal, request)
+            if (asElement) RpcPayload(responseJson.encodeToJsonElement(method.output, result))
+            else RpcPayload(responseJson.encodeToString(method.output, result))
         }
     }
 
@@ -353,10 +355,19 @@ class RpcRouter(configure: Bindings.() -> Unit) {
     }
 
     /** 分派单次调用，找不到稳定标识时返回公开的 NOT_FOUND 错误。 */
-    suspend fun dispatch(name: String, principal: Principal?, body: String): String {
+    suspend fun dispatch(name: String, principal: Principal?, body: String): String =
+        dispatchPayload(name, principal, RpcPayload(body)).text()
+
+    /** 由传输层按响应编码器选择输出表示，文本拦截器和重放存储沿用原始 JSON。 */
+    suspend fun dispatchPayload(
+        name: String,
+        principal: Principal?,
+        body: RpcPayload,
+        asElement: Boolean = false,
+    ): RpcPayload {
         requireCallable(name, principal)
         val handler = handlers[name] ?: throw RpcFailure(RpcError.NOT_FOUND)
-        return handler.handle(principal, body)
+        return handler.handle(principal, body, asElement)
     }
 
     /**
@@ -371,9 +382,8 @@ class RpcRouter(configure: Bindings.() -> Unit) {
         body: String?,
     ): String {
         requireCallable(name, principal)
-        val handler = handlers[name] ?: throw RpcFailure(RpcError.NOT_FOUND)
-        require(handler.route.kind == RouteKind.HTTP) { "Procedure $name is not an HTTP route" }
-        return handler.handle(principal, httpInput(handler, path, query, body))
+        val input = httpPayload(name, path, query, body?.let(::RpcPayload))
+        return dispatchPayload(name, principal, input).text()
     }
 
     /** 把已认证的 HTTP 请求参数转换为生成请求类可解码的 JSON 正文，供传输层与幂等层复用。 */
@@ -382,7 +392,15 @@ class RpcRouter(configure: Bindings.() -> Unit) {
         path: Map<String, String>,
         query: Map<String, List<String>>,
         body: String?,
-    ): String {
+    ): String = httpPayload(name, path, query, body?.let(::RpcPayload)).text()
+
+    /** 将路径、查询和正文直接组合为请求树，避免先将整棵树序列化再解析。 */
+    fun httpPayload(
+        name: String,
+        path: Map<String, String>,
+        query: Map<String, List<String>>,
+        body: RpcPayload?,
+    ): RpcPayload {
         val handler = handlers[name] ?: throw RpcFailure(RpcError.NOT_FOUND)
         require(handler.route.kind == RouteKind.HTTP) { "Procedure $name is not an HTTP route" }
         return httpInput(handler, path, query, body)
@@ -405,13 +423,13 @@ private fun httpInput(
     route: Route,
     path: Map<String, String>,
     query: Map<String, List<String>>,
-    body: String?,
-): String {
+    body: RpcPayload?,
+): RpcPayload {
     val descriptor = route.input
     val fields = linkedMapOf<String, JsonElement>()
     val parsedBody = body?.let {
         try {
-            requestJson.parseToJsonElement(it)
+            it.element()
         } catch (_: SerializationException) {
             throw RpcFailure(RpcError.INVALID_REQUEST)
         }
@@ -455,7 +473,7 @@ private fun httpInput(
             }
         }
     }
-    return JsonObject(fields).toString()
+    return RpcPayload(JsonObject(fields))
 }
 
 /** 调用者使用同一个上下文执行有序拦截链，返回最外层拦截器选定的响应；异常和取消不经过额外包装。 */

@@ -77,6 +77,7 @@ internal data class ContractMethod(
     val apiVersion: String? = null,
     val deprecatedSince: String? = null,
     val deprecatedReplacement: String? = null,
+    val errorCodes: List<String> = emptyList(),
 )
 
 /** 保留参数声明顺序、JSON 字段名和校验约束。 */
@@ -141,7 +142,7 @@ internal fun generateContractManifest(sourceRoot: File, apis: List<String>): Con
         require(api.matches(apiNamePattern)) { "Invalid RPC interface name: $api" }
         val source = File(sourceRoot, api.replace('.', '/') + ".kt")
         require(source.isFile) { "RPC API source not found for $api: ${source.path}" }
-        val parsed = parseApi(api, source.readText())
+        val parsed = parseApi(api, source.readText(), sourceRoot)
         ContractApi(api, parsed.methods.sortedBy { it.route }.map { it.toContractMethod() })
     }
     val routes = mutableSetOf<String>()
@@ -224,9 +225,15 @@ private fun contractType(
         val values = klass.body?.declarations?.filterIsInstance<KtEnumEntry>()?.mapNotNull { it.name }.orEmpty()
         return ContractType(qualified, "enum", enumValues = values)
     }
+    val hasNonValidatableSuper = klass.superTypeListEntries.any { entry ->
+        val ref = entry.typeReference?.text?.trim()
+        val isValidatable = ref == "io.kotandem.contract.validation.Validatable" ||
+            (ref == "Validatable" && imports["Validatable"] == "io.kotandem.contract.validation.Validatable")
+        !isValidatable
+    }
     val unsupported = klass.isInterface() || klass.isAnnotation() || klass.isSealed() || klass.isInner() ||
         klass.isInline() || klass.isValue() || klass.typeParameters.isNotEmpty() || !klass.hasPrimaryConstructor() ||
-        klass.superTypeListEntries.isNotEmpty() || klass.contextReceivers.isNotEmpty() ||
+        hasNonValidatableSuper || klass.contextReceivers.isNotEmpty() ||
         klass.body?.declarations?.any { it is KtProperty } == true || hasUnsupportedSerialization(klass)
     if (unsupported) return ContractType(qualified, "signature", signature = opaqueClassSignature(klass))
     val fields = klass.primaryConstructorParameters.mapNotNull { parameter ->
@@ -358,6 +365,7 @@ private fun Method.toContractMethod(): ContractMethod = ContractMethod(
     apiVersion = apiVersion,
     deprecatedSince = deprecatedSince,
     deprecatedReplacement = deprecatedReplacement,
+    errorCodes = errorCodes.distinct().sorted(),
 )
 
 /** 沿类型引用和 DTO 字段收集可达声明，同时记录无源声明的外部类型签名。 */
@@ -416,6 +424,7 @@ private fun ContractMethod.toJson(): JsonObject = buildJsonObject {
     apiVersion?.let { put("apiVersion", it) }
     deprecatedSince?.let { put("deprecatedSince", it) }
     deprecatedReplacement?.let { put("deprecatedReplacement", it) }
+    if (errorCodes.isNotEmpty()) put("errorCodes", buildJsonArray { errorCodes.forEach { add(JsonPrimitive(it)) } })
 }
 
 private fun ContractParameter.toJson(): JsonObject = buildJsonObject {
@@ -555,6 +564,7 @@ private fun JsonElement.toContractMethod(context: String): ContractMethod {
         apiVersion = obj.optionalString("apiVersion", context),
         deprecatedSince = obj.optionalString("deprecatedSince", context),
         deprecatedReplacement = obj.optionalString("deprecatedReplacement", context),
+        errorCodes = obj.optionalStringList("errorCodes", context),
     )
 }
 
@@ -687,6 +697,12 @@ private fun JsonObject.optionalBoolean(key: String, context: String): Boolean? {
 private fun JsonObject.optionalString(key: String, context: String): String? =
     this[key]?.stringAt("$context.$key")
 
+private fun JsonObject.optionalStringList(key: String, context: String): List<String> {
+    val value = this[key] ?: return emptyList()
+    val items = value as? JsonArray ?: throw IllegalArgumentException("$context: \"$key\" must be an array")
+    return items.mapIndexed { index, element -> element.stringAt("$context.$key[$index]") }
+}
+
 private fun JsonObject.optionalStringGroups(key: String, context: String): List<List<String>> {
     val value = this[key] ?: return emptyList()
     val groups = value as? JsonArray ?: throw IllegalArgumentException("$context: \"$key\" must be an array")
@@ -764,6 +780,9 @@ private fun compareMethod(previous: ContractMethod, current: ContractMethod?, re
                 "${previous.deprecatedSince}/${previous.deprecatedReplacement} -> " +
                 "${current.deprecatedSince}/${current.deprecatedReplacement}",
         )
+    }
+    if (previous.errorCodes.sorted() != current.errorCodes.sorted()) {
+        report("route $route: error codes changed ${previous.errorCodes.sorted()} -> ${current.errorCodes.sorted()}")
     }
     compareParameters(route, previous.parameters, current.parameters, report)
     if (previous.returns != current.returns) {

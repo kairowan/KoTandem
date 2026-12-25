@@ -10,12 +10,17 @@ internal fun kotandemBlock(text: String): Pair<Int, Int> {
     return open to matchingDelimiter(text, open)
 }
 
-/** 找到为指定模块登记的 assembly(...) 块；支持 project(":module") 与 findProject(":module") 绑定变量。 */
+/** 找到为指定模块登记的 assembly(...) 块；支持显式模块绑定以及 application(...) 内的嵌套 assembly 块。 */
 internal fun assemblyBlock(text: String, module: String): Pair<Int, Int>? {
     val direct = Regex("\\bassembly\\s*\\(\\s*project\\s*\\(\\s*\":?${Regex.escape(module)}\"\\s*\\)")
     val indirect = Regex("\\bassembly\\s*\\(\\s*${Regex.escape(module)}\\s*,")
-    val match = direct.find(text) ?: indirect.find(text) ?: return null
-    val open = text.indexOf('{', match.range.last + 1)
+    val appNested = if (Regex("\\bapplication\\s*\\(").containsMatchIn(text)) {
+        Regex("\\bassembly\\s*(?:\\([^)]*\\))?\\s*\\{")
+    } else {
+        null
+    }
+    val match = direct.find(text) ?: indirect.find(text) ?: appNested?.find(text) ?: return null
+    val open = if (text[match.range.last] == '{') match.range.last else text.indexOf('{', match.range.last + 1)
     if (open < 0) throw CliRuntimeException("Cannot find the assembly block for :$module")
     return open to matchingDelimiter(text, open)
 }

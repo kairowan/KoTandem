@@ -41,7 +41,8 @@ internal fun planFeature(project: KoTandemProject, name: String, http: Boolean =
     } else {
         "project(\":$serverModule\")"
     }
-    if (!Regex("\\bapi\\s*=\\s*\"${Regex.escape(apiFqcn)}\"").containsMatchIn(build)) {
+    val usesAutoDiscovery = Regex("\\bapplication\\s*\\(").containsMatchIn(build)
+    if (!usesAutoDiscovery && !Regex("\\bapi\\s*=\\s*\"${Regex.escape(apiFqcn)}\"").containsMatchIn(build)) {
         val proxy = singleQuotedValue(build, "proxyPackage") ?: "${project.appPackage}.client.proxy"
         val binding = singleQuotedValue(build, "bindingPackage")
             ?: "${project.appPackage}.$serverModule.routing"
@@ -131,8 +132,10 @@ private fun singleQuotedValue(text: String, key: String): String? {
 
 private fun findServerMain(project: KoTandemProject): String {
     val base = project.appPackage.replace('.', '/')
-    val expected = "${project.serverModule}/src/nativeMain/kotlin/$base/${project.serverModule}/bootstrap/Main.kt"
-    if (Files.isRegularFile(resolveSafe(project.root, expected))) return expected
+    for (sourceSet in listOf("commonMain", "nativeMain")) {
+        val expected = "${project.serverModule}/src/$sourceSet/kotlin/$base/${project.serverModule}/bootstrap/Main.kt"
+        if (Files.isRegularFile(resolveSafe(project.root, expected))) return expected
+    }
     val source = resolveSafe(project.root, "${project.serverModule}/src")
     if (!Files.isDirectory(source)) {
         throw CliRuntimeException("Missing server source directory: ${project.serverModule}/src")

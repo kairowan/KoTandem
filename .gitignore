@@ -4,9 +4,21 @@
 **/build/
 .DS_Store
 .env
+.env.*
 local.properties
+publish.local.properties
+gradle-local.properties
 __pycache__/
 
+# Local secrets, signing keys, and machine-specific configs must never be pushed.
+*.gpg
+*.asc
+*.key
+*.pem
+*.p12
+*.jks
+secring*
 config/*-local.yaml
 config/*-local.yml
 config/*-local.json
+config/*.secret.*

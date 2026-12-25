@@ -50,14 +50,31 @@ internal fun planFullFeature(project: KoTandemProject, name: String, http: Boole
     val finalModuleBuild = migrationPlan.files.firstOrNull { it.relativePath == serverModuleBuildPath }?.content
         ?: afterRepoModuleBuild
 
+    val serverModule = project.serverModule
+    val base = project.appPackage.replace('.', '/')
+    val servicePath = "$serverModule/src/commonMain/kotlin/$base/$serverModule/service/${type}Service.kt"
+    val fullServiceContent = template(
+        "FeatureRepositoryService.kt",
+        mapOf("pkg" to project.appPackage, "Name" to type, "name" to name),
+    )
+    val existingService = readExisting(project.root, servicePath)
+    if (existingService != null && existingService != fullServiceContent) {
+        throw CliRuntimeException("Refusing to overwrite existing file: $servicePath")
+    }
+
     val merged = linkedMapOf<String, PlannedFile>()
     fun record(file: PlannedFile) {
         if (file.relativePath == "build.gradle.kts" || file.relativePath == serverModuleBuildPath) return
-        val existing = merged[file.relativePath]
-        if (existing != null && existing.content != file.content) {
-            throw CliRuntimeException("Conflicting generated content for ${file.relativePath}")
+        val effective = if (file.relativePath == servicePath) {
+            PlannedFile(servicePath, fullServiceContent)
+        } else {
+            file
         }
-        merged[file.relativePath] = file
+        val existing = merged[effective.relativePath]
+        if (existing != null && existing.content != effective.content) {
+            throw CliRuntimeException("Conflicting generated content for ${effective.relativePath}")
+        }
+        merged[effective.relativePath] = effective
     }
     featurePlan.files.forEach(::record)
     repoPlan.files.forEach(::record)
@@ -69,7 +86,7 @@ internal fun planFullFeature(project: KoTandemProject, name: String, http: Boole
         val clientPlan = buildClientFiles(project, name, offline = offlineEnabled)
         clientPlan.forEach(::record)
     }
-    buildServerTestFile(project, name)?.let(::record)
+    buildServerTestFile(project, name, repositoryBacked = true)?.let(::record)
 
     if (finalBuild != rootBuildOriginal) {
         merged["build.gradle.kts"] = PlannedFile("build.gradle.kts", finalBuild, rootBuildOriginal)
@@ -140,7 +157,8 @@ internal fun planFeatureTests(project: KoTandemProject, name: String): Generatio
         )
     }
     val files = mutableListOf<PlannedFile>()
-    buildServerTestFile(project, name)?.let(files::add)
+    val repositoryBacked = readExisting(project.root, servicePath)?.contains("${type}Repository") == true
+    buildServerTestFile(project, name, repositoryBacked = repositoryBacked)?.let(files::add)
     if (isKmpSharedClient(project)) {
         val clientPath = "${project.clientModule}/src/commonMain/kotlin/$base/client/sdk/${type}Client.kt"
         if (Files.isRegularFile(resolveSafe(project.root, clientPath))) {
@@ -202,13 +220,18 @@ private fun buildClientTestFile(project: KoTandemProject, name: String, offline:
     return PlannedFile(testPath, testContent)
 }
 
-private fun buildServerTestFile(project: KoTandemProject, name: String): PlannedFile? {
+private fun buildServerTestFile(
+    project: KoTandemProject,
+    name: String,
+    repositoryBacked: Boolean = false,
+): PlannedFile? {
     val serverModule = project.serverModule
     val base = project.appPackage.replace('.', '/')
     val type = name.replaceFirstChar { it.uppercaseChar() }
     val values = mapOf("pkg" to project.appPackage, "Name" to type, "name" to name)
     val testPath = "$serverModule/src/commonTest/kotlin/$base/$serverModule/service/${type}ServiceTest.kt"
-    val testContent = template("FeatureServiceTest.kt", values)
+    val testTemplate = if (repositoryBacked) "FeatureRepositoryServiceTest.kt" else "FeatureServiceTest.kt"
+    val testContent = template(testTemplate, values)
     val existing = readExisting(project.root, testPath)
     if (existing != null && existing != testContent) {
         throw CliRuntimeException("Refusing to overwrite existing file: $testPath")

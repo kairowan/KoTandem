@@ -95,7 +95,7 @@ Gradle 插件提供 `compatibility(project(":contract"), baseline = "contract.js
 
 `kotandem-data` 新增可选 `AsyncSqlConnection` 接口，默认委托同步驱动，已有 `SqlConnection` 实现无需更改。内置 `ConnectionPool` 对异步连接等待 `beginAsync`、`queryAsync`、`commitAsync`、`savepointAsync` 等版本，请求 Deadline 会传递给 BEGIN、排队事务、查询和独立主键读取。协程取消会发起 PostgreSQL 取消并排空结果；无法恢复的连接由复用检查淘汰。
 
-`postgres(...)` 现在默认使用异步连接（`nonBlocking = true`），传入 `nonBlocking = false` 可走原路径；`postgresAsync(...)` 显式选择。异步驱动使用 `PQsendQueryParams`、`PQflush`、`PQconsumeInput`、`PQisBusy`、`PQgetResult` 等 API，等待时让出线程；普通查询仍在驱动边界完整复制。取消排空有 5 秒上限，超时则淘汰连接。`CommitResultUnknown` 仍禁止自动重放。
+`postgres(...)` 现在默认使用异步连接（`nonBlocking = true`），传入 `nonBlocking = false` 可走原路径；`postgresAsync(...)` 显式选择。异步驱动使用 `PQsendQueryParams`、`PQflush`、`PQconsumeInput`、`PQisBusy`、`PQgetResult` 等 API，等待套接字就绪时使用 IO 调度器；普通查询仍在驱动边界完整复制。取消排空有 5 秒上限，超时则淘汰连接。`CommitResultUnknown` 仍禁止自动重放。
 
 连接池异常回收按分类判断：业务失败后已成功回滚且连接检查通过的连接可复用；约束、死锁和序列化冲突不再一律淘汰物理连接；连接断开、回滚失败或提交结果未知则淘汰。
 
@@ -107,7 +107,7 @@ Gradle 插件提供 `compatibility(project(":contract"), baseline = "contract.js
 
 `postgresCopy(...)` 是只在 `kotandem-data-postgres` 提供的原生适配器端口：固定 CSV 格式的 `copyIn(table, columns, Flow<List<String?>>)` 和 `copyOut(table, columns, onRow)`。表名可带一个 schema 前缀；标识符按 PostgreSQL 规则引用，不接受原始 COPY SQL。每次操作有独立行数和字节数上限；COPY 运行期错误或取消会取消并淘汰专用连接，经关闭连接回滚未提交事务（导出之前已交付的行不会撤回）。普通 DDL、事务和查询仍应使用 `postgres(...)` 的连接。
 
-流式查询与 COPY 的专用连接使用 `PQconnectStartParams` / `PQconnectPoll` 建立，轮询间检查协程取消；普通连接池的 `connect` 回调仍是同步签名，其 `PQconnectdbParams` 建连仍会阻塞。建连、查询和 COPY 的等待仍依靠 1 毫秒协程轮询让出线程（已有 `// ponytail:` 记录），后续可按 `PQsocket` 事件优化；libpq 的主机名解析仍可能同步阻塞。
+流式查询与 COPY 的专用连接使用 `PQconnectStartParams` / `PQconnectPoll` 建立，轮询间检查协程取消；普通连接池的 `connect` 回调仍是同步签名，其 `PQconnectdbParams` 建连仍会阻塞。可取消建连、异步查询和 COPY 根据 libpq 当前需要的读写方向，在 `Dispatchers.IO` 上用 POSIX `poll` 等待当前 `PQsocket`。套接字就绪时立即返回。普通异步池容量大于 1 时，查询等待读取结果的前 1 毫秒使用单连接就绪等待，超出后交给池内的 [SocketSelector](../../kotandem-data-postgres/src/nativeMain/kotlin/io/kotandem/data/postgres/connection/SocketSelector.kt)。macOS 使用 kqueue，Linux 使用 epoll。多个慢查询共享一个 IO 任务，撤销登记后才允许归还连接。登记序号防止迟到的事件匹配到复用的描述符。最后一个等待者取消后，空闲队列在下一次唤醒时回收，内核等待上限为 25 毫秒。容量为 1 的池、流式专用连接、COPY、建连、发送和取消排空仍按单连接等待，每次最多 10 毫秒。libpq 的主机名解析仍可能同步阻塞。
 
 ### 批量、游标和诊断
 
@@ -171,7 +171,7 @@ python3 tools/test_faults.py macosArm64 --variant debug
 
 `tools/test_soak.py` 以真实后端、临时 PostgreSQL／Redis 执行读写负载并输出分位数；`--hours 24` 才是 24 小时稳定性门槛，短时运行只验证脚本和基本恢复。macOS ARM64 调试构建已完成[低负载 PostgreSQL HTTP 长稳](offline-operations.md#6-回归与长稳)，未覆盖 WebSocket 和积压。`tools/test_faults.py` 注入截断请求、准入过载、非法关联头和重启恢复；更细的取消、超时和断线下游场景由客户端、连接池和数据模块的单测覆盖。
 
-已知未覆盖或刻意保留的边界：普通 PostgreSQL 连接仍同步建连；异步驱动的 1ms 轮询未做吞吐基准；流式查询使用独立只读事务，不提供加入当前事务的游标；COPY 仅支持固定 CSV 文本、无任意导出查询；默认并发值未做目标部署压测；调度器为单进程内存调度，JobLock 只有内存实现，JobStore 支持 JSON 文件持久化；资料失效中继仅覆盖 PostgreSQL，系统凭证存储已在 macOS ARM64 和 Android 模拟器验证；配置重载已接入正式入口 API、候选提交前回调和显式轮询，但没有文件系统事件监视，应用仍需为资源重建提供自己的原子回调；OTLP 已能按配置接入样例入口并由资源生命周期排空，但尚未有真实 Collector 的持续集成验收；续传会话可选目录持久化，但目录只支持单实例、无跨进程锁；源码契约清单不展开继承、泛型、类型别名或自定义序列化器；iOS／JS／Linux 的运行行为没有在本次环境中逐一验证。所有“未验证”项都应视为上线前仍需完成的工作，而不是已通过。
+已知未覆盖或刻意保留的边界：普通 PostgreSQL 连接仍同步建连；共享事件队列仅覆盖多连接普通异步池的长读等待；流式查询使用独立只读事务，不提供加入当前事务的游标；COPY 仅支持固定 CSV 文本、无任意导出查询；默认并发值未做目标部署压测；调度器为单进程内存调度，JobLock 只有内存实现，JobStore 支持 JSON 文件持久化；资料失效中继仅覆盖 PostgreSQL，系统凭证存储已在 macOS ARM64 和 Android 模拟器验证；配置重载已接入正式入口 API、候选提交前回调和显式轮询，但没有文件系统事件监视，应用仍需为资源重建提供自己的原子回调；OTLP 已能按配置接入样例入口并由资源生命周期排空，但尚未有真实 Collector 的持续集成验收；续传会话可选目录持久化，但目录只支持单实例、无跨进程锁；源码契约清单不展开继承、泛型、类型别名或自定义序列化器；iOS／JS／Linux 的运行行为没有在本次环境中逐一验证。所有“未验证”项都应视为上线前仍需完成的工作，而不是已通过。
 
 ## 9. 文件传输（第十一阶段）
 

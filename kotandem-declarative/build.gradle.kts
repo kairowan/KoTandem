@@ -7,6 +7,7 @@ kotlin {
         api(project(":kotandem-cache"))
         api(project(":kotandem-data"))
         api(project(":kotandem-scheduler"))
+        api(project(":kotandem-server"))
         api(libs.json)
         implementation(libs.coroutines)
     }

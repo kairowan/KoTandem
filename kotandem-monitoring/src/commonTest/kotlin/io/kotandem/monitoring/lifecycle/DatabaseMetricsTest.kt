@@ -81,7 +81,12 @@ class DatabaseMetricsTest {
         assertEquals(listOf("sql.slow", "sql.completed", "transaction.completed"), events.map { it.getValue("event").jsonPrimitive.content })
         assertEquals(listOf("WARN", "ERROR", "WARN"), events.map { it.getValue("level").jsonPrimitive.content })
         assertEquals("2", events.last().getValue("parent_transaction_id").jsonPrimitive.content)
-        assertEquals(db.json(), events.first()["database"])
+        val totals = events.first().getValue("database").jsonObject
+        assertEquals("6400", totals.getValue("sql_duration_us_total").jsonPrimitive.content)
+        assertEquals("4", totals.getValue("sql_total").jsonPrimitive.content)
+        assertEquals("1", totals.getValue("rollbacks_total").jsonPrimitive.content)
+        assertEquals(26, totals.size)
+        assertEquals(totals, events.last()["database"])
         val common = setOf("timestamp", "event", "level", "database", "transaction_id", "depth", "duration_us", "outcome",
             "rpc_total", "rpc_5xx_total", "subscriptions_closed_total", "acknowledged_total", "notifications_total",
             "disconnects_total", "cache_hits_total", "cache_misses_total", "cache_failures_total", "dropped_total", "write_failures_total")

@@ -25,7 +25,7 @@ private val applicationKeys = setOf(
     "server.concurrency.maxRequests", "server.concurrency.maxPendingRequests",
     "server.concurrency.maxSubscriptions", "server.concurrency.maxSubscriptionsPerUser",
     "server.timeout.requestMillis", "server.timeout.queueMillis",
-    "auth.token", "auth.mode", "logging.capacity",
+    "auth.token", "auth.mode", "logging.capacity", "runtime.gcTriggerPercent",
     "datasource.default.driver", "datasource.default.connection", "datasource.default.host",
     "datasource.default.port", "datasource.default.database", "datasource.default.username",
     "datasource.default.password", "datasource.default.monitoring.enabled",
@@ -107,6 +107,7 @@ internal fun validateConfig(text: String, kind: String): ConfigValidation {
             "server.timeout.queueMillis" -> integer(0..2_147_483_647)
             "auth.mode" -> if (value !in setOf("demo", "accounts")) errors.add("$key: expected demo or accounts")
             "logging.capacity" -> integer(1..65536)
+            "runtime.gcTriggerPercent" -> integer(51..100)
             "datasource.default.driver" -> if (value !in setOf("postgresql", "sqlite", "mysql")) {
                 errors.add("$key: expected postgresql, sqlite or mysql")
             }

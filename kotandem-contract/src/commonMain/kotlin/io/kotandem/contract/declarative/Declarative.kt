@@ -40,6 +40,17 @@ annotation class Audit(
 )
 
 /**
+ * 标记业务方法返回后向实时主题发布的变更；`topic` 支持固定名或参数模板（如 `"order:{id}"`），
+ * `afterCommit = true` 时仅在当前 SQL 事务提交成功后发布，回滚不触发推送。
+ */
+@Target(AnnotationTarget.FUNCTION)
+@Retention(AnnotationRetention.SOURCE)
+annotation class PublishChange(
+    val topic: String,
+    val afterCommit: Boolean = true,
+)
+
+/**
  * 标记由调度器按 Cron 日历触发的无参数挂起服务方法；方法必须返回 Unit。
  *
  * 扫描登记包生成注册器时，默认任务 ID 为“服务全限定名.方法名”，非空 jobId 会整体覆盖它；

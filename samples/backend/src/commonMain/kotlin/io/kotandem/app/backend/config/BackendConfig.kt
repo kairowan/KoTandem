@@ -20,6 +20,7 @@ internal val backendFields = postgresFields + redisFields + otlpFields + mapOf(
     "datasource.default.pool.reloadIntervalMillis" to "POOL_RELOAD_INTERVAL_MS",
     "monitoring.otlp.reloadIntervalMillis" to "OTLP_RELOAD_INTERVAL_MS",
     "logging.capacity" to "LOG_CAPACITY",
+    "runtime.gcTriggerPercent" to "GC_TRIGGER_PERCENT",
     "auth.mode" to "AUTH",
     "redis.profileCache" to "REDIS_PROFILE_CACHE",
     "redis.profileInvalidation" to "REDIS_PROFILE_INVALIDATION",
@@ -54,6 +55,8 @@ internal class BackendConfig(private val source: Configuration, val server: Serv
         else -> throw InvalidSetting("REDIS_PROFILE_INVALIDATION")
     }
     val logCapacity = source.integer("LOG_CAPACITY", 1..65536, 256)
+    // 当前 Native 自动调堆的目标利用率为 50%，回收触发点需给存活对象留出余量。
+    val gcTriggerPercent = source.integer("GC_TRIGGER_PERCENT", 51..100, 60)
     private val mode = source["AUTH"] ?: if (environment == "production") "accounts" else "demo"
     val accounts = mode == "accounts"
 
@@ -126,6 +129,7 @@ internal class BackendConfig(private val source: Configuration, val server: Serv
         put("pg_log_statements", datasource.logStatements)
         put("pg_trace_transactions", datasource.traceTransactions)
         put("log_capacity", logCapacity)
+        put("gc_trigger_percent", gcTriggerPercent)
         put("modules", JsonArray(modules.map { JsonPrimitive(it) }))
     }.toString()
 }

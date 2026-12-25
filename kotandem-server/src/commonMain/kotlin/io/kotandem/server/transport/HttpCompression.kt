@@ -43,6 +43,13 @@ internal suspend fun ApplicationCall.respondRpcJson(
     if (compression.enabled) response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptEncoding)
     response.headers.append(HttpHeaders.Vary, HttpHeaders.Accept)
     var format = HttpContentNegotiation.selectResponseFormat(request.headers.getAll(HttpHeaders.Accept))
+    // 每个 UTF-16 码元最多占三个 UTF-8 字节。能排除压缩时只让文本响应编码一次。
+    if (format == HttpContentFormat.JSON &&
+        (!compression.enabled || status != 200 || body.length * 3L < compression.minimumResponseBytes)
+    ) {
+        respondText(body, ContentType.Application.Json, HttpStatusCode.fromValue(status))
+        return
+    }
     val bytes = if (format == HttpContentFormat.CBOR) {
         try {
             CborJson.encode(responseJson.parseToJsonElement(body))
@@ -69,9 +76,6 @@ internal suspend fun ApplicationCall.respondRpcJson(
             return
         }
     }
-    if (format == HttpContentFormat.CBOR) {
-        respondBytes(bytes, contentType, HttpStatusCode.fromValue(status))
-    } else {
-        respondText(body, contentType, HttpStatusCode.fromValue(status))
-    }
+    // 大小判断已完成 UTF-8 编码，未压缩的 JSON 与 CBOR 直接复用已有字节。
+    respondBytes(bytes, contentType, HttpStatusCode.fromValue(status))
 }

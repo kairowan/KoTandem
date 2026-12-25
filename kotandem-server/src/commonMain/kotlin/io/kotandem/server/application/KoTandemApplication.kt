@@ -1,11 +1,13 @@
 package io.kotandem.server.application
 
-import io.kotandem.config.source.ServerSettings
 import io.kotandem.config.source.ConfigurationReloadResult
 import io.kotandem.config.source.ConfigurationSnapshot
 import io.kotandem.config.source.ReloadableConfiguration
+import io.kotandem.config.source.ServerSettings
 import io.kotandem.config.source.environmentValue
 import io.kotandem.config.source.serverFields
+import io.kotandem.contract.response.RawResponseCodec
+import io.kotandem.contract.response.ResponseCodec
 import io.kotandem.core.config.Configuration
 import io.kotandem.core.config.InvalidSetting
 import io.kotandem.core.context.Principal
@@ -17,24 +19,19 @@ import io.kotandem.core.lifecycle.moduleOrder
 import io.kotandem.core.lifecycle.pluginOrder
 import io.kotandem.core.lifecycle.withModules
 import io.kotandem.core.lifecycle.withPlugins
-import io.kotandem.contract.response.RawResponseCodec
-import io.kotandem.contract.response.ResponseCodec
 import io.kotandem.rpc.call.Bindings
 import io.kotandem.server.transport.kotandem
 import io.kotandem.server.transport.toServerLimits
-import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import platform.posix.fflush
-import kotlin.system.exitProcess
 
 /**
  * Project Name: KoTandem
@@ -62,8 +59,11 @@ class KoTandemApplication internal constructor(
 
     private val modules = mutableListOf<Modules.() -> Unit>()
     private val plugins = mutableListOf<Plugin>()
+    private val applicationPlugins = linkedMapOf<String, InstalledApplicationPlugin<*>>()
+    private val pluginContributions = PluginContributions()
     private val applicationResources = ApplicationResources()
     private var action: (suspend Services.() -> Unit)? = null
+
     /** 应用入口当前配置的默认响应编解码器，使用自定义 start 的入口可把它传给 kotandem。 */
     var defaultResponseCodec: ResponseCodec = RawResponseCodec
         private set
@@ -89,7 +89,47 @@ class KoTandemApplication internal constructor(
 
     /** 插件先于模块启动，晚于模块关闭。 */
     fun install(plugin: Plugin) {
+        check(!launched) { "Application already launched" }
         plugins.add(plugin)
+    }
+
+    /**
+     * 安装应用级全栈插件并可选定制其配置块。
+     * 若插件已通过 `kotandemApplication(plugins = ...)` 预登记，此处会更新其配置块而非报重复安装。
+     */
+    @Suppress("UNCHECKED_CAST")
+    fun <Config : Any> install(plugin: ApplicationPlugin<Config>, configure: Config.() -> Unit = {}) {
+        check(!launched) { "Application already launched" }
+        val existing = applicationPlugins[plugin.id]
+        if (existing != null) {
+            require(!existing.explicitlyInstalled && existing.plugin === plugin) {
+                "Duplicate plugin ID: ${plugin.id}"
+            }
+            (existing as InstalledApplicationPlugin<Config>).overrideConfiguration(configure)
+            return
+        }
+        applicationPlugins[plugin.id] = InstalledApplicationPlugin(plugin, configure, explicitlyInstalled = true)
+    }
+
+    internal fun preinstall(plugin: ApplicationPlugin<*>) {
+        require(plugin.id !in applicationPlugins) { "Duplicate plugin ID: ${plugin.id}" }
+        @Suppress("UNCHECKED_CAST")
+        val typed = plugin as ApplicationPlugin<Any>
+        applicationPlugins[plugin.id] = InstalledApplicationPlugin(typed, {}, explicitlyInstalled = false)
+    }
+
+    /** 将所有已安装应用插件声明的全局中间件按拓扑顺序注册到 [bindings]。 */
+    fun applyPluginMiddleware(bindings: Bindings, services: Services) {
+        for (factory in pluginContributions.middlewares) {
+            bindings.middleware(factory(services))
+        }
+    }
+
+    /** 将所有已安装应用插件声明的路由按拓扑顺序绑定到 [bindings]；供自定义 `start` 入口复用。 */
+    fun bindPluginRoutes(bindings: Bindings, services: Services) {
+        for (register in pluginContributions.routes) {
+            bindings.register(services)
+        }
     }
 
     /**
@@ -135,7 +175,10 @@ class KoTandemApplication internal constructor(
         apply: suspend (ConfigurationSnapshot) -> Unit = {},
     ): ConfigurationReloadResult {
         val current = reloadable ?: error("Configuration reload unavailable")
-        return current.tryReload(apply)
+        return current.tryReload { snapshot ->
+            for (hook in pluginContributions.reloadHooks) hook(snapshot)
+            apply(snapshot)
+        }
     }
 
     /**
@@ -160,7 +203,7 @@ class KoTandemApplication internal constructor(
         reloadable = source
     }
 
-    /** 启动标准 RPC 服务，向路由注入已装配完成的应用作用域。 */
+    /** 启动标准 RPC 服务，自动装配插件中间件、插件路由与业务路由。 */
     fun routes(authenticate: suspend (String) -> Principal?, bind: Bindings.(Services) -> Unit) {
         start {
             val services = this
@@ -172,30 +215,54 @@ class KoTandemApplication internal constructor(
                 limits = server.toServerLimits(),
                 defaultResponseCodec = defaultResponseCodec,
                 onReady = { writeEvent("""{"event":"server.ready","port":$it}""") },
-            ) { bind(services) }
+            ) {
+                applyPluginMiddleware(this, services)
+                bindPluginRoutes(this, services)
+                bind(services)
+            }
         }
     }
 
     internal suspend fun launch(checkOnly: Boolean) {
         launched = true
         val entry = checkNotNull(action) { "Missing application entry point" }
-        val declare: Modules.() -> Unit = { modules.forEach { it() } }
+        val coreVersions = plugins.associate { it.id to it.apiVersion }
+        val orderedPlugins = orderApplicationPlugins(applicationPlugins.values.toList(), coreVersions)
+        for (installed in orderedPlugins) {
+            installed.applyInto(configuration, server, scope, pluginContributions)
+        }
+        for (validate in pluginContributions.validators) {
+            validate()
+        }
+        val allLifecyclePlugins = pluginContributions.lifecyclePlugins + plugins
+        val declare: Modules.() -> Unit = {
+            pluginContributions.modules.forEach { it() }
+            modules.forEach { it() }
+        }
         if (checkOnly) {
-            pluginOrder(plugins)
+            pluginOrder(allLifecyclePlugins)
             writeEvent(summary(moduleOrder(declare)))
         } else {
-            withPlugins(plugins) {
+            val mergedResources = ApplicationResources()
+            pluginContributions.resources.forEach { mergedResources.add(it) }
+            val runWithAppResources: suspend Services.() -> Unit = {
+                val services = this
+                applicationResources.use(services) {
+                    coroutineScope {
+                        val watcher = startWatcher(this)
+                        try {
+                            entry(services)
+                        } finally {
+                            watcher?.cancel()
+                        }
+                    }
+                }
+            }
+            withPlugins(allLifecyclePlugins) {
                 withModules(declare) {
                     val services = this
-                    applicationResources.use(services) {
-                        coroutineScope {
-                            val watcher = startWatcher(this)
-                            try {
-                                entry(services)
-                            } finally {
-                                watcher?.cancel()
-                            }
-                        }
+                    mergedResources.use(services) {
+                        runWithAppResources(services)
                     }
                 }
             }
@@ -204,27 +271,45 @@ class KoTandemApplication internal constructor(
 
     private fun startWatcher(owner: CoroutineScope): Job? {
         val interval = pollingIntervalMillis ?: return null
+        val appApply = checkNotNull(pollingApply)
         return checkNotNull(reloadable).startPolling(
             owner,
             interval,
             onFailure = { failure ->
                 writeEvent("""{"event":"config.reload.failed","revision":${failure.revision},"key":"${failure.key}"}""")
             },
-            apply = checkNotNull(pollingApply),
+            apply = { snapshot ->
+                for (hook in pluginContributions.reloadHooks) hook(snapshot)
+                appApply(snapshot)
+            },
         )
     }
 }
 
-@OptIn(ExperimentalForeignApi::class)
 private fun writeEvent(line: String) {
     println(line)
-    fflush(null)
+    flushApplicationOutput()
 }
 
-/** 解析 --config、--check-config 和可选端口。配置错误只输出字段编码，进程返回 2。 */
+/** 在调用方协程作用域内运行应用与插件装配，便于无进程退出、无临时文件的跨平台单测与嵌入式启动。 */
+suspend fun runApplication(
+    configuration: Configuration,
+    server: ServerSettings = ServerSettings(configuration),
+    plugins: List<ApplicationPlugin<*>> = emptyList(),
+    checkOnly: Boolean = false,
+    configure: KoTandemApplication.() -> Unit,
+) = coroutineScope {
+    KoTandemApplication(configuration, server, this)
+        .also { app -> for (plugin in plugins) app.preinstall(plugin) }
+        .apply(configure)
+        .launch(checkOnly)
+}
+
+/** 解析 --config、--check-config 和可选端口；自动合并 [plugins] 声明的配置白名单并在双端共享同一入口契约。 */
 fun kotandemApplication(
     args: Array<String> = emptyArray(),
     fields: Map<String, String> = emptyMap(),
+    plugins: List<ApplicationPlugin<*>> = emptyList(),
     configure: KoTandemApplication.() -> Unit,
 ) {
     try {
@@ -241,9 +326,22 @@ fun kotandemApplication(
                 else -> throw InvalidSetting("ARGUMENTS")
             }
         }
-        require(fields.keys.none { it in serverFields }) { "Duplicate configuration field" }
+        val extraFields = linkedMapOf<String, String>()
+        val extraSettingKeys = mutableSetOf<String>()
+        for ((yamlPath, settingKey) in fields) {
+            require(yamlPath !in serverFields && settingKey !in serverFields.values) { "Duplicate configuration field" }
+            require(extraFields.put(yamlPath, settingKey) == null && extraSettingKeys.add(settingKey)) {
+                "Duplicate configuration field"
+            }
+        }
+        for ((yamlPath, settingKey) in pluginFields(plugins)) {
+            require(yamlPath !in serverFields && settingKey !in serverFields.values) { "Duplicate configuration field" }
+            require(extraFields.put(yamlPath, settingKey) == null && extraSettingKeys.add(settingKey)) {
+                "Duplicate configuration field"
+            }
+        }
         val reloadable = ReloadableConfiguration.load(
-            fields = serverFields + fields,
+            fields = serverFields + extraFields,
             environment = ::environmentValue,
             path = path ?: environmentValue("KOTANDEM_CONFIG"),
             validate = { ServerSettings(it, port) },
@@ -252,14 +350,17 @@ fun kotandemApplication(
         val settings = ServerSettings(source, port)
         runBlocking {
             KoTandemApplication(source, settings, this)
-                .also { it.attachReloadable(reloadable) }
+                .also { app ->
+                    app.attachReloadable(reloadable)
+                    for (plugin in plugins) app.preinstall(plugin)
+                }
                 .apply(configure)
                 .launch(checkOnly)
         }
     } catch (error: InvalidSetting) {
         val key = error.key.takeIf { it.matches(Regex("[A-Z][A-Z0-9_]*")) } ?: "CONFIG"
         writeEvent("""{"event":"config.invalid","key":"$key"}""")
-        exitProcess(2)
+        exitApplication(2)
     }
 }
 

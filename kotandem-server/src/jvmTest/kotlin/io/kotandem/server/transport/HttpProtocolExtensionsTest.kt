@@ -18,6 +18,8 @@ import io.kotandem.core.logging.EventSink
 import io.kotandem.core.logging.RpcCompleted
 import io.kotandem.core.logging.RuntimeEvent
 import io.kotandem.core.logging.SubscriptionClosed
+import io.kotandem.rpc.call.RpcInterceptor
+import io.kotandem.rpc.call.RpcResponse
 import io.kotandem.rpc.protocol.CborJson
 import io.kotandem.rpc.protocol.RpcBatchProtocol
 import io.kotandem.rpc.protocol.RpcBatchResponse
@@ -106,9 +108,9 @@ class HttpProtocolExtensionsTest {
             assertEquals(largeBody, refused.body().toString(StandardCharsets.UTF_8))
             assertTrue(refused.headers().allValues("Vary").any { it.contains("Accept-Encoding") })
 
+            val utf8 = responseJson.encodeToString(String.serializer(), "名字🚀").encodeToByteArray()
             val small = bytesRequest(
-                port, "/rpc/v1.test.echo",
-                responseJson.encodeToString(String.serializer(), "x").encodeToByteArray(),
+                port, "/rpc/v1.test.echo", utf8,
                 mapOf(
                     "Content-Type" to "application/json",
                     "Authorization" to "Bearer good",
@@ -116,7 +118,19 @@ class HttpProtocolExtensionsTest {
                 ),
             )
             assertEquals(200, small.statusCode())
+            assertEquals("application/json", small.headers().firstValue("Content-Type").get())
+            assertEquals(utf8.size, small.headers().firstValue("Content-Length").get().toInt())
+            assertTrue(utf8.contentEquals(small.body()))
             assertNull(small.headers().firstValue("Content-Encoding").orElse(null))
+
+            // 22 个码元编码后超过 64 字节，不能按字符数跳过压缩。
+            val multibyte = responseJson.encodeToString(String.serializer(), "界".repeat(22))
+            val boundary = bytesRequest(
+                port, "/rpc/v1.test.echo", multibyte.encodeToByteArray(),
+                mapOf("Content-Type" to "application/json", "Authorization" to "Bearer good", "Accept-Encoding" to "gzip"),
+            )
+            assertEquals("gzip", boundary.headers().firstValue("Content-Encoding").get())
+            assertEquals(multibyte, gunzip(boundary.body()).decodeToString())
 
             val invalid = bytesRequest(
                 port, "/rpc/v1.test.echo",
@@ -285,6 +299,38 @@ class HttpProtocolExtensionsTest {
             )
             assertEquals(400, malformed.statusCode())
             assertTrue(malformed.body().toString(StandardCharsets.UTF_8).contains("invalid_request"))
+        }
+    }
+
+    @Test
+    fun batchReplayOfSingleWriteRunsInterceptorWithoutRepeatingHandler() = runBlocking {
+        val writes = AtomicInteger()
+        val visits = AtomicInteger()
+        withTestServer(
+            authenticate = { Principal("user") },
+            idempotency = testIdempotencyStore(),
+            interceptors = listOf(RpcInterceptor { _, next ->
+                val result = next()
+                RpcResponse((result.body.toInt() + visits.incrementAndGet()).toString())
+            }),
+            configure = {
+                bind(procedure<Int, Int>("v1.test.write", RpcMethodPolicy(idempotent = true))) { _, value ->
+                    writes.incrementAndGet()
+                    value
+                }
+            },
+        ) { port ->
+            val first = postRpc(port, "v1.test.write", "5", idempotencyKey = "key-1")
+            assertEquals("6", first.body())
+            val replay = batchRequest(
+                port,
+                """[{"procedure":"v1.test.write","body":5,"id":"retry","idempotencyKey":"key-1"}]""",
+                token = "good",
+            )
+            val item = responseJson.decodeFromString<RpcBatchResponse>(replay.body()).results.single()
+            assertTrue(item.replayed)
+            assertEquals(7, item.body?.jsonPrimitive?.int)
+            assertEquals(1, writes.get())
         }
     }
 

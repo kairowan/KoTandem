@@ -57,9 +57,20 @@ class HttpContentNegotiationTest {
     @Test
     fun gzipRoundTripRespectsDecodedSizeLimitWhenSupported() {
         if (!gzipAvailable) return
-        val encoded = gzipEncode("KoTandem".encodeToByteArray()) ?: return
+        val encoded = gzipEncode("KoTandem".encodeToByteArray()) ?: error("Expected gzip bytes")
         assertEquals("KoTandem", gzipDecode(encoded, 8).decodeToString())
         assertFailsWith<GzipLimitExceeded> { gzipDecode(encoded, 7) }
         assertFailsWith<IllegalArgumentException> { gzipDecode(byteArrayOf(1, 2, 3), 64) }
+        assertFailsWith<IllegalArgumentException> { gzipDecode(ByteArray(0), 64) }
+        assertFailsWith<IllegalArgumentException> { gzipDecode(encoded.copyOf(encoded.size - 2), 64) }
+
+        val emptyEncoded = gzipEncode(ByteArray(0)) ?: error("Expected empty gzip bytes")
+        assertEquals(0, gzipDecode(emptyEncoded, 0).size)
+
+        val largeText = "KoTandem-Native-Gzip-Payload-".repeat(1_000)
+        val largeEncoded = gzipEncode(largeText.encodeToByteArray()) ?: error("Expected large gzip bytes")
+        assertTrue(largeEncoded.size < largeText.length)
+        assertEquals(largeText, gzipDecode(largeEncoded, largeText.length).decodeToString())
+        assertFailsWith<GzipLimitExceeded> { gzipDecode(largeEncoded, largeText.length - 1) }
     }
 }

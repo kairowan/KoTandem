@@ -9,7 +9,7 @@ import io.kotandem.data.sqlite.schema.SqliteMigrationAdapter
 import io.kotandem.data.transaction.Database
 
 /** 按配置打开 SQLite 连接池；默认容量为 1 且开启外键检查，调用方负责关闭。 */
-internal fun openConfiguredDatabase(configuration: Configuration): Database {
+internal actual fun openConfiguredDatabase(configuration: Configuration): Database {
     val path = configuration["PG_DATABASE"]?.takeIf { it.isNotBlank() } ?: "build/data/app.db"
     return sqlite(path = path, capacity = 1, foreignKeys = true)
 }

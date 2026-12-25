@@ -24,6 +24,7 @@ import io.kotandem.file.model.FileInfo
 import io.kotandem.file.store.FileStorage
 import io.kotandem.rpc.call.Bindings
 import io.kotandem.rpc.call.RpcInterceptor
+import io.kotandem.rpc.call.RpcPayload
 import io.kotandem.rpc.call.RpcResponse
 import io.kotandem.rpc.call.RpcRouter
 import io.kotandem.rpc.call.runInterceptors
@@ -67,6 +68,8 @@ import kotlin.text.CharacterCodingException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Clock
 import kotlin.time.TimeSource
+
+internal val NoTrace: (RpcTrace) -> Unit = {}
 
 /**
  * 启动原生兼容的 JSON RPC 服务，直至引擎停止或调用协程取消。停止时撤销就绪状态并逆序关闭插件。
@@ -118,7 +121,7 @@ suspend fun kotandem(
     healthDetailsAllowed: (Principal) -> Boolean = { true },
     prometheus: (() -> String)? = null,
     metricsAllowed: (Principal) -> Boolean = { it.hasRole("admin") },
-    onTrace: (RpcTrace) -> Unit = {},
+    onTrace: (RpcTrace) -> Unit = NoTrace,
     files: FileStorage? = null,
     fileAccess: suspend (Principal, FileAction, String, FileInfo?) -> Boolean = { _, _, _, _ -> false },
     fileResume: FileResumeLimits = FileResumeLimits(),
@@ -154,8 +157,7 @@ suspend fun kotandem(
         val subscriptionsAdmission = SubscriptionAdmission(limits)
         suspend fun ApplicationCall.handleProcedure(
             name: String,
-            input: suspend () -> String,
-            dispatch: suspend (Principal?, String) -> String,
+            input: suspend () -> RpcPayload,
         ) {
             val start = TimeSource.Monotonic.markNow()
             var requestId = RequestIds.next()
@@ -164,6 +166,7 @@ suspend fun kotandem(
             var status = 200
             var replayed = false
             var errorBody: ErrorBody? = null
+            val codec = router.responseCodec(name) ?: defaultResponseCodec
             val raw = try {
                 if (!accepting.value) throw RpcFailure(RpcError.UNAVAILABLE)
                 requestId = identifier(RpcHeaders.REQUEST_ID) ?: requestId
@@ -204,24 +207,13 @@ suspend fun kotandem(
                             // 幂等重放不进入生成绑定，先用本次重新认证的身份复核方法权限，再查询历史响应。
                             if (keyed) router.authorize(name, actor)
                             val body = input()
-                            var replayedNow = false
-                            val response = runInterceptors(interceptors + router.groupInterceptors(name), context) {
-                                if (key == null) {
-                                    RpcResponse(dispatch(actor, body))
-                                } else {
-                                    val store = checkNotNull(idempotency)
-                                    val principal = actor ?: throw RpcFailure(RpcError.UNAUTHENTICATED)
-                                    val completed = store.execute(
-                                        IdempotencyRequest(name, principal.subject, key, tenantId), body,
-                                    ) {
-                                        dispatch(actor, body)
-                                    }
-                                    replayedNow = completed.replayed
-                                    RpcResponse(completed.body)
-                                }
+                            val group = router.groupInterceptors(name)
+                            if (key == null && interceptors.isEmpty() && group.isEmpty()) {
+                                return@withRequestContext router.dispatchPayload(name, actor, body, codec !== RawResponseCodec)
                             }
-                            replayed = replayedNow
-                            response.body
+                            val response = router.dispatchText(context, body, key, idempotency, interceptors, group)
+                            replayed = response.replayed
+                            RpcPayload(response.body)
                         }
                     }
                 } ?: throw RpcFailure(RpcError.DEADLINE_EXCEEDED)
@@ -231,7 +223,7 @@ suspend fun kotandem(
             } catch (failure: RpcFailure) {
                 status = failure.error.status
                 errorBody = ErrorBody(failure.error.code, failure.fields)
-                responseJson.encodeToString(ErrorBody.serializer(), checkNotNull(errorBody))
+                null
             } catch (failure: Exception) {
                 if (failure is BusinessException) {
                     status = failure.businessError.status
@@ -242,14 +234,15 @@ suspend fun kotandem(
                     status = public?.status ?: 500
                     errorBody = ErrorBody(selected.code)
                 }
-                responseJson.encodeToString(ErrorBody.serializer(), checkNotNull(errorBody))
+                null
             }
-            val codec = router.responseCodec(name) ?: defaultResponseCodec
-            val encoded = if (codec === RawResponseCodec) raw else {
+            val encoded = if (codec === RawResponseCodec) {
+                raw?.text() ?: responseJson.encodeToString(ErrorBody.serializer(), checkNotNull(errorBody))
+            } else {
                 val responseContext = ResponseContext(requestId, Clock.System.now().toEpochMilliseconds(), name)
                 try {
                     if (status == 200) {
-                        codec.encodeSuccess(responseJson.parseToJsonElement(raw), responseContext)
+                        codec.encodeSuccess(checkNotNull(raw).element(), responseContext)
                     } else {
                         codec.encodeFailure(checkNotNull(errorBody), responseContext)
                     }
@@ -267,11 +260,11 @@ suspend fun kotandem(
             val duration = start.elapsedNow().inWholeMilliseconds
             events.record(RpcCompleted(status, duration, requestId, traceId, name))
             onCompleted(status, duration)
-            onTrace(
+            if (onTrace !== NoTrace) onTrace(
                 RpcTrace(
                     requestId = requestId,
                     traceId = traceId,
-                    spanId = Traceparent.generate().parentId,
+                    spanId = Traceparent.newSpanId(),
                     parentSpanId = receivedTraceparent?.parentId,
                     sampled = receivedTraceparent?.sampled ?: true,
                     procedure = name,
@@ -356,8 +349,7 @@ suspend fun kotandem(
                     val name = call.pathParameters["procedure"].orEmpty()
                     call.handleProcedure(
                         name = name,
-                        input = { call.readRequest(maxRequestBytes, compression = compression, allowCbor = true) },
-                        dispatch = { actor, body -> router.dispatch(name, actor, body) },
+                        input = { call.readPayload(maxRequestBytes, compression, allowCbor = true) },
                     )
                 }
                 for (endpoint in router.httpRoutes) {
@@ -372,13 +364,12 @@ suspend fun kotandem(
                                 name = name,
                                 input = {
                                     val body = if (endpoint.hasBody) {
-                                        call.readRequest(maxRequestBytes, compression = compression, allowCbor = true)
+                                        call.readPayload(maxRequestBytes, compression, allowCbor = true)
                                     } else {
                                         null
                                     }
-                                    router.encodeHttpInput(name, path, query, body)
+                                    router.httpPayload(name, path, query, body)
                                 },
-                                dispatch = { actor, body -> router.dispatch(name, actor, body) },
                             )
                         }
                     }
@@ -412,6 +403,35 @@ suspend fun kotandem(
             }
         }
     }
+}
+
+/** 普通与批量 RPC 共用文本拦截器和幂等执行路径。调用方已校验身份、方法权限和幂等键。 */
+internal suspend fun RpcRouter.dispatchText(
+    context: RequestContext,
+    body: RpcPayload,
+    key: String?,
+    store: IdempotencyStore?,
+    interceptors: List<RpcInterceptor>,
+    group: List<RpcInterceptor>,
+): IdempotentResponse {
+    val actor = context.principal
+    val name = context.procedure
+    suspend fun invoke(): IdempotentResponse {
+        if (key == null) return IdempotentResponse(dispatchPayload(name, actor, body).text(), false)
+        val principal = actor ?: throw RpcFailure(RpcError.UNAUTHENTICATED)
+        return checkNotNull(store).execute(
+            IdempotencyRequest(name, principal.subject, key, context.tenantId), body.text(),
+        ) { dispatchPayload(name, actor, body).text() }
+    }
+
+    if (interceptors.isEmpty() && group.isEmpty()) return invoke()
+    var replayed = false
+    val response = runInterceptors(interceptors + group, context) {
+        val result = invoke()
+        replayed = result.replayed
+        RpcResponse(result.body)
+    }
+    return IdempotentResponse(response.body, replayed)
 }
 
 internal fun ApplicationCall.identifier(header: String): String? {
@@ -465,7 +485,13 @@ internal suspend fun ApplicationCall.readRequest(
     limit: Int,
     compression: HttpCompression = HttpCompression(),
     allowCbor: Boolean = false,
-): String {
+): String = readPayload(limit, compression, allowCbor).text()
+
+private suspend fun ApplicationCall.readPayload(
+    limit: Int,
+    compression: HttpCompression,
+    allowCbor: Boolean,
+): RpcPayload {
     val type = request.headers[HttpHeaders.ContentType]?.substringBefore(';')?.trim()
     val format = when {
         type.equals(HttpContentFormat.JSON.mediaType, ignoreCase = true) -> HttpContentFormat.JSON
@@ -501,12 +527,12 @@ internal suspend fun ApplicationCall.readRequest(
     }
     return when (format) {
         HttpContentFormat.JSON -> try {
-            body.decodeToString(throwOnInvalidSequence = true)
+            RpcPayload(body.decodeToString(throwOnInvalidSequence = true))
         } catch (_: CharacterCodingException) {
             throw RpcFailure(RpcError.INVALID_REQUEST)
         }
         HttpContentFormat.CBOR -> try {
-            CborJson.decode(body).toString()
+            RpcPayload(CborJson.decode(body))
         } catch (_: IllegalArgumentException) {
             throw RpcFailure(RpcError.INVALID_REQUEST)
         }

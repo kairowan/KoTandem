@@ -34,7 +34,9 @@ private class SdkNameAllocator {
 
 private val sdkReservedNames = setOf(
     "RpcRoute", "KotandemTransport", "KotandemCallOptions", "KotandemUnknownValue",
-    "KotandemFetchTransportOptions", "KotandemHttpError", "createKoTandemFetchTransport",
+    "KotandemFetchTransportOptions", "KotandemReconnectOptions", "KotandemFrameworkErrorCode", "KotandemBusinessErrorCodes",
+    "KotandemBusinessErrorCode", "KotandemErrorCode", "KotandemHttpError",
+    "isKotandemError", "createKoTandemFetchTransport",
     "String", "Number", "Boolean", "Array", "ReadonlyArray", "Record", "Promise", "AsyncIterable",
     "Error", "Date", "Object", "Function", "Symbol", "RegExp", "JSON", "Math", "BigInt", "Map", "Set",
     "AbortSignal",
@@ -45,7 +47,7 @@ private val sdkReservedNames = setOf(
     "Substring", "Data", "URL", "UUID", "Decimal", "Task", "Sequence", "Collection", "Range",
     "ClosedRange", "Codable", "Encodable", "Decodable", "Equatable", "Hashable", "Sendable",
     "AsyncThrowingStream", "AsyncStream", "Result",
-    "KotandemSDKError", "KotandemFieldViolation", "KotandemRawError", "KotandemStandardEnvelope",
+    "KotandemSDKError", "KotandemErrorCode", "KotandemBusinessErrorCode", "KotandemFieldViolation", "KotandemRawError", "KotandemStandardEnvelope",
     "KotandemDeliveryEnvelope", "KotandemRouteInfo", "KotandemURLSessionTransportOptions",
     "KotandemURLSessionTransport", "KotandemClient", "KotandemValue",
 )
@@ -474,6 +476,31 @@ private fun swiftEnumCaseNames(values: List<String>, enumName: String): List<Str
             candidate = "value_$candidate"
         }
         if (candidate in swiftReservedWords) candidate += "Case"
+        if (candidate in used) {
+            val base = candidate
+            var index = 2
+            while ("${base}_$index" in used) index++
+            candidate = "${base}_$index"
+        }
+        used.add(candidate)
+        candidate
+    }
+}
+
+internal fun swiftCamelCaseNames(values: List<String>, enumName: String): List<String> {
+    val used = mutableSetOf(enumName, "CodingKeys", "rawValue")
+    return values.map { raw ->
+        val parts = raw.split('_').filter { it.isNotEmpty() }
+        var candidate = if (parts.isEmpty()) {
+            "value"
+        } else {
+            parts.mapIndexed { index, part ->
+                val cleaned = part.filter { it.isLetterOrDigit() }
+                if (cleaned.isEmpty()) "" else if (index == 0) cleaned.lowercase() else cleaned.replaceFirstChar { it.uppercaseChar() }
+            }.joinToString("")
+        }
+        if (candidate.isEmpty() || !candidate.first().isLetter()) candidate = "code_$candidate"
+        if (candidate in swiftReservedWords) candidate += "Code"
         if (candidate in used) {
             val base = candidate
             var index = 2

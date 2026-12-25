@@ -22,6 +22,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal class PostgresDatabase(
     private val database: Database,
     private val streams: PostgresStreamPool,
+    private val selector: SocketSelector?,
 ) : Database by database {
     override fun stream(
         sql: String,
@@ -78,6 +79,7 @@ internal class PostgresDatabase(
         } catch (error: Throwable) {
             if (failure == null) failure = error else failure.addSuppressed(error)
         }
+        selector?.shutdown()
         failure?.let { throw it }
     }
 }

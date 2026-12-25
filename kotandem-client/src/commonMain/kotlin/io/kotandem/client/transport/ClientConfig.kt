@@ -20,6 +20,8 @@ class ClientTimeouts internal constructor() {
 class ClientConfig internal constructor() {
     /** HTTP 成功与错误响应共用的字节上限，默认 2 MiB。 */
     var maxResponseBytes: Int = 2 * 1024 * 1024
+    /** 在发往网络前本地运行契约声明式与 [io.kotandem.contract.validation.Validatable] 预检，默认开启。 */
+    var validateRequests: Boolean = true
     internal val timeouts = ClientTimeouts()
     internal val retries = ClientRetry()
     internal var idempotentMethods: Set<String> = emptySet()
@@ -42,6 +44,7 @@ class ClientConfig internal constructor() {
     internal var maxBatchItems: Int = RpcBatchProtocol.DEFAULT_MAX_ITEMS
         private set
     internal val plugins = mutableListOf<ClientPlugin>()
+    internal val featurePlugins = linkedMapOf<String, InstalledClientFeaturePlugin<*>>()
 
     /** 设置各阶段的超时，显式指定的值必须有限且至少为一毫秒。 */
     fun timeout(configure: ClientTimeouts.() -> Unit) {
@@ -86,6 +89,19 @@ class ClientConfig internal constructor() {
     /** 按注册顺序安装请求插件，每个网络尝试都经过它们，不能覆盖身份和请求关联头。 */
     fun plugin(plugin: ClientPlugin) {
         plugins.add(plugin)
+    }
+
+    /** 安装对称的客户端功能插件并可选定制配置块；拓扑排序与依赖校验在创建客户端时统一执行。 */
+    fun <Config : Any> install(plugin: ClientFeaturePlugin<Config>, configure: Config.() -> Unit = {}) {
+        require(plugin.id !in featurePlugins) { "Duplicate client plugin ID: ${plugin.id}" }
+        featurePlugins[plugin.id] = InstalledClientFeaturePlugin(plugin, configure)
+    }
+
+    internal fun applyFeaturePlugins(): ClientConfig {
+        if (featurePlugins.isEmpty()) return this
+        val ordered = orderClientPlugins(featurePlugins.values.toList())
+        for (entry in ordered) entry.applyInto(this)
+        return this
     }
 
     /** 设置所有 HTTP 路由的共享挂载前缀，必须与服务端 Bindings.group 的嵌套前缀一致。 */

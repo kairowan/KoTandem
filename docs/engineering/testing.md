@@ -31,4 +31,13 @@ server.withClient { client ->
 }
 ```
 
-通用 Flow 可调用 `assertStreamPrefix(expected, timeoutMillis)`。数据库兼容性用例位于 `io.kotandem.test.database`。通用临时数据库、Repository 替身和契约兼容性断言仍待实现。
+通用 Flow 可调用 `assertStreamPrefix(expected, timeoutMillis)`。数据库兼容性用例位于 `io.kotandem.test.database`。
+
+## Repository 替身与内存记录数据库
+
+- [InMemoryEntityStore](../../kotandem-test/src/commonMain/kotlin/io/kotandem/test/database/InMemoryEntityStore.kt) 提供协程安全的内存仓储替身，支持主键与自定义唯一键冲突（抛出 `ConstraintViolation`）、乐观锁版本校验、逻辑删除过滤以及 `transaction { ... }` 异常自动回滚快照，适合毫秒级服务端单测。
+- [RecordingDatabase](../../kotandem-test/src/commonMain/kotlin/io/kotandem/test/database/TemporaryDatabase.kt) 与 `withRecordingDatabase(...)` 提供零外部依赖的临时内存 `Database`，支持 `REQUIRED` / `NESTED` 保存点 / `REQUIRES_NEW` 传播、`afterCommit` 回调以及 SQL 语句、参数与事务事件录屏断言。
+
+## 契约兼容性断言
+
+- [ContractCompatibilityAssertions](../../kotandem-test/src/commonMain/kotlin/io/kotandem/test/server/ContractCompatibilityAssertions.kt) 提供 `compareContractManifestJson`、`assertContractCompatible` 与 `assertContractBreaking`，可在 `commonTest` / `jvmTest` 中直接断言两份版本 1 `contract.json` 的演进兼容性与破坏性变更拦截。

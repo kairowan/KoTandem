@@ -49,7 +49,8 @@ internal fun planMigration(
     val moduleBuildPath = "$module/build.gradle.kts"
     val moduleBuildOriginal = moduleBuildOverride ?: readExisting(project.root, moduleBuildPath)
     var moduleBuild = moduleBuildOriginal
-    if (registrations.none { it.second == migrationPackage }) {
+    val usesAutoDiscovery = Regex("\\bapplication\\s*\\(").containsMatchIn(build)
+    if (!usesAutoDiscovery && registrations.none { it.second == migrationPackage }) {
         val serverLet = findServerLetBlock(build, module)
         build = if (serverLet != null) {
             appendToBlock(build, serverLet.second, "migrations($module, \"$migrationPackage\")")

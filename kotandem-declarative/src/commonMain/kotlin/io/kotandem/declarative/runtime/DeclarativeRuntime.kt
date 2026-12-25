@@ -12,10 +12,16 @@ import io.kotandem.data.transaction.Isolation
 import io.kotandem.data.transaction.Propagation
 import io.kotandem.data.transaction.SqlSession
 
+/** 将声明式 `@PublishChange` 产出的业务返回值投递到实时同步主题或外部消息总线。 */
+fun interface LiveChangePublisher {
+    /** 向指定 [topic] 发布一条已提交业务值 [value]。 */
+    suspend fun publish(topic: String, value: Any)
+}
+
 /**
  * Project Name: KoTandem
  * Class Name: DeclarativeRuntime
- * Description: 为生成的无反射声明式包装类提供授权、限流、缓存、事务与审计的运行期能力。
+ * Description: 为生成的无反射声明式包装类提供授权、限流、缓存、事务、审计与实时变更发布的运行期能力。
  *
  * 缓存键始终包含缓存名、当前已验证主体与生成器展开的参数模板；缺少请求上下文主体时拒绝缓存读取，
  * 因此授权检查必须先于缓存读取。限流默认仅在进程内计数，跨实例额度通过注入 [RateLimitBackend] 提供。
@@ -25,6 +31,7 @@ class DeclarativeRuntime(
     private val cache: DeclarativeCache? = null,
     private val rateLimits: RateLimitBackend = InMemoryRateLimitBackend(),
     private val audit: AuditLog? = null,
+    private val publisher: LiveChangePublisher? = null,
 ) {
     /** 按与 RPC 路由相同的语义核对角色与权限，任一组不满足时抛出稳定的 FORBIDDEN。 */
     suspend fun authorize(roles: List<String>, permissions: List<String>) {
@@ -126,6 +133,27 @@ class DeclarativeRuntime(
     suspend fun auditFailure(action: String, resource: String) {
         val target = audit ?: error("DeclarativeRuntime.audit is not configured")
         target.record(action, AuditResult.FAILURE, targetType = resource)
+    }
+
+    /** 将 `@PublishChange` 主题模板片段安全拼接为无空白、无控制字符的稳定主题名。 */
+    fun publishTopic(vararg parts: String?): String {
+        val joined = buildString {
+            for (part in parts) {
+                val segment = part ?: "null"
+                require(segment.none { it.isWhitespace() || it.isISOControl() }) {
+                    "Invalid publish topic segment"
+                }
+                append(segment)
+            }
+        }
+        require(joined.isNotBlank() && joined.length <= 128) { "Invalid publish topic" }
+        return joined
+    }
+
+    /** 向注入的 [LiveChangePublisher] 发布已提交业务变更。 */
+    suspend fun publishChange(topic: String, value: Any) {
+        val target = publisher ?: error("DeclarativeRuntime.publisher is not configured")
+        target.publish(topic, value)
     }
 }
 

@@ -11,6 +11,7 @@ import io.kotandem.monitoring.metrics.RpcRouteKey
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
@@ -23,6 +24,15 @@ import kotlin.test.assertFalse
  * Description: 复核日志字段白名单、容量边界、故障隔离与退出排空。
  */
 class MonitoringTest {
+    @Test
+    fun reusedLogBufferMatchesJsonEncodingForAsciiAndEscapedValues() {
+        val line = LogLine()
+        val values = (0..127).map { "a${it.toChar()}b" } + listOf("", "v1.user.get", "汉字", "🙂", "a\"\\\nb")
+        for (value in values) {
+            assertEquals("{\"procedure\":${JsonPrimitive(value)}}", line.encode { put("procedure", value) })
+        }
+    }
+
     @Test
     fun preservesCountersWhenQueueIsFullOrWriterFails() = runBlocking {
         val lines = mutableListOf<String>()
@@ -63,6 +73,22 @@ class MonitoringTest {
                 "notifications_total", "disconnects_total", "dropped_total", "write_failures_total"),
             json.keys,
         )
+    }
+
+    @Test
+    fun escapesStringsAndResetsTheLineAfterEachEvent() = runBlocking {
+        val lines = mutableListOf<String>()
+        val value = "quoted\"\\\n\t\u0000中文"
+        coroutineScope {
+            val sink = Monitoring(this) { lines.add(it) }
+            sink.record(RpcCompleted(200, 1, procedure = value))
+            sink.record(RpcCompleted(204, 0))
+            withPlugins(listOf(sink)) {}
+        }
+        assertEquals(2, lines.size)
+        assertEquals(false, lines.first().contains('\n'))
+        assertEquals(value, Json.parseToJsonElement(lines.first()).jsonObject.getValue("procedure").jsonPrimitive.content)
+        assertEquals(null, Json.parseToJsonElement(lines.last()).jsonObject["procedure"])
     }
 
     @Test

@@ -19,6 +19,10 @@ class SqlResultTest {
         assertFailsWith<IllegalStateException> { empty.one { long("id") } }
         assertFailsWith<IllegalStateException> { empty.many(listOf("name")) { text("name") } }
         assertFailsWith<IllegalStateException> { SqlResult(listOf("id", "id"), emptyList()).many { long("id") } }
+        val repeated = listOf("id", "id")
+        assertFailsWith<IllegalStateException> { SqlResult(repeated, emptyList()).oneOrNull(repeated) { long("id") } }
+        val projected = SqlResult(listOf("id", "name"), emptyList())
+        assertFailsWith<IllegalStateException> { projected.oneOrNull(repeated) { long("id") } }
     }
 
     @Test

@@ -92,10 +92,10 @@ class RequestContext(
 
 /** 校验并生成请求关联标识；只接受有界可见 ASCII，不把任意客户端文本带入日志。 */
 object RequestIds {
-    private val pattern = Regex("[A-Za-z0-9._:-]{1,64}")
-
     /** 判断外部传入的请求或追踪标识能否安全写入上下文与日志。 */
-    fun isValid(value: String): Boolean = pattern.matches(value)
+    fun isValid(value: String): Boolean = value.length in 1..64 && value.all {
+        it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '.' || it == '_' || it == ':' || it == '-'
+    }
 
     /** 生成随机请求编号，Worker 上并发调用互不依赖。 */
     fun next(): String = Random.Default.nextBytes(16).toHex()

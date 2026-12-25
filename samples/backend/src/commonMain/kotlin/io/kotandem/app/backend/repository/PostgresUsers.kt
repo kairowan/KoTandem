@@ -5,9 +5,12 @@ import io.kotandem.app.backend.persistence.UserRecords
 import io.kotandem.app.backend.query.findNextChange
 import io.kotandem.app.backend.query.lockProfileVersion
 import io.kotandem.app.backend.query.notificationsEnabled
+import io.kotandem.app.backend.query.renameAtVersion
 import io.kotandem.app.backend.query.updatesEnabled
 import io.kotandem.app.backend.query.userSnapshot
 import io.kotandem.app.backend.query.userVersion
+import io.kotandem.contract.error.RpcError
+import io.kotandem.contract.error.RpcFailure
 import io.kotandem.data.transaction.Database
 import io.kotandem.data.transaction.SqlSession
 import io.kotandem.feature.user.contract.dto.UserDto
@@ -35,13 +38,22 @@ internal class PostgresUsers(
     override suspend fun find(id: String): UserDto? = records.findById(id)?.toDto()
 
     override suspend fun rename(id: String, username: String, expectedVersion: Long?): UserDto? {
-        if (expectedVersion == null && invalidate == null) return records.updateById(id, username)?.toDto()
+        if (invalidate == null) {
+            if (expectedVersion == null) return records.updateById(id, username)?.toDto()
+            return database.transaction {
+                // PostgreSQL 等待并发写入后会复核版本条件。只有未命中才需区分用户缺失和版本冲突。
+                val updated = renameAtVersion(id, username, expectedVersion)
+                if (updated != null) return@transaction UserDto(updated.id, updated.username, updated.avatar)
+                if (userVersion(id) == null) return@transaction null
+                throw RpcFailure(RpcError.CONFLICT)
+            }
+        }
         return database.transaction {
             // 锁定即将被替换的版本，避免两个并发写入都清理同一个旧键。
             val previous = lockProfileVersion(id) ?: return@transaction null
             checkProfileVersion(expectedVersion, previous.revision)
             val updated = records.updateById(id, username) ?: return@transaction null
-            invalidate?.invoke(this, previous.eventId, profileKey(id, "${previous.revision}:${previous.transactionId}"))
+            invalidate.invoke(this, previous.eventId, profileKey(id, "${previous.revision}:${previous.transactionId}"))
             updated.toDto()
         }
     }

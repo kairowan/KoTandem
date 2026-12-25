@@ -25,6 +25,23 @@ class BackendConfigTest {
     }
 
     @Test
+    fun nativeGcTriggerIsValidatedAndRequiresRestart() {
+        assertEquals(60, load("TOKEN" to token).gcTriggerPercent)
+        for (value in listOf(51, 90, 100)) {
+            assertEquals(value, load("TOKEN" to token, "GC_TRIGGER_PERCENT" to value.toString()).gcTriggerPercent)
+        }
+        for (value in listOf("50", "101", "0.6", "")) {
+            val error = assertFailsWith<InvalidSetting> { load("TOKEN" to token, "GC_TRIGGER_PERCENT" to value) }
+            assertEquals("GC_TRIGGER_PERCENT", error.key)
+        }
+        val common = mapOf("TOKEN" to token, "POSTGRES" to "sample", "POOL_RELOAD_INTERVAL_MS" to "100")
+        val changed = common + ("GC_TRIGGER_PERCENT" to "90")
+        val next = Configuration { changed[it.removePrefix("KOTANDEM_")] }
+        val config = load(*common.toList().toTypedArray())
+        assertEquals("CONFIG_RESTART_REQUIRED", assertFailsWith<InvalidSetting> { config.reloadPool(next) }.key)
+    }
+
+    @Test
     fun driverSelectionIsOfflineAndRejectsMixedConnectionFields() {
         val sqlite = arrayOf("PG_DRIVER" to "sqlite", "PG_DATABASE" to "/private-marker/local.db")
         val embedded = load("TOKEN" to token, *sqlite)
@@ -72,6 +89,8 @@ class BackendConfigTest {
         for (bad in listOf("http://", "http://host:0", "https://private@host", "http://host:65536")) {
             assertEquals("OTLP_ENDPOINT", assertFailsWith<InvalidSetting> { config.reloadedEndpoint(next(bad)) }.key)
         }
+        val runtimeChange = next(endpoint, "GC_TRIGGER_PERCENT" to "90")
+        assertFailsWith<InvalidSetting> { config.reloadedEndpoint(runtimeChange) }
         val mixed = next(endpoint, "PG_POOL_SIZE" to "8")
         assertEquals("CONFIG_RESTART_REQUIRED", assertFailsWith<InvalidSetting> { config.reloadedEndpoint(mixed) }.key)
         assertFailsWith<InvalidSetting> { load("TOKEN" to token, "OTLP_RELOAD_INTERVAL_MS" to "100") }

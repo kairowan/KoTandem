@@ -1,6 +1,9 @@
 package io.kotandem.data.repository
 
+import io.kotandem.data.dialect.MySqlDialect
+import io.kotandem.data.dialect.PostgresDialect
 import io.kotandem.data.dialect.SqlDialect
+import io.kotandem.data.dialect.SqliteDialect
 import io.kotandem.data.statement.SqlParameter
 import io.kotandem.data.statement.SqlResult
 import io.kotandem.data.statement.SqlRow
@@ -55,9 +58,10 @@ class SqlTable<T : Any, K : Any>(
     internal val fields = columns.toList()
     internal val allowed = writable.toSet()
     internal val names = fields.map { it.name }
+    private val indices = names.withIndex().associate { it.value to it.index }
 
     init {
-        require(id in fields && names.distinct().size == fields.size)
+        require(id in fields && indices.size == fields.size)
         require(id !in allowed && fields.containsAll(allowed))
         require(managed.columns.all { it in fields && it !in allowed && it !== id }) { "Invalid managed column" }
     }
@@ -70,15 +74,40 @@ class SqlTable<T : Any, K : Any>(
     internal fun projection(dialect: SqlDialect): String =
         fields.joinToString { it.sql(dialect) }
 
+    private val postgres by lazy { TableSql(this, PostgresDialect) }
+    private val mysql by lazy { TableSql(this, MySqlDialect) }
+    private val sqlite by lazy { TableSql(this, SqliteDialect) }
+
+    // 自定义方言可能随上下文改变。只有内置单例可跨会话复用无绑定参数的单表描述。
+    internal fun statements(dialect: SqlDialect): TableSql = when {
+        dialect === PostgresDialect -> postgres
+        dialect === MySqlDialect -> mysql
+        dialect === SqliteDialect -> sqlite
+        else -> TableSql(this, dialect)
+    }
+
+    internal fun decodeSingle(result: SqlResult): T? = result.oneOrNull(names, indices, decode)
+
     /** 独立主键读取可由驱动执行单语句事务，已有事务内复用当前会话。 */
     suspend fun findById(context: RepositoryContext, key: K): T? {
-        val dialect = context.dialect
-        val fields = fieldSql(dialect)
-        val active = managed.active(fields)?.let { " AND $it" }.orEmpty()
-        val sql = "SELECT ${projection(dialect)} FROM ${sql(dialect)} " +
-            "WHERE ${id.sql(dialect)} = ${dialect.placeholder(1)}$active"
-        return context.readById(PrimaryKeyRead(sql, { id.encode(key) }) { it.oneOrNull(names, decode) })
+        val sql = statements(context.dialect).lookup
+        return context.readById(PrimaryKeyRead(sql, { id.encode(key) }, ::decodeSingle))
     }
+}
+
+/** 固定单表投影和主键条件。联表、筛选和写入参数始终由各次调用独立构造。 */
+internal class TableSql(table: SqlTable<*, *>, val dialect: SqlDialect) {
+    val source = QuerySource(table, dialect)
+    val id = source.fields.getValue(table.id)
+    val active = source.active?.let { " AND $it" }.orEmpty()
+    val lookup by lazy {
+        "SELECT ${source.projection} FROM ${source.from} WHERE $id = ${dialect.placeholder(1)}$active"
+    }
+    val upsertGuard by lazy {
+        table.managed.active(source.fields.mapValues { (_, column) -> "${source.from}.$column" })
+    }
+    val initial by lazy { table.managed.initial(dialect) }
+    val changes by lazy { table.managed.changes(dialect, source.fields) }
 }
 
 /** 收集写入白名单内的赋值，同一字段只能赋值一次。 */
@@ -96,20 +125,15 @@ class Assignments internal constructor(private val allowed: Set<Column<*>>) {
 class SqlRepository<T : Any, K : Any> internal constructor(
     private val session: SqlSession,
     private val table: SqlTable<T, K>,
+    private val statements: TableSql = table.statements(session.dialect),
 ) : SqlQuery<T>(
-    session, QuerySource(table, session.dialect), { table.decode(it.first()) },
+    session, statements.source, { table.decode(it.first()) },
 ) {
-    private val dialect: SqlDialect = session.dialect
-    private val tableSql: String = table.sql(dialect)
-    private val columnSql: Map<Column<*>, String> = table.fieldSql(dialect)
-    private val projection: String = table.projection(dialect)
-    private val activeCondition: String? = table.managed.active(columnSql)
-    private val active: String = activeCondition?.let { " AND $it" }.orEmpty()
-    private val upsertGuard: String? = table.managed.active(
-        columnSql.mapValues { (_, column) -> "$tableSql.$column" },
-    )
-    private val managedInitial: Map<Column<*>, String> = table.managed.initial(dialect)
-    private val managedChanges: List<Pair<String, String>> = table.managed.changes(dialect, columnSql)
+    private val dialect = statements.dialect
+    private val tableSql = statements.source.from
+    private val columnSql = statements.source.fields
+    private val projection = statements.source.projection
+    private val active = statements.active
     private val canReturn: Boolean = dialect.capabilities.supportsReturning
 
     /** 按主键读取一条记录。 */
@@ -134,7 +158,7 @@ class SqlRepository<T : Any, K : Any> internal constructor(
             val parameters = chunk.map { table.id.encode(it) }
             val placeholders = parameters.indices.joinToString { dialect.placeholder(it + 1) }
             val sql = "SELECT $projection FROM $tableSql " +
-                "WHERE ${table.id.sql(dialect)} IN ($placeholders)$active"
+                "WHERE ${statements.id} IN ($placeholders)$active"
             val rows = session.fetch(sql, *parameters.toTypedArray()).many(table.names, table.decode)
             for (row in rows) {
                 val key = table.id.encode(keyOf(row)).encoded
@@ -192,13 +216,13 @@ class SqlRepository<T : Any, K : Any> internal constructor(
         val changes = batch.fields.filter(update::contains).map {
             val column = it.sql(dialect)
             column to dialect.insertedValue(column)
-        } + managedChanges
+        } + statements.changes
         if (!canReturn) {
             require(conflictOn.all { it === table.id || it in batch.fields }) {
                 "This dialect requires conflict columns to be inserted"
             }
         }
-        val conflict = dialect.upsertClause(conflictOn.map { it.sql(dialect) }, changes, upsertGuard)
+        val conflict = dialect.upsertClause(conflictOn.map { it.sql(dialect) }, changes, statements.upsertGuard)
         if (canReturn) {
             val sql = insertStatement(batch, conflict, "1 AS upserted")
             return session.fetch(sql, *batch.parameters.toTypedArray()).values.size
@@ -208,6 +232,7 @@ class SqlRepository<T : Any, K : Any> internal constructor(
     }
 
     private fun insertStatement(batch: Batch, conflict: String, returning: String?): String {
+        val managedInitial = statements.initial
         val names = (listOf(table.id) + batch.fields + managedInitial.keys).joinToString {
             columnSql.getValue(it)
         }
@@ -226,8 +251,8 @@ class SqlRepository<T : Any, K : Any> internal constructor(
     private suspend fun selectById(id: K, includeDeleted: Boolean): T? {
         val condition = if (includeDeleted) "" else active
         val sql = "SELECT $projection FROM $tableSql " +
-            "WHERE ${table.id.sql(dialect)} = ${dialect.placeholder(1)}$condition"
-        return session.fetch(sql, table.id.encode(id)).oneOrNull(table.names, table.decode)
+            "WHERE ${statements.id} = ${dialect.placeholder(1)}$condition"
+        return table.decodeSingle(session.fetch(sql, table.id.encode(id)))
     }
 
     private suspend fun countUpsertMatches(batch: Batch, conflictOn: List<Column<*>>): Int {
@@ -239,8 +264,7 @@ class SqlRepository<T : Any, K : Any> internal constructor(
                 "${column.sql(dialect)} = ${dialect.placeholder(parameters.size)}"
             }
         }
-        val guard = activeCondition?.let { " AND $it" }.orEmpty()
-        val sql = "SELECT COUNT(*) AS upserted FROM $tableSql WHERE ($predicates)$guard"
+        val sql = "SELECT COUNT(*) AS upserted FROM $tableSql WHERE ($predicates)$active"
         return session.fetch(sql, *parameters.toTypedArray()).one(listOf("upserted")) { int("upserted") }
     }
 
@@ -254,14 +278,14 @@ class SqlRepository<T : Any, K : Any> internal constructor(
             val cases = batch.keys.joinToString(" ") { start ->
                 "WHEN ${dialect.placeholder(start)} THEN ${dialect.placeholder(start + index + 1)}"
             }
-            "${field.sql(dialect)} = CASE ${table.id.sql(dialect)} $cases ELSE ${field.sql(dialect)} END"
-        } + managedChanges.map { (column, value) -> "$column = $value" }
+            "${field.sql(dialect)} = CASE ${statements.id} $cases ELSE ${field.sql(dialect)} END"
+        } + statements.changes.map { (column, value) -> "$column = $value" }
         val parameters = batch.parameters + batch.keys.map { batch.parameters[it - 1] }
         val ids = batch.keys.mapIndexed { index, _ ->
             dialect.placeholder(batch.parameters.size + index + 1)
         }.joinToString()
         val sql = "UPDATE $tableSql SET ${changes.joinToString()} " +
-            "WHERE ${table.id.sql(dialect)} IN ($ids)$active"
+            "WHERE ${statements.id} IN ($ids)$active"
         if (!canReturn) return session.execute(sql, *parameters.toTypedArray())
         return session.fetch("$sql RETURNING 1 AS updated", *parameters.toTypedArray()).values.size
     }
@@ -297,17 +321,13 @@ class SqlRepository<T : Any, K : Any> internal constructor(
         val entries = Assignments(table.allowed).apply(values).entries
         require(entries.isNotEmpty()) { "Empty update" }
         val changes = entries.keys.mapIndexed { index, field ->
-            "${field.sql(dialect)} = ${dialect.placeholder(index + 1)}"
-        } + managedChanges.map { (column, value) -> "$column = $value" }
-        val where = "${table.id.sql(dialect)} = ${dialect.placeholder(entries.size + 1)}" +
-            table.managed.active(columnSql)?.let { " AND $it" }.orEmpty()
+            "${columnSql.getValue(field)} = ${dialect.placeholder(index + 1)}"
+        } + statements.changes.map { (column, value) -> "$column = $value" }
+        val where = "${statements.id} = ${dialect.placeholder(entries.size + 1)}$active"
         val guard = table.managed.guard(dialect, expectedVersion, entries.size + 2)
         val params = entries.values + keyParameters(id, expectedVersion)
         val sql = "UPDATE $tableSql SET ${changes.joinToString()} WHERE $where$guard"
-        if (canReturn) return session.fetch("$sql RETURNING $projection", *params.toTypedArray()).oneOrNull(
-            table.names,
-            table.decode,
-        )
+        if (canReturn) return table.decodeSingle(session.fetch("$sql RETURNING $projection", *params.toTypedArray()))
         val affected = session.execute(sql, *params.toTypedArray())
         return if (affected == 0) null else selectById(id, includeDeleted = false)
     }
@@ -317,19 +337,15 @@ class SqlRepository<T : Any, K : Any> internal constructor(
         val guard = table.managed.guard(dialect, expectedVersion, 2)
         val operation = table.managed.deleted?.let {
             val changes = listOf("${it.sql(dialect)} = TRUE") +
-                managedChanges.map { (column, value) -> "$column = $value" }
+                statements.changes.map { (column, value) -> "$column = $value" }
             "UPDATE $tableSql SET ${changes.joinToString()}"
         } ?: "DELETE FROM $tableSql"
-        val where = "${table.id.sql(dialect)} = ${dialect.placeholder(1)}" +
-            table.managed.active(columnSql)?.let { " AND $it" }.orEmpty()
+        val where = "${statements.id} = ${dialect.placeholder(1)}$active"
         val sql = "$operation WHERE $where$guard"
         val parameters = keyParameters(id, expectedVersion).toTypedArray()
-        if (canReturn) return session.fetch("$sql RETURNING $projection", *parameters).oneOrNull(
-            table.names,
-            table.decode,
-        )
+        if (canReturn) return table.decodeSingle(session.fetch("$sql RETURNING $projection", *parameters))
         val before = session.fetch(
-            "SELECT $projection FROM $tableSql WHERE ${table.id.sql(dialect)} = ${dialect.placeholder(1)}$active FOR UPDATE",
+            "SELECT $projection FROM $tableSql WHERE ${statements.id} = ${dialect.placeholder(1)}$active FOR UPDATE",
             table.id.encode(id),
         ).oneOrNull(table.names, table.decode) ?: return null
         val affected = session.execute(sql, *parameters)

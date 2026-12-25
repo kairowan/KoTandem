@@ -42,20 +42,23 @@ def verify_migrations(target, info, sql, directory):
         assert result.returncode == code, (result.stdout, result.stderr)
         return json.loads(result.stdout)
 
-    assert run("--migration-status") == {"event": "migration.status", "version": 0, "applied": 0, "pending": 11}
+    assert run("--migration-status") == {"event": "migration.status", "version": 0, "applied": 0, "pending": 13}
     assert sql("-Atc", "SELECT to_regnamespace('kotandem') IS NULL").strip() == "t"
     with ThreadPoolExecutor(2) as workers:
         results = list(workers.map(run, ["--migrate", "--migrate"]))
-    assert sorted(item["applied"] for item in results) == [0, 11]
-    assert all(item["event"] == "migration.complete" and item["version"] == 11 for item in results)
+    assert sorted(item["applied"] for item in results) == [0, 13]
+    assert all(item["event"] == "migration.complete" and item["version"] == 13 for item in results)
     assert run("--migration-status")["pending"] == 0
     sql("-c", "UPDATE kotandem.users SET username = 'Preserved' WHERE id = '10001'")
     assert run("--migrate")["applied"] == 0
     assert sql("-Atc", "SELECT username FROM kotandem.user_updates").strip() == "Preserved"
-    assert sql("-Atc", "SELECT count(*) FROM kotandem.kotandem_migrations").strip() == "11"
+    assert sql("-Atc", "SELECT count(*) FROM kotandem.kotandem_migrations").strip() == "13"
+    assert sql("-Atc", "SELECT 'security_invoker=true' = ANY(reloptions) FROM pg_catalog.pg_class "
+                       "WHERE oid = 'kotandem.active_sessions'::regclass AND relkind = 'v'").strip() == "t"
     assert sql("-Atc", "SELECT count(*) FROM kotandem.inbox_messages").strip() == "0"
     assert sql("-Atc", "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'kotandem' "
                        "AND table_name = 'outbox_messages' AND column_name IN ('lease_id', 'version')").strip() == "2"
+    verify_history_window(sql)
     sql("-c", "ALTER TABLE kotandem.users ALTER COLUMN username DROP NOT NULL")
     assert run("--migrate", code=3) == {
         "event": "schema.invalid", "field": "kotandem.users.username", "reason": "nullability"}
@@ -67,6 +70,64 @@ def verify_migrations(target, info, sql, directory):
     for command in ("--migration-status", "--migrate"):
         assert run(command, code=3) == {"event": "migration.conflict", "reason": "history"}
     print("Read-only status, concurrent migration, checksum, idempotence and startup validation passed")
+
+
+def verify_history_window(sql):
+    # Use a single session so both the test role and the synthetic profiles disappear on rollback.
+    rows = sql("-qAtc", """
+        BEGIN;
+        INSERT INTO kotandem.users(id, username) VALUES ('window', 'seed'), ('other', 'seed');
+        UPDATE kotandem.users SET username = 'untouched' WHERE id = 'other';
+        DO $$ BEGIN
+            FOR i IN 1..128 LOOP
+                UPDATE kotandem.users SET username = i::text, avatar = 'old' WHERE id = 'window';
+            END LOOP;
+        END $$;
+        SAVEPOINT full_window;
+        UPDATE kotandem.users SET username = 'new', avatar = NULL WHERE id = 'window';
+        SELECT count(*), min(revision), max(revision) FROM kotandem.user_updates WHERE user_id = 'window';
+        SELECT username, avatar IS NULL FROM kotandem.user_updates WHERE user_id = 'window' AND revision = 129;
+        SELECT n_tup_upd FROM pg_stat_xact_user_tables WHERE relid = 'kotandem.user_updates'::regclass;
+        ROLLBACK TO full_window;
+        SELECT count(*), min(revision), max(revision) FROM kotandem.user_updates WHERE user_id = 'window';
+        SELECT username, avatar FROM kotandem.user_updates WHERE user_id = 'window' AND revision = 1;
+
+        DELETE FROM kotandem.user_updates WHERE user_id = 'window' AND revision = 1;
+        UPDATE kotandem.users SET username = 'gap' WHERE id = 'window';
+        CREATE ROLE history_writer;
+        GRANT USAGE ON SCHEMA kotandem TO history_writer;
+        GRANT SELECT, UPDATE ON kotandem.users TO history_writer;
+        GRANT SELECT, INSERT, DELETE ON kotandem.user_updates TO history_writer;
+        SET LOCAL ROLE history_writer;
+        UPDATE kotandem.users SET username = 'legacy' WHERE id = 'window';
+        RESET ROLE;
+        SELECT count(*), min(revision), max(revision) FROM kotandem.user_updates WHERE user_id = 'window';
+        SELECT username FROM kotandem.user_updates WHERE user_id = 'window' AND revision >= 129 ORDER BY revision;
+        SELECT username FROM kotandem.user_updates WHERE user_id = 'other';
+
+        INSERT INTO kotandem.user_updates(user_id, revision, username) VALUES ('window', 1, 'imported');
+        DO $$ BEGIN
+            FOR i IN 131..256 LOOP
+                UPDATE kotandem.users SET username = i::text WHERE id = 'window';
+            END LOOP;
+        END $$;
+        SELECT count(*), min(revision), max(revision) FROM kotandem.user_updates WHERE user_id = 'window';
+
+        GRANT UPDATE ON kotandem.user_updates TO history_writer;
+        ALTER TABLE kotandem.user_updates ENABLE ROW LEVEL SECURITY;
+        CREATE POLICY read_history ON kotandem.user_updates FOR SELECT USING (true);
+        CREATE POLICY add_history ON kotandem.user_updates FOR INSERT WITH CHECK (true);
+        CREATE POLICY drop_history ON kotandem.user_updates FOR DELETE USING (true);
+        CREATE POLICY deny_change ON kotandem.user_updates FOR UPDATE USING (true) WITH CHECK (false);
+        SET LOCAL ROLE history_writer;
+        UPDATE kotandem.users SET username = 'policy' WHERE id = 'window';
+        SELECT count(*), min(revision), max(revision) FROM kotandem.user_updates WHERE user_id = 'window';
+        SELECT username FROM kotandem.user_updates WHERE user_id = 'window' AND revision = 257;
+        ROLLBACK;
+    """).splitlines()
+    assert rows == ["128|2|129", "new|t", "1", "128|1|128", "1|old", "128|3|130", "gap", "legacy",
+                    "untouched", "128|129|256", "128|130|257", "policy"], rows
+    print("History reuse, rollback, gaps, periodic cleanup, privileges, row policies and user isolation passed")
 
 
 def verify(target, env, info, sql):
@@ -115,6 +176,7 @@ def verify(target, env, info, sql):
     assert all(value not in partial.stdout + partial.stderr for value in (token, info, "/missing"))
     sql("-f", ROOT / "samples/backend/sql/010_inbox.sql")
     sql("-f", ROOT / "samples/backend/sql/011_message_archive.sql")
+    sql("-f", ROOT / "samples/backend/sql/012_user_update_window.sql")
     tests = ROOT / "kotandem-data-postgres/build/integration/bin" / target / "debugTest/test.kexe"
     result = subprocess.run([tests], env=dict(env, KOTANDEM_TEST_POSTGRES=info),
                             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=35)
@@ -154,6 +216,13 @@ def verify(target, env, info, sql):
     updates = [e for e in statements if e["operation"] == "UPDATE" and e["parameter_count"] == 2]
     assert [(e["outcome"], transactions[e["transaction_id"]]) for e in updates] == [
         ("FAILURE", "ROLLED_BACK"), ("SUCCESS", "COMMITTED")]
+    # Count driver calls inside each transaction. The replay lookup needs a fresh snapshot after the lock.
+    for update in updates:
+        operations = [e["operation"] for e in statements if e.get("transaction_id") == update["transaction_id"]]
+        expected = ["WITH", "SELECT", "UPDATE"]
+        if update["outcome"] == "SUCCESS":
+            expected.append("INSERT")
+        assert operations == expected, operations
     assert sql("-Atc", "SELECT username FROM kotandem.users WHERE id = '10001'").strip() == name
 
 
@@ -181,22 +250,66 @@ def verify_idempotency(target, info, sql):
     def update(port, username, key=None):
         return request(port, "v1.user.update", {"id": "10001", "request": {"username": username}}, key)
 
+    def versioned(port, version, key):
+        return request(port, "v1.user.update.versioned", {
+            "id": "10001", "request": {"username": "Versioned"}, "expectedVersion": version,
+        }, key)
+
+    counters = {}
+    first_version_key = "version-" + secrets.token_hex(8)
+    keys = ["race-" + secrets.token_hex(8) for _ in range(4)]
+    with running_backend(target, token, postgres=info, database_counters=counters, sensitive=(first_version_key,)) as port:
+        before = revision()
+        changed = versioned(port, before, first_version_key)
+        assert changed == (200, {"id": "10001", "username": "Versioned"}, None), changed
+        assert revision() == before + 1
+    # Purge/lock, lookup, conditional update and save. No preliminary SELECT FOR UPDATE.
+    assert counters["rpc_total"] == counters["transactions_total"] == 1 and counters["sql_total"] == 4, counters
+
     first_key = "idem-" + secrets.token_hex(8)
     concurrent_key = "concurrent-" + secrets.token_hex(8)
     failure_key = "failure-" + secrets.token_hex(8)
     persisted_key = "persisted-" + secrets.token_hex(8)
     secrets_to_hide = (first_key, concurrent_key, failure_key, persisted_key, "Idempotent", "Concurrent", "Persisted")
-    with running_backend(target, token, postgres=info, sensitive=secrets_to_hide) as port:
+    with running_backend(target, token, postgres=info, sensitive=(*secrets_to_hide, first_version_key, *keys)) as port:
+        assert versioned(port, before, first_version_key) == (200, changed[1], "true")
+        current = revision()
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            races = list(workers.map(lambda key: versioned(port, current, key), keys))
+        assert races.count(changed) == 1 and races.count((409, {"code": "conflict"}, None)) == 3, races
+        assert revision() == current + 1
+        winner = keys[races.index(changed)]
+        assert versioned(port, current, winner) == (200, changed[1], "true")
+        retry = next(key for key in keys if key != winner)
+        assert versioned(port, current + 1, retry) == changed
+        assert revision() == current + 2
+
         first = update(port, "Idempotent", first_key)
         assert first[0] == 200 and first[1] == {"id": "10001", "username": "Idempotent"} and first[2] is None, first
         after_first = revision()
         replay = update(port, "Idempotent", first_key)
         assert replay == (200, first[1], "true") and revision() == after_first, replay
+        # A failed call must roll back the purge. A replay still purges at most 32 expired keys.
+        expired_prefix = "expired-" + secrets.token_hex(8) + "-"
+
+        def expired_count():
+            return int(sql("-Atc", "SELECT count(*) FROM kotandem.idempotency_keys "
+                                   f"WHERE idempotency_key LIKE '{expired_prefix}%'"))
+
+        sql("-c", "INSERT INTO kotandem.idempotency_keys "
+                  "(tenant, procedure, principal, idempotency_key, request_body, response_body, expires_at) "
+                  f"SELECT tenant, procedure, principal, '{expired_prefix}' || n, request_body, response_body, "
+                  "now() - interval '1 second' FROM kotandem.idempotency_keys CROSS JOIN generate_series(1, 33) AS n "
+                  f"WHERE idempotency_key = '{first_key}'")
         conflict = update(port, "Changed", first_key)
         assert conflict == (409, {"code": "conflict"}, None) and revision() == after_first, conflict
+        assert expired_count() == 33
+        assert update(port, "Idempotent", first_key) == replay
+        assert expired_count() == 1
 
         fresh = update(port, "Idempotent", "fresh-" + secrets.token_hex(8))
         assert fresh[0] == 200 and fresh[2] is None and revision() == after_first + 1, fresh
+        assert expired_count() == 0
         missing = update(port, "Legacy")
         assert missing == (400, {"code": "invalid_request"}, None), missing
 

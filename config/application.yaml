@@ -13,6 +13,9 @@ kotandem:
     timeout:
       requestMillis: 10000
       queueMillis: 500
+  # 示例 Native 服务的回收触发点占目标堆的百分比，仅在启动时应用。
+  runtime:
+    gcTriggerPercent: 60
   logging:
     capacity: 256
   # 启用 OTLP/HTTP 增量追踪导出；未配置 endpoint 时不启动网络发送。

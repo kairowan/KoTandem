@@ -87,6 +87,42 @@ def verify_accounts(target, info, sql, check_revocation=None, settings=None):
         for token in private[1:]:
             assert token not in stored and hashlib.sha256(token.encode()).hexdigest() in stored
 
+    if info is not None:
+        def check_lookup(transactions, connection=info, **overrides):
+            nonlocal port
+            counters = {}
+            with running_backend(target, None, postgres=connection, sensitive=private, database_counters=counters,
+                                 settings=dict(settings or {}, **overrides)) as port:
+                assert read(alice)["username"] == "Member"
+                assert read(bob)["id"] == bob["userId"]
+            assert counters["rpc_total"] == 2 and counters["sql_total"] == 4, counters
+            assert counters["transactions_total"] == transactions, counters
+
+        check_lookup(2)
+        sql("-f", ROOT / "samples/backend/sql/013_active_sessions.sql")
+        check_lookup(0)
+        check_lookup(2, KOTANDEM_PG_TRANSACTION_TIMEOUT_MS="5000")
+        check_lookup(2, KOTANDEM_POOL_RELOAD_INTERVAL_MS="60000")
+        # An application role can still use the original join before the view grant is deployed.
+        query("CREATE ROLE session_reader LOGIN")
+        query("GRANT USAGE ON SCHEMA kotandem TO session_reader")
+        query("GRANT SELECT ON ALL TABLES IN SCHEMA kotandem TO session_reader")
+        query("REVOKE SELECT ON kotandem.active_sessions FROM session_reader")
+        reader = info + " user=session_reader"
+        check_lookup(2, reader)
+        query("GRANT SELECT ON kotandem.active_sessions TO session_reader")
+        check_lookup(0, reader)
+        query("ALTER VIEW kotandem.active_sessions SET (security_invoker = false)")
+        try:
+            check_lookup(2, reader)
+        finally:
+            query("ALTER VIEW kotandem.active_sessions SET (security_invoker = true)")
+        query("ALTER TABLE kotandem.sessions ENABLE ROW LEVEL SECURITY")
+        try:
+            check_lookup(2)
+        finally:
+            query("ALTER TABLE kotandem.sessions DISABLE ROW LEVEL SECURITY")
+
     with running_backend(target, None, postgres=info, sensitive=private, settings=settings) as port:
         assert read(alice)["username"] == "Member"
         rotated = refresh(alice)
@@ -121,6 +157,7 @@ def verify_accounts(target, info, sql, check_revocation=None, settings=None):
         assert sorted(status for status, _ in results) == [200, 401]
         read(next(pair for status, pair in results if status == 200), 401)
         query("UPDATE kotandem.sessions SET refresh_until = now() - interval '1 second'")
+        read(bob, 401)
         refresh(bob, 401)
         read(bob, 401)
         for args, expected in [

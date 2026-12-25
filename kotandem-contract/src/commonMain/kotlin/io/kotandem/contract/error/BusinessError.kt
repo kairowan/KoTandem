@@ -2,6 +2,11 @@ package io.kotandem.contract.error
 
 import io.kotandem.contract.validation.FieldViolation
 
+/** 声明接口或方法可能返回的稳定业务错误码，供契约清单、兼容性检查与多端 SDK 生成强类型错误常量。 */
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION)
+@Retention(AnnotationRetention.SOURCE)
+annotation class ErrorCodes(vararg val codes: String)
+
 /** 应用声明的稳定业务错误；默认 HTTP 400，可按需要覆盖为 4xx/5xx。 */
 interface BusinessError {
     /** 跨端稳定的业务错误码，而不是展示文案。 */

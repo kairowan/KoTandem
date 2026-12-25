@@ -2,24 +2,24 @@
 
 package io.kotandem.data.postgres.connection
 
+import io.kotandem.data.postgres.connection.readiness.kt_poll_fd
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointerVar
+import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.alloc
-import kotlinx.cinterop.convert
 import kotlinx.cinterop.get
 import kotlinx.cinterop.invoke
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.toKString
+import kotlinx.cinterop.value
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import platform.posix.POLLIN
-import platform.posix.poll
-import platform.posix.pollfd
 
 /**
  * 用池外独占连接监听一个小写 ASCII 频道，直到取消或连接失败。频道最长 63 字符。
@@ -51,9 +51,7 @@ suspend fun listenPostgresPartitions(
         check(fd >= 0) { "PostgreSQL listener socket unavailable" }
         onListening()
         memScoped {
-            val descriptor = alloc<pollfd>()
-            descriptor.fd = fd
-            descriptor.events = POLLIN.convert()
+            val revents = alloc<IntVar>()
             while (true) {
                 ensureActive()
                 // LISTEN 返回时 libpq 可能已经缓存通知，先清空再等待套接字可读。
@@ -72,10 +70,10 @@ suspend fun listenPostgresPartitions(
                 }
                 if (broadcast) onNotifications(null)
                 else if (partitions.isNotEmpty()) onNotifications(partitions)
-                val ready = poll(descriptor.ptr, 1.convert(), 250)
+                val ready = kt_poll_fd(fd, POLLIN, 250, revents.ptr)
                 check(ready >= 0) { "PostgreSQL listener poll failed" }
                 if (ready > 0) {
-                    check(descriptor.revents.toInt() and POLLIN != 0 && pq.consume(handle) == 1) {
+                    check(revents.value and POLLIN != 0 && pq.consume(handle) == 1) {
                         "PostgreSQL listener disconnected"
                     }
                 }

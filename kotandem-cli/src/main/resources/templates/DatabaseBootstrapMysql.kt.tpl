@@ -10,7 +10,7 @@ import io.kotandem.data.schema.MigrationStatus
 import io.kotandem.data.transaction.Database
 
 /** 按脱敏配置打开 MySQL/MariaDB 连接池，未提供主机或库名时返回 null。 */
-internal fun openConfiguredDatabase(configuration: Configuration): Database? {
+internal actual fun openConfiguredDatabase(configuration: Configuration): Database? {
     val host = configuration["PG_HOST"]?.takeIf { it.isNotBlank() } ?: return null
     val database = configuration["PG_DATABASE"]?.takeIf { it.isNotBlank() } ?: return null
     val username = configuration["PG_USERNAME"]?.takeIf { it.isNotBlank() } ?: return null

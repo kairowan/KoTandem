@@ -13,3 +13,7 @@ if (providers.gradleProperty("koPostgresTest").orNull == "true") {
     layout.buildDirectory.set(layout.projectDirectory.dir("build/integration"))
     kotlin.sourceSets.matching { it.name == "nativeTest" }.configureEach { kotlin.srcDir("src/postgresTest/kotlin") }
 }
+
+kotlin.targets.withType<org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget>().configureEach {
+    compilations.getByName("main").cinterops.create("readiness")
+}

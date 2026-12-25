@@ -11,6 +11,7 @@ import io.kotandem.data.error.DeadlockDetected
 import io.kotandem.data.error.SerializationFailure
 import io.kotandem.data.error.TransactionTimeout
 import io.kotandem.data.dialect.PostgresDialect
+import io.kotandem.data.postgres.connection.readiness.kt_poll_fd
 import io.kotandem.data.statement.SqlResult
 import io.kotandem.data.statement.SqlTelemetry
 import io.kotandem.data.transaction.Database
@@ -22,15 +23,19 @@ import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.MemScope
+import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.convert
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.invoke
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
 import kotlinx.cinterop.set
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import platform.posix.POLLIN
 
 internal const val CONNECTION_OK = 0
 internal const val COMMAND_OK = 1
@@ -47,6 +52,8 @@ internal val pq by lazy { Libpq() }
  * 创建惰性连接池，调用方负责关闭。连接配置由应用注入，禁止向客户端和日志转发。
  * [idleTimeoutMillis] 从归还起计算，[maxLifetimeMillis] 从建连起计算，分别可设为零关闭对应限制。
  * [nonBlocking] 为 true 时使用 libpq 非阻塞查询；false 保留旧的同步驱动路径。
+ * [reusePrimaryKeyReads] 仅在直连且生成的主键查询无会话副作用时开启。复用最近一条匿名预编译语句，
+ * 连续成功的主键读不重置会话。带有修改会话的视图、函数、RLS 策略或事务代理时应保持默认关闭。
  * [streamCapacity] 限制独立流式连接的数量，默认 1；流式查询等待专用名额最多 [acquireTimeoutMillis]，
  * 不占用普通连接池名额，也始终使用独立异步连接而不受 [nonBlocking] 影响。
  */
@@ -60,22 +67,25 @@ fun postgres(
     telemetry: SqlTelemetry? = null,
     nonBlocking: Boolean = true,
     streamCapacity: Int = 1,
+    reusePrimaryKeyReads: Boolean = false,
 ): Database {
     require(connectionInfo.isNotBlank() && '\u0000' !in connectionInfo) { "Invalid database configuration" }
     require(streamCapacity > 0) { "Invalid stream capacity" }
+    val selector = if (nonBlocking && capacity > 1) SocketSelector() else null
     val pool = ConnectionPool(
         capacity, Dispatchers.IO, acquireTimeoutMillis, idleTimeoutMillis, maxLifetimeMillis,
         transactionTimeoutMillis = transactionTimeoutMillis, telemetry = telemetry,
         dialect = PostgresDialect,
     ) {
-        if (nonBlocking) openAsyncConnection(connectionInfo)
-        else PostgresConnection(openConnection(connectionInfo))
+        if (nonBlocking) openAsyncConnection(connectionInfo, reusePrimaryKeyReads, selector)
+        else PostgresConnection(openConnection(connectionInfo), reusePrimaryKeyReads)
     }
     return PostgresDatabase(
         pool,
         PostgresStreamPool(streamCapacity, acquireTimeoutMillis) {
             openAsyncConnectionCancellable(connectionInfo)
         },
+        selector,
     )
 }
 
@@ -92,9 +102,11 @@ fun postgresAsync(
     transactionTimeoutMillis: Long = 0,
     telemetry: SqlTelemetry? = null,
     streamCapacity: Int = 1,
+    reusePrimaryKeyReads: Boolean = false,
 ): Database = postgres(
     connectionInfo, capacity, acquireTimeoutMillis, idleTimeoutMillis, maxLifetimeMillis,
     transactionTimeoutMillis, telemetry, nonBlocking = true, streamCapacity = streamCapacity,
+    reusePrimaryKeyReads = reusePrimaryKeyReads,
 )
 
 internal fun MemScope.strings(values: List<String?>): Strings {
@@ -127,9 +139,24 @@ internal fun openConnection(info: String): COpaquePointer = memScoped {
  * Class Name: PostgresConnection
  * Description: 独占一个 PGconn，以文本参数执行单条语句并在释放结果前复制所有返回值。
  */
-internal open class PostgresConnection(protected val handle: COpaquePointer) : SingleReadConnection, SavepointConnection {
+internal open class PostgresConnection(
+    protected val handle: COpaquePointer,
+    protected val reusePrimaryKeyReads: Boolean = false,
+) : SingleReadConnection, SavepointConnection {
+    // 只有独立主键读成功且已回到 IDLE 才保留此标记。任意其他命令和失败均回到完整清理路径。
+    protected var primaryKeyPlan: String? = null
+
+    protected fun cleanReadSession(): Boolean {
+        if (primaryKeyPlan == null) return false
+        val fd = pq.socket(handle)
+        if (fd < 0) return false
+        // 空闲连接上已有输入、挂断或错误时仍通过 DISCARD 探活。
+        return kt_poll_fd(fd, POLLIN, 0, null) == 0
+    }
+
     override fun prepareForReuse(): Boolean {
         if (pq.status(handle) != CONNECTION_OK || pq.transactionStatus(handle) != IDLE) return false
+        if (cleanReadSession()) return true
         // 清理会话本身就是一次往返。连接在空闲期间断开时，可在任何业务语句执行前替换。
         try {
             execute("DISCARD ALL")
@@ -162,8 +189,9 @@ internal open class PostgresConnection(protected val handle: COpaquePointer) : S
     }
 
     override fun readById(read: PrimaryKeyRead<*>): SqlResult {
-        val rows = execute(read.sql, listOf(read.parameter().encoded))
+        val rows = execute(read.sql, listOf(read.parameter().encoded), primaryKey = reusePrimaryKeyReads)
         check(pq.transactionStatus(handle) == IDLE) { "PostgreSQL connection not idle" }
+        if (reusePrimaryKeyReads) primaryKeyPlan = read.sql
         return rows
     }
 
@@ -199,13 +227,20 @@ internal open class PostgresConnection(protected val handle: COpaquePointer) : S
         sql: String,
         parameters: List<String?> = emptyList(),
         expectedCommand: String? = null,
+        primaryKey: Boolean = false,
     ): SqlResult = memScoped {
+        val previous = primaryKeyPlan
+        primaryKeyPlan = null
         val values = if (parameters.isEmpty()) null else strings(parameters)
-        val result = pq.exec(handle, sql.cstr.ptr, parameters.size, null, values, null, null, 0)
-            ?: run {
-                if (pq.status(handle) != CONNECTION_OK) throw DatabaseUnavailable()
-                error("PostgreSQL execution failed")
-            }
+        // PQexecParams 在同一次往返解析并执行匿名语句，只有连续命中时才单独绑定。
+        val result = if (primaryKey && previous == sql) {
+            pq.execPrepared(handle, "".cstr.ptr, 1, values, null, null, 0)
+        } else {
+            pq.exec(handle, sql.cstr.ptr, parameters.size, null, values, null, null, 0)
+        } ?: run {
+            if (pq.status(handle) != CONNECTION_OK) throw DatabaseUnavailable()
+            error("PostgreSQL execution failed")
+        }
         try {
             postgresResult(handle, result, expectedCommand)
         } finally {

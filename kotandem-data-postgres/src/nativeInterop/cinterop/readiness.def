@@ -1,0 +1,73 @@
+package = io.kotandem.data.postgres.connection.readiness
+---
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdint.h>
+#include <unistd.h>
+
+static inline int kt_poll_fd(int fd, int events, int timeout_millis, int *revents_out) {
+    struct pollfd pfd;
+    pfd.fd = fd;
+    pfd.events = (short)events;
+    pfd.revents = 0;
+    int rc = poll(&pfd, 1, timeout_millis);
+    if (revents_out != NULL) *revents_out = (int)pfd.revents;
+    return rc;
+}
+
+// 只交给内核递增的登记编号。PGconn 和协程引用始终留在调用方。
+#ifdef __APPLE__
+#include <sys/event.h>
+static inline int kt_open_queue(void) {
+    int q = kqueue();
+    if (q >= 0 && fcntl(q, F_SETFD, FD_CLOEXEC) < 0) { close(q); return -1; }
+    return q;
+}
+static inline int kt_change(int q, int fd, int filter, int flags, long long id) {
+    struct kevent change;
+    EV_SET(&change, fd, filter, flags, 0, 0, (void *)(uintptr_t)id);
+    int rc;
+    do { rc = kevent(q, &change, 1, NULL, 0, NULL); } while (rc < 0 && errno == EINTR);
+    return rc;
+}
+static inline void kt_unwatch(int q, int fd, int events) {
+    if (events & POLLIN) kt_change(q, fd, EVFILT_READ, EV_DELETE, 0);
+    if (events & POLLOUT) kt_change(q, fd, EVFILT_WRITE, EV_DELETE, 0);
+}
+static inline int kt_watch(int q, int fd, int events, long long id) {
+    if ((events & POLLIN) && kt_change(q, fd, EVFILT_READ, EV_ADD | EV_ONESHOT, id) < 0) return -1;
+    if ((events & POLLOUT) && kt_change(q, fd, EVFILT_WRITE, EV_ADD | EV_ONESHOT, id) < 0) {
+        kt_unwatch(q, fd, events);
+        return -1;
+    }
+    return 0;
+}
+static inline long long kt_wait(int q) {
+    struct timespec timeout = {0, 25000000};
+    struct kevent ready;
+    int rc = kevent(q, NULL, 0, &ready, 1, &timeout);
+    if (rc <= 0) return rc < 0 && errno != EINTR ? -1 : 0;
+    return (long long)(uintptr_t)ready.udata;
+}
+#else
+#include <sys/epoll.h>
+static inline int kt_open_queue(void) { return epoll_create1(EPOLL_CLOEXEC); }
+static inline void kt_unwatch(int q, int fd, int events) {
+    epoll_ctl(q, EPOLL_CTL_DEL, fd, NULL);
+}
+static inline int kt_watch(int q, int fd, int events, long long id) {
+    struct epoll_event ev = {0};
+    ev.events = EPOLLONESHOT;
+    if (events & POLLIN) ev.events |= EPOLLIN;
+    if (events & POLLOUT) ev.events |= EPOLLOUT;
+    ev.data.u64 = id;
+    return epoll_ctl(q, EPOLL_CTL_ADD, fd, &ev);
+}
+static inline long long kt_wait(int q) {
+    struct epoll_event ready;
+    int rc = epoll_wait(q, &ready, 1, 25);
+    if (rc <= 0) return rc < 0 && errno != EINTR ? -1 : 0;
+    return (long long)ready.data.u64;
+}
+#endif

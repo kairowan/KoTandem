@@ -2,37 +2,46 @@ package @pkg@.client.sdk
 
 import @pkg@.client.proxy.Remote@Name@Api
 import @pkg@.contract.dto.@Name@Dto
+import io.kotandem.client.transport.ClientConfig
 import io.kotandem.client.transport.KoTandemClient
-import io.kotandem.contract.codec.responseJson
 import io.kotandem.offline.cache.FetchPolicy
-import io.kotandem.offline.cache.OfflineCodec
 import io.kotandem.offline.cache.OfflineRepository
 import io.kotandem.offline.queue.OfflineMutation
 import io.kotandem.offline.queue.OfflineWriteQueue
 import io.kotandem.offline.store.InMemoryLocalStore
 import io.kotandem.offline.store.LocalStore
+import io.kotandem.offline.sync.OfflineCursorStore
+import io.kotandem.offline.sync.observeLive
+import io.kotandem.offline.sync.offlineJsonCodec
+import io.kotandem.sync.subscription.Change
+import kotlinx.coroutines.flow.Flow
 
 /**
  * Project Name: KoTandem
  * Class Name: @Name@Client
- * Description: 为 KMP 多端应用提供 @name@ 功能的网络调用、账户隔离离线缓存与本地写队列门面。
+ * Description: 为 KMP 多端应用提供 @name@ 功能的网络调用、账户隔离离线缓存、实时游标同步与本地写队列门面。
  */
 class @Name@Client(
     baseUrl: String,
     tokenProvider: suspend () -> String?,
     store: LocalStore = InMemoryLocalStore(),
     defaultTtlMillis: Long? = 300_000L,
+    configureClient: ClientConfig.() -> Unit = {},
 ) {
-    private val transport = KoTandemClient(baseUrl) { tokenProvider() }
-    private val api = Remote@Name@Api(transport)
-    private val codec = object : OfflineCodec<@Name@Dto> {
-        override fun encode(value: @Name@Dto): String = responseJson.encodeToString(@Name@Dto.serializer(), value)
-        override fun decode(encoded: String): @Name@Dto = responseJson.decodeFromString(@Name@Dto.serializer(), encoded)
+    private val transport = KoTandemClient.create(baseUrl) {
+        token { tokenProvider() }
+        configureClient()
     }
-    private val cache = OfflineRepository(store, codec, defaultTtlMillis = defaultTtlMillis)
+    private val api = Remote@Name@Api(transport)
+    private val cache = OfflineRepository(
+        store,
+        offlineJsonCodec(@Name@Dto.serializer()),
+        defaultTtlMillis = defaultTtlMillis,
+    )
+    private val cursors = OfflineCursorStore(store)
     private val queue = OfflineWriteQueue(store)
 
-    /** 发起一次网络请求读取 @name@ 资料。 */
+    /** 发起一次网络请求读取 @name@ 资料（客户端自动在发网前运行同构契约预检）。 */
     suspend fun get@Name@(id: String): @Name@Dto = api.get@Name@(id)
 
     /** 按离线策略读取 @name@ 资料，默认网络优先并在非取消网络故障时回退账户隔离的本地缓存。 */
@@ -41,6 +50,19 @@ class @Name@Client(
         id: String,
         policy: FetchPolicy = FetchPolicy.NETWORK_FIRST,
     ): @Name@Dto? = cache.read(account, "@name@:$id", policy) { api.get@Name@(id) }
+
+    /** 先零延迟发射本地缓存，再持续应用服务端实时增量流并持久化游标，供移动端 UI 直接收集。 */
+    fun observeLive@Name@(
+        account: String,
+        id: String,
+        stream: Flow<Change<@Name@Dto>>,
+    ): Flow<@Name@Dto> = cache.observeLive(
+        account = account,
+        key = "@name@:$id",
+        subscription = "@name@.$id",
+        cursors = cursors,
+        stream = stream,
+    )
 
     /** 将离线写意图按幂等键入队持久化，待联网后由业务同步流程提交。 */
     suspend fun enqueueChange(

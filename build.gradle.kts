@@ -21,6 +21,7 @@ plugins {
 }
 
 val selected = providers.gradleProperty("koTarget").orNull
+val koGroup = providers.gradleProperty("koGroup").orElse("io.kotandem")
 val koVersion = providers.gradleProperty("koVersion").orElse("0.1.0-SNAPSHOT")
 val koPublishUrl = providers.gradleProperty("koPublishUrl").orElse(
     layout.buildDirectory.dir("repository").map { it.asFile.toURI().toString() }
@@ -41,7 +42,7 @@ require(
 }
 
 subprojects {
-    group = "io.kotandem"
+    group = koGroup.get()
     version = koVersion.get()
     plugins.withId("maven-publish") {
         extensions.configure<PublishingExtension> {
@@ -99,6 +100,7 @@ subprojects {
     }
 }
 apply(from = "tools/standards.gradle.kts")
+apply(from = "tools/publishing.gradle.kts")
 
 dependencies { add("kotandemGenerator", project(":kotandem-codegen")) }
 
@@ -127,9 +129,10 @@ kotandem {
         assembly(backend, "io.kotandem.app.backend.bootstrap", sourceSet = "nativeMain") {
             input("database", "io.kotandem.data.transaction.Database")
             input("limits", "io.kotandem.cache.policy.WindowCounter", id = "credential-limits")
+            input("sessionLookup", "kotlin.Boolean", id = "session-lookup")
             bind(
                 "authentication", "io.kotandem.auth.authentication.AuthService",
-                "io.kotandem.app.backend.bootstrap.createAuthentication", "database", "limits",
+                "io.kotandem.app.backend.bootstrap.createAuthentication", "database", "limits", "sessionLookup",
             )
         }
     }

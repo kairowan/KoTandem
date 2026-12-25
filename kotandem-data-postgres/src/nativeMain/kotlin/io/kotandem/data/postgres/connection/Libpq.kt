@@ -55,6 +55,12 @@ internal class Libpq {
     val exec = symbol("PQexecParams").reinterpret<CFunction<(
         COpaquePointer, CString, Int, COpaquePointer?, Strings?, COpaquePointer?, COpaquePointer?, Int,
     ) -> COpaquePointer?>>()
+    val execPrepared = symbol("PQexecPrepared").reinterpret<CFunction<(
+        COpaquePointer, CString, Int, Strings?, COpaquePointer?, COpaquePointer?, Int,
+    ) -> COpaquePointer?>>()
+    val sendQueryPrepared = symbol("PQsendQueryPrepared").reinterpret<CFunction<(
+        COpaquePointer, CString, Int, Strings?, COpaquePointer?, COpaquePointer?, Int,
+    ) -> Int>>()
     val setNonBlocking = symbol("PQsetnonblocking").reinterpret<CFunction<(COpaquePointer, Int) -> Int>>()
     val sendQueryParams = symbol("PQsendQueryParams").reinterpret<CFunction<(
         COpaquePointer, CString, Int, COpaquePointer?, Strings?, COpaquePointer?, COpaquePointer?, Int,

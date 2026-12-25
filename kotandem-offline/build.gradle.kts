@@ -1,4 +1,7 @@
-plugins { alias(libs.plugins.multiplatform) }
+plugins {
+    alias(libs.plugins.multiplatform)
+    alias(libs.plugins.serialization)
+}
 
 kotlin {
     sourceSets.commonMain.dependencies {

@@ -16,15 +16,29 @@ data class RpcRouteKey(val procedure: String, val statusClass: String) {
             statusClass = statusClass(status),
         )
 
-        private fun statusClass(status: Int): String = if (status in 100..599) "${status / 100}xx" else "other"
+        private fun statusClass(status: Int): String = when (status) {
+            in 100..199 -> "1xx"
+            in 200..299 -> "2xx"
+            in 300..399 -> "3xx"
+            in 400..499 -> "4xx"
+            in 500..599 -> "5xx"
+            else -> "other"
+        }
     }
 }
 
-private val procedureNamePattern = Regex("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+")
-
-internal fun procedureLabel(procedure: String?): String =
-    if (procedure != null && procedure.length <= 128 && procedureNamePattern.matches(procedure)) {
-        procedure
-    } else {
-        "other"
+// 逐字符校验至少两段小写标识符，避免在每次 RPC 完成时分配正则匹配结果。
+internal fun procedureLabel(procedure: String?): String {
+    if (procedure == null || procedure.length !in 3..128) return "other"
+    var start = 0
+    for (i in procedure.indices) {
+        val char = procedure[i]
+        when {
+            char in 'a'..'z' -> continue
+            i == start -> return "other"
+            char == '.' -> start = i + 1
+            char != '_' && char !in '0'..'9' -> return "other"
+        }
     }
+    return if (start in 1 until procedure.length) procedure else "other"
+}

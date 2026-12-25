@@ -785,13 +785,38 @@ def check_database_preflight(parent):
 
 
 def check_soak_help():
+    command = [sys.executable, str(ROOT / "tools/test_soak.py")]
     result = subprocess.run(
-        [sys.executable, str(ROOT / "tools/test_soak.py"), "--help"],
+        [*command, "--help"],
         cwd=ROOT, env=clean_env(), capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, result.stderr
     assert "--storage" in result.stdout and "--sample-interval" in result.stdout
     assert "RSS" in result.stdout and "rss_kib" in result.stdout
+    assert all(flag in result.stdout for flag in ("--executable", "--history-trigger", "--pairs-per-second"))
+    for args, message in (
+        (["--executable", str(ROOT)], "Expected an executable backend file"),
+        (["--storage", "memory", "--history-trigger", "012"], "--history-trigger requires PostgreSQL storage"),
+        (["--pairs-per-second", "0"], "--pairs-per-second must be positive"),
+        (["--pause", "1", "--pairs-per-second", "2"], "--pause"),
+        (["--accounts", "31"], "--accounts requires 1..30"),
+        (["--auth-schema", "013"], "--auth-schema requires --accounts"),
+        (["--refresh-seconds", "1"], "--refresh-seconds requires --accounts"),
+        (["--accounts", "2", "--refresh-seconds", "721"], "1..720 seconds"),
+        (["--accounts", "1", "--hot-percent", "80"], "at least two accounts"),
+        (["--accounts", "4", "--hot-percent", "100"], "--hot-percent requires 1..99"),
+        (["--storage", "memory", "--accounts", "2"], "require PostgreSQL storage"),
+        (["--storage", "memory", "--pool-size", "2"], "--pool-size requires PostgreSQL storage"),
+        (["--hours", "inf"], "Require positive hours"),
+        (["--sample-interval", "nan"], "Require positive hours"),
+        (["--gc-trigger-percent", "50"], "--gc-trigger-percent requires 51..100"),
+        (["--pool-size", "0"], "--pool-size requires 1..256"),
+        (["--malloc-arenas", "2"], "--malloc-arenas requires a Linux target"),
+    ):
+        invalid = subprocess.run(
+            [*command, "macosArm64", *args], cwd=ROOT, env=clean_env(), capture_output=True, text=True, timeout=30,
+        )
+        assert invalid.returncode == 2 and message in invalid.stderr
 
 
 def check_presets_and_json(parent):

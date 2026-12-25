@@ -9,13 +9,31 @@ import io.kotandem.data.error.TransactionTimeout
 import io.kotandem.data.pool.ConnectionPool
 import io.kotandem.data.statement.SqlParameter
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.IntVar
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.convert
+import kotlinx.cinterop.get
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
 import kotlinx.cinterop.toKString
+import kotlinx.cinterop.value
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import platform.posix.POLLIN
+import platform.posix.close
+import platform.posix.pipe
+import platform.posix.write
 import platform.posix.getenv
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -67,6 +85,55 @@ class AsyncPostgresTest {
     }
 
     @Test
+    fun cancelledRegistrationCannotWakeANewWaitOnTheSameDescriptor(): Unit = runBlocking {
+        withTimeout(3000) {
+            memScoped {
+                val fds = allocArray<IntVar>(2)
+                check(pipe(fds) == 0)
+                val selector = SocketSelector()
+                try {
+                    val old = launch(start = CoroutineStart.UNDISPATCHED) { selector.await(fds[0], POLLIN) }
+                    old.cancelAndJoin()
+                    val next = launch(start = CoroutineStart.UNDISPATCHED) { selector.await(fds[0], POLLIN) }
+                    delay(40)
+                    assertTrue(next.isActive)
+                    val byte = alloc<ByteVar>().apply { value = 1 }
+                    assertEquals(1L, write(fds[1], byte.ptr, 1.convert()))
+                    next.join()
+                } finally {
+                    selector.shutdown()
+                    close(fds[0])
+                    close(fds[1])
+                }
+            }
+        }
+    }
+
+    @Test
+    fun concurrentLongReadsCanCancelOneWaitAndReuseThePool(): Unit = runBlocking {
+        val db = postgresAsync(info, capacity = 3)
+        try {
+            val started = CompletableDeferred<Unit>()
+            val stalled = launch {
+                db.transaction {
+                    started.complete(Unit)
+                    query("SELECT pg_sleep(5)")
+                }
+            }
+            started.await()
+            val other = async { db.transaction { query("SELECT 2, pg_sleep(0.15)").single().first() } }
+            delay(40)
+            stalled.cancelAndJoin()
+            assertEquals("2", other.await())
+            repeat(3) {
+                assertEquals("1", db.transaction { query("SELECT 1, pg_sleep(0.01)").single().first() })
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun cancelledQueryCancelsServerWorkAndReusesConnection(): Unit = runBlocking {
         val db = postgresAsync(info, capacity = 1)
         try {
@@ -79,6 +146,23 @@ class AsyncPostgresTest {
             assertTrue(elapsed.elapsedNow() < 4.seconds, "PostgreSQL cancellation took too long")
             db.transaction {
                 assertEquals(pid, query("SELECT pg_backend_pid()").single().single())
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun parameterlessQueriesStillRejectMultipleStatementsBeforeExecution(): Unit = runBlocking {
+        val db = postgresAsync(info, capacity = 1)
+        try {
+            db.transaction { query("CREATE TABLE kotandem.async_single_statement (id integer)") }
+            assertFailsWith<IllegalStateException> {
+                db.transaction { query("INSERT INTO kotandem.async_single_statement VALUES (1); COMMIT") }
+            }
+            db.transaction {
+                assertEquals("0", query("SELECT count(*) FROM kotandem.async_single_statement").single().single())
+                query("DROP TABLE kotandem.async_single_statement")
             }
         } finally {
             db.close()

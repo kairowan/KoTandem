@@ -142,24 +142,34 @@ internal fun planProject(spec: ProjectSpec, sdkHome: Path?): ProjectPlan {
     }
 
     if (spec.database == DatabaseKind.NONE) {
-        putTemplate("server.kt", "server/src/nativeMain/kotlin/$base/server/bootstrap/Main.kt", values = basicValues)
+        putTemplate("server.kt", "server/src/commonMain/kotlin/$base/server/bootstrap/Main.kt", values = basicValues)
     } else {
-        putTemplate("server.db.kt", "server/src/nativeMain/kotlin/$base/server/bootstrap/Main.kt", values = basicValues)
+        putTemplate("server.db.kt", "server/src/commonMain/kotlin/$base/server/bootstrap/Main.kt", values = basicValues)
         val schema = if (spec.database == DatabaseKind.SQLITE) "main" else "kotandem"
         putTemplate(
             "GreetingRecord.kt",
             "server/src/commonMain/kotlin/$base/server/persistence/GreetingRecord.kt",
             values = mapOf("pkg" to spec.packageName, "schema" to schema),
         )
-        val (sqlTemplate, bootstrapTemplate) = when (spec.database) {
-            DatabaseKind.SQLITE -> "InitSqlite.sql" to "DatabaseBootstrapSqlite.kt"
-            DatabaseKind.POSTGRES -> "InitPostgres.sql" to "DatabaseBootstrapPostgres.kt"
-            DatabaseKind.MYSQL -> "InitMysql.sql" to "DatabaseBootstrapMysql.kt"
+        val (sqlTemplate, commonBootstrapTemplate, jvmBootstrapTemplate, nativeBootstrapTemplate) = when (spec.database) {
+            DatabaseKind.SQLITE -> listOf("InitSqlite.sql", "DatabaseBootstrapCommonSqlite.kt", "DatabaseBootstrapJvmSqlite.kt", "DatabaseBootstrapSqlite.kt")
+            DatabaseKind.POSTGRES -> listOf("InitPostgres.sql", "DatabaseBootstrapCommonOptional.kt", "DatabaseBootstrapJvmPostgres.kt", "DatabaseBootstrapPostgres.kt")
+            DatabaseKind.MYSQL -> listOf("InitMysql.sql", "DatabaseBootstrapCommonOptional.kt", "DatabaseBootstrapJvmMysql.kt", "DatabaseBootstrapMysql.kt")
             DatabaseKind.NONE -> error("Unreachable")
         }
         putTemplate(sqlTemplate, "server/sql/001_init.sql", values = basicValues)
         putTemplate(
-            bootstrapTemplate,
+            commonBootstrapTemplate,
+            "server/src/commonMain/kotlin/$base/server/bootstrap/DatabaseBootstrap.kt",
+            values = basicValues,
+        )
+        putTemplate(
+            jvmBootstrapTemplate,
+            "server/src/jvmMain/kotlin/$base/server/bootstrap/DatabaseBootstrap.kt",
+            values = basicValues,
+        )
+        putTemplate(
+            nativeBootstrapTemplate,
             "server/src/nativeMain/kotlin/$base/server/bootstrap/DatabaseBootstrap.kt",
             values = basicValues,
         )
@@ -335,21 +345,13 @@ private fun renderModularRootBuild(spec: ProjectSpec): String = buildString {
     appendLine("dependencies { add(\"kotandemGenerator\", \"io.kotandem:kotandem-codegen:\$sdkVersion\") }")
     appendLine()
     appendLine("kotandem {")
-    appendLine("    compatibility(project(\":contract\"), baseline = \"contract.json\")")
-    appendLine("    rpc(")
-    appendLine("        api = \"${spec.packageName}.contract.api.GreetingApi\",")
+    appendLine("    application(")
+    appendLine("        packageName = \"${spec.packageName}\",")
     appendLine("        contract = project(\":contract\"),")
     appendLine("        client = project(\":client\"),")
     appendLine("        server = findProject(\":server\"),")
-    appendLine("        proxyPackage = \"${spec.packageName}.client.proxy\",")
-    appendLine("        bindingPackage = \"${spec.packageName}.server.routing\",")
-    appendLine("    )")
-    appendLine("    findProject(\":server\")?.let { server ->")
-    if (spec.database != DatabaseKind.NONE) {
-        appendLine("        repositories(server, \"${spec.packageName}.server.persistence\")")
-        appendLine("        migrations(server, \"${spec.packageName}.server.migration\")")
-    }
-    appendLine("        assembly(server, \"${spec.packageName}.server.bootstrap\") {")
+    appendLine("    ) {")
+    appendLine("        assembly {")
     appendLine("            bind(\"greeting\", \"${spec.packageName}.server.service.GreetingService\", \"${spec.packageName}.server.service.GreetingService\", \"prefix\")")
     appendLine("            bind(\"prefix\", \"kotlin.String\", \"${spec.packageName}.server.service.greetingPrefix\")")
     appendLine("        }")
@@ -468,6 +470,8 @@ private fun renderClientBuild(spec: ProjectSpec): String = buildString {
 }
 
 private fun renderServerBuild(spec: ProjectSpec): String = buildString {
+    appendLine("import org.gradle.api.tasks.JavaExec")
+    appendLine()
     appendLine("plugins {")
     appendLine("    alias(libs.plugins.multiplatform)")
     appendLine("}")
@@ -482,7 +486,30 @@ private fun renderServerBuild(spec: ProjectSpec): String = buildString {
     appendLine()
     appendLine("kotlin {")
     appendLine("    if (selected == \"jvm\") {")
-    appendLine("        jvm()")
+    appendLine("        val jvmTarget = jvm()")
+    appendLine("        val jvmCompilation = jvmTarget.compilations.getByName(\"main\")")
+    appendLine("        val jvmClasspath = files(jvmCompilation.output.allOutputs, jvmCompilation.runtimeDependencyFiles)")
+    appendLine("        val jvmDescriptor = layout.buildDirectory.file(\"kotandem/jvm-dev.txt\")")
+    appendLine("        tasks.register(\"prepareJvmDev\") {")
+    appendLine("            group = \"kotandem\"")
+    appendLine("            description = \"Compile JVM classes and write the direct-launch descriptor for fast dev restarts.\"")
+    appendLine("            dependsOn(\"jvmMainClasses\")")
+    appendLine("            inputs.files(jvmClasspath)")
+    appendLine("            outputs.file(jvmDescriptor)")
+    appendLine("            doLast {")
+    appendLine("                val out = jvmDescriptor.get().asFile")
+    appendLine("                out.parentFile.mkdirs()")
+    appendLine("                out.writeText(\"${spec.packageName}.server.bootstrap.MainKt\\n\${jvmClasspath.asPath}\\n\")")
+    appendLine("            }")
+    appendLine("        }")
+    appendLine("        tasks.register<JavaExec>(\"runJvm\") {")
+    appendLine("            group = \"kotandem\"")
+    appendLine("            description = \"Run the KoTandem server on JVM for fast local development without Native linking.\"")
+    appendLine("            classpath = jvmClasspath")
+    appendLine("            mainClass.set(\"${spec.packageName}.server.bootstrap.MainKt\")")
+    appendLine("            workingDir = rootProject.projectDir")
+    appendLine("            standardInput = System.`in`")
+    appendLine("        }")
     appendLine("    } else {")
     appendLine("        val target = when (selected ?: host) {")
     appendLine("            \"macosArm64\" -> macosArm64()")
@@ -568,9 +595,27 @@ private fun renderModularBuildScript(spec: ProjectSpec): String = buildString {
     appendLine("    *) echo \"Unsupported host\" >&2; exit 2 ;;")
     appendLine("esac")
     if (spec.client == ClientKind.NATIVE_CLI) {
-        appendLine("./gradlew --configuration-cache --console=plain \"-PkoTarget=\$target\" checkContractCompatibility linkDebugExecutable")
-        appendLine("echo \"server/build/bin/\$target/debugExecutable/server.kexe\"")
-        appendLine("echo \"client/build/bin/\$target/debugExecutable/client.kexe\"")
+        appendLine("mode=\${1:-all}")
+        appendLine("case \"\$mode\" in")
+        appendLine("    all)")
+        appendLine("        ./gradlew --configuration-cache --console=plain \"-PkoTarget=\$target\" checkContractCompatibility linkDebugExecutable")
+        appendLine("        echo \"server/build/bin/\$target/debugExecutable/server.kexe\"")
+        appendLine("        echo \"client/build/bin/\$target/debugExecutable/client.kexe\"")
+        appendLine("        ;;")
+        appendLine("    fast)")
+        appendLine("        ./gradlew --configuration-cache --console=plain -PkoTarget=jvm checkContractCompatibility :server:jvmTest")
+        appendLine("        ;;")
+        appendLine("    run)")
+        appendLine("        ./gradlew --configuration-cache --console=plain -PkoTarget=jvm :server:runJvm")
+        appendLine("        ;;")
+        appendLine("    sync-contract)")
+        appendLine("        ./gradlew --configuration-cache --console=plain -PkoTarget=jvm syncContractBaseline")
+        appendLine("        ;;")
+        appendLine("    *)")
+        appendLine("        echo \"Usage: ./build.sh [all|fast|run|sync-contract]\" >&2")
+        appendLine("        exit 2")
+        appendLine("        ;;")
+        appendLine("esac")
     } else {
         val framework = spec.frameworkBaseName()
         appendLine("mode=\${1:-all}")
@@ -580,8 +625,17 @@ private fun renderModularBuildScript(spec: ProjectSpec): String = buildString {
         appendLine("        ./gradlew --configuration-cache --console=plain -PkoTarget=jvm :client:jvmTest")
         appendLine("        echo \"server/build/bin/\$target/debugExecutable/server.kexe\"")
         appendLine("        ;;")
+        appendLine("    fast)")
+        appendLine("        ./gradlew --configuration-cache --console=plain -PkoTarget=jvm checkContractCompatibility :server:jvmTest :client:jvmTest")
+        appendLine("        ;;")
+        appendLine("    run)")
+        appendLine("        ./gradlew --configuration-cache --console=plain -PkoTarget=jvm :server:runJvm")
+        appendLine("        ;;")
+        appendLine("    sync-contract)")
+        appendLine("        ./gradlew --configuration-cache --console=plain -PkoTarget=jvm syncContractBaseline")
+        appendLine("        ;;")
         appendLine("    test)")
-        appendLine("        ./gradlew --configuration-cache --console=plain -PkoTarget=jvm :client:jvmTest")
+        appendLine("        ./gradlew --configuration-cache --console=plain -PkoTarget=jvm :server:jvmTest :client:jvmTest")
         appendLine("        ;;")
         appendLine("    ios)")
         appendLine("        ./gradlew --configuration-cache --console=plain -PkoTarget=iosSimulatorArm64 :client:compileKotlinIosSimulatorArm64")
@@ -597,7 +651,7 @@ private fun renderModularBuildScript(spec: ProjectSpec): String = buildString {
             appendLine("        ;;")
         }
         appendLine("    *)")
-        val usage = if (spec.androidApp) "all|test|ios|xcframework|android" else "all|test|ios|xcframework"
+        val usage = if (spec.androidApp) "all|fast|run|sync-contract|test|ios|xcframework|android" else "all|fast|run|sync-contract|test|ios|xcframework"
         appendLine("        echo \"Usage: ./build.sh [$usage]\" >&2")
         appendLine("        exit 2")
         appendLine("        ;;")
@@ -667,12 +721,15 @@ private fun renderModularReadme(spec: ProjectSpec): String = buildString {
         appendLine("默认运行 `./build.sh` 会构建原生服务端可执行文件、检查契约兼容性，并在 JVM 上运行 KMP 客户端共享测试。")
         appendLine()
         appendLine("```sh")
-        appendLine("./build.sh              # 构建原生服务端 + 契约检查 + 客户端 JVM 测试")
-        appendLine("./build.sh test         # 仅运行 KMP 共享客户端测试")
-        appendLine("./build.sh ios          # 在 macOS 上编译 iOS Simulator 目标")
-        appendLine("./build.sh xcframework  # 在 macOS 上导出 ${spec.frameworkBaseName()}.xcframework")
+        appendLine("./build.sh run           # 开发态秒级启动本地 JVM 后端（免原生链接，支持 curl 与移动端联调）")
+        appendLine("./build.sh fast          # 极速 JVM 循环：契约检查 + 服务端/客户端单测（不链接原生二进制）")
+        appendLine("./build.sh sync-contract # 同步最新生成的契约清单到 contract/contract.json")
+        appendLine("./build.sh               # 构建原生服务端 + 契约检查 + 客户端 JVM 测试")
+        appendLine("./build.sh test          # 运行服务端与 KMP 共享客户端 JVM 测试")
+        appendLine("./build.sh ios           # 在 macOS 上编译 iOS Simulator 目标")
+        appendLine("./build.sh xcframework   # 在 macOS 上导出 ${spec.frameworkBaseName()}.xcframework")
         if (spec.androidApp) {
-            appendLine("./build.sh android      # 构建 Android 调试 APK（需配置 Android SDK）")
+            appendLine("./build.sh android       # 构建 Android 调试 APK（需配置 Android SDK）")
         }
         appendLine("```")
         appendLine()
@@ -691,11 +748,16 @@ private fun renderModularReadme(spec: ProjectSpec): String = buildString {
     }
     if (spec.database != DatabaseKind.NONE) {
         appendLine()
+        appendLine("## 内置插件与全栈扩展")
+        appendLine()
+        appendLine("- 服务端默认安装 `HealthPlugin`（开箱提供匿名 `GET /healthz`）与 `LiveSyncPlugin`（`LiveSyncHubKey`，配合数据库 `afterCommitValue` 实现事务提交后实时推送）。")
+        appendLine("- 接入外部 SDK / 第三方服务可执行 `kotandem generate plugin <name>` 一键生成基于 `externalServicePlugin` 的标准插件与单测。")
+        appendLine()
         appendLine("## 数据库与迁移")
         appendLine()
         appendLine("- 实体与仓储位于 `server/src/commonMain/kotlin/${spec.packageName.replace('.', '/')}/server/persistence/GreetingRecord.kt`。")
         appendLine("- 初始迁移脚本位于 `server/sql/001_init.sql`，可通过 `kotandem migration status` / `kotandem migration preview` 离线检查。")
-        appendLine("- 驱动连接与显式迁移辅助位于 `server/src/nativeMain/kotlin/${spec.packageName.replace('.', '/')}/server/bootstrap/DatabaseBootstrap.kt`。")
+        appendLine("- 驱动连接与显式迁移辅助位于 `server/src/commonMain/kotlin/${spec.packageName.replace('.', '/')}/server/bootstrap/DatabaseBootstrap.kt`（JVM 开发态经 `jvmMain` 通过 JDBC 桥接，Native 生产态经 `nativeMain` 直连原生驱动）。")
     }
     if (spec.sdkMode == SdkMode.MAVEN) {
         appendLine()

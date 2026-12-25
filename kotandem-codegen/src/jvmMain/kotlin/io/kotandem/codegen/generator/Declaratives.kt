@@ -18,6 +18,7 @@ private val declarativeAnnotations = mapOf(
     "CacheEvict" to "$DECLARATIVE_PACKAGE.CacheEvict",
     "RateLimit" to "$DECLARATIVE_PACKAGE.RateLimit",
     "Audit" to "$DECLARATIVE_PACKAGE.Audit",
+    "PublishChange" to "$DECLARATIVE_PACKAGE.PublishChange",
 )
 private val relatedAnnotations = declarativeAnnotations + mapOf(
     "Transactional" to TRANSACTIONAL_ANNOTATION,
@@ -52,6 +53,9 @@ private data class RateLimitDeclaration(
 /** 已校验的 @Audit 声明，只保留动作与稳定资源类型两个字段。 */
 private data class AuditDeclaration(val action: String, val resource: String)
 
+/** 已校验的 @PublishChange 声明，afterCommit 控制是否在 SQL 事务提交后发布返回值。 */
+private data class PublishDeclaration(val topic: List<KeyPart>, val afterCommit: Boolean)
+
 /** 一个需要生成覆写方法的服务方法及其全部声明式选项。 */
 private data class ServiceMethod(
     val name: String,
@@ -62,6 +66,7 @@ private data class ServiceMethod(
     val evict: EvictDeclaration?,
     val rateLimit: RateLimitDeclaration?,
     val audit: AuditDeclaration?,
+    val publish: PublishDeclaration?,
     val roles: List<String>,
     val permissions: List<String>,
     val transactional: Boolean,
@@ -112,6 +117,7 @@ internal fun renderDeclaratives(pkg: String, sources: Map<String, String>): Stri
     }
     val local = files.flatMap { it.declarations.filterIsInstance<KtClass>() }
         .mapNotNull { it.name }.associateWith { "$pkg.$it" }
+    val typeAliases = collectPackageTypeAliases(files, local)
     val names = local.keys.toMutableSet()
     val consumed = mutableSetOf<KtAnnotationEntry>()
     val models = mutableListOf<ServiceModel>()
@@ -138,7 +144,7 @@ internal fun renderDeclaratives(pkg: String, sources: Map<String, String>): Stri
             for (fn in methods) {
                 val entries = fn.annotationEntries.filter { it.shortName?.asString() in relatedAnnotations }
                 if (entries.isEmpty()) continue
-                val method = parseDeclarativeMethod(fn, imports, types, "$name.${fn.nameIdentifier?.text}")
+                val method = parseDeclarativeMethod(fn, imports, types, typeAliases, "$name.${fn.nameIdentifier?.text}")
                 parsed += method
                 consumed += entries
             }
@@ -201,6 +207,7 @@ private fun parseDeclarativeMethod(
     fn: KtNamedFunction,
     imports: Map<String, String>,
     types: Map<String, String>,
+    typeAliases: Map<String, ValueType>,
     context: String,
 ): ServiceMethod {
     val name = fn.nameIdentifier?.text.orEmpty()
@@ -214,15 +221,20 @@ private fun parseDeclarativeMethod(
         require(field.matches(declarativeIdentifier) && !param.isVarArg && param.annotationEntries.isEmpty()) {
             "$context: invalid parameter $field"
         }
-        val type = requireNotNull(parseValueType(param.typeReference, types)) { "$context: missing parameter type" }
+        val type = requireNotNull(parseValueType(param.typeReference, types, typeAliases = typeAliases)) {
+            "$context: missing parameter type"
+        }
         Param(field, type.render(), type)
     }
     require(params.distinctBy { it.name }.size == params.size) { "$context: duplicate parameter" }
-    val resultType = requireNotNull(parseValueType(fn.typeReference, types)) { "$context: missing return type" }
+    val resultType = requireNotNull(parseValueType(fn.typeReference, types, typeAliases = typeAliases)) {
+        "$context: missing return type"
+    }
     var cacheable: CacheableDeclaration? = null
     var evict: EvictDeclaration? = null
     var rateLimit: RateLimitDeclaration? = null
     var audit: AuditDeclaration? = null
+    var publish: PublishDeclaration? = null
     var roles = emptyList<String>()
     var permissions = emptyList<String>()
     var transactional = false
@@ -248,6 +260,10 @@ private fun parseDeclarativeMethod(
                 require(audit == null) { "$context: duplicate @Audit" }
                 audit = parseAudit(entry, context)
             }
+            "PublishChange" -> {
+                require(publish == null) { "$context: duplicate @PublishChange" }
+                publish = parsePublishChange(entry, params, resultType, context)
+            }
             "Transactional" -> {
                 require(!transactional) { "$context: duplicate @Transactional" }
                 transactional = true
@@ -272,6 +288,7 @@ private fun parseDeclarativeMethod(
         evict,
         rateLimit,
         audit,
+        publish,
         roles,
         permissions,
         transactional,
@@ -314,6 +331,31 @@ private fun parseCacheEvict(entry: KtAnnotationEntry, params: List<Param>, conte
     val parts = parseKeyTemplate(key, params, "$context @CacheEvict key", requireAll = false)
     requireKeyParameters(parts, params, context)
     return EvictDeclaration(name, parts, afterCommit)
+}
+
+private fun parsePublishChange(
+    entry: KtAnnotationEntry,
+    params: List<Param>,
+    resultType: ValueType,
+    context: String,
+): PublishDeclaration {
+    val arguments = annotationArguments(entry, listOf("topic", "afterCommit"), context)
+    val topic = stringArgument(arguments, "topic", "PublishChange", context)
+    val afterCommit = arguments["afterCommit"]?.let { expression ->
+        when (expression.text) {
+            "true" -> true
+            "false" -> false
+            else -> throw IllegalArgumentException("$context: @PublishChange afterCommit must be a boolean literal")
+        }
+    } ?: true
+    val simple = resultType.builtinName()
+    require(!(simple == "Unit" && resultType.arguments.isEmpty())) {
+        "$context: @PublishChange requires a value return type, not Unit"
+    }
+    val parts = parseKeyTemplate(topic, params, "$context @PublishChange topic", requireAll = false)
+    require(parts.isNotEmpty()) { "$context: @PublishChange topic must not be empty" }
+    requireKeyParameters(parts, params, context)
+    return PublishDeclaration(parts, afterCommit)
 }
 
 private fun parseRateLimit(
@@ -489,6 +531,15 @@ private fun StringBuilder.appendDeclarativeMethod(pkg: String, model: ServiceMod
     method.evict?.let { evict ->
         appendLine("        val _evictKey = ${cacheKeyCall(evict.name, evict.key, method.params)}")
     }
+    method.publish?.let { publish ->
+        val topicExpr = if (publish.topic.all { !it.parameter }) {
+            sourceString(publish.topic.joinToString("") { it.value })
+        } else {
+            val args = keyArguments(publish.topic, method.params).joinToString(", ")
+            "_runtime.publishTopic($args)"
+        }
+        appendLine("        val _publishTopic = $topicExpr")
+    }
     val cacheable = method.cacheable
     if (cacheable != null) {
         val type = method.resultType.copy(nullable = false).render()
@@ -528,23 +579,36 @@ private fun StringBuilder.appendAudited(method: ServiceMethod, indent: String, a
 private fun StringBuilder.appendCore(method: ServiceMethod, indent: String, asReturn: Boolean) {
     val call = "_service.${method.name}(${method.params.joinToString { it.name }})"
     val evict = method.evict
-    val transaction = method.transactional || evict?.afterCommit == true
+    val publish = method.publish
+    val transaction = method.transactional || evict?.afterCommit == true || publish?.afterCommit == true
+    val hasEffects = evict != null || publish != null
+    fun publishStatement(inTx: Boolean): String {
+        val emit = "_runtime.publishChange(_publishTopic, _result)"
+        val action = if (inTx && publish!!.afterCommit) "afterCommit { $emit }" else emit
+        return if (method.resultType.nullable) "if (_result != null) $action" else action
+    }
     if (transaction) {
         val options = if (method.transactional) method.transactionOptions else ""
         val opening = if (options.isEmpty()) "_runtime.transaction {" else "_runtime.transaction($options) {"
         appendLine(indent + (if (asReturn) "return " else "") + opening)
-        if (evict == null) {
+        if (!hasEffects) {
             appendLine("$indent    $call")
         } else {
             appendLine("$indent    val _result = $call")
-            if (evict.afterCommit) appendLine("$indent    afterCommit { _runtime.evict(_evictKey) }")
-            else appendLine("$indent    _runtime.evict(_evictKey)")
+            if (evict != null) {
+                if (evict.afterCommit) appendLine("$indent    afterCommit { _runtime.evict(_evictKey) }")
+                else appendLine("$indent    _runtime.evict(_evictKey)")
+            }
+            if (publish != null) {
+                appendLine("$indent    ${publishStatement(inTx = true)}")
+            }
             appendLine("$indent    _result")
         }
         appendLine("$indent}")
-    } else if (evict != null) {
+    } else if (hasEffects) {
         appendLine("${indent}val _result = $call")
-        appendLine("${indent}_runtime.evict(_evictKey)")
+        if (evict != null) appendLine("${indent}_runtime.evict(_evictKey)")
+        if (publish != null) appendLine("${indent}${publishStatement(inTx = false)}")
         appendLine(indent + (if (asReturn) "return _result" else "_result"))
     } else {
         appendLine(indent + (if (asReturn) "return " else "") + call)

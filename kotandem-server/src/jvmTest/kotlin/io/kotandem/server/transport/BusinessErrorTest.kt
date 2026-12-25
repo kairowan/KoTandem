@@ -9,8 +9,11 @@ import io.kotandem.contract.error.ErrorBody
 import io.kotandem.contract.response.StandardResponseCodec
 import io.kotandem.contract.validation.FieldViolation
 import io.kotandem.core.context.Principal
+import io.kotandem.rpc.call.RpcInterceptor
+import io.kotandem.rpc.call.RpcResponse
 import io.kotandem.rpc.protocol.RpcBatchResponse
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -48,6 +51,45 @@ class BusinessErrorTest {
             assertEquals(404, item.status)
             assertEquals("order_not_found", item.error?.code)
             assertEquals(fields, item.error?.fields)
+        }
+    }
+
+    @Test
+    fun standardResponsePreservesStructuredSuccessAndEscaping() = runBlocking {
+        val method = procedure<String, List<String?>>(
+            "v1.stock.labels",
+            RpcMethodPolicy(responseCodec = StandardResponseCodec),
+        )
+        withTestServer(
+            authenticate = { token -> if (token == "good") Principal("caller") else null },
+            configure = { bind(method) { _, input -> listOf(input, null) } },
+        ) { port ->
+            val response = postRpc(port, method.name, """"a\"b\n中"""")
+            assertEquals(200, response.statusCode())
+            val envelope = responseJson.parseToJsonElement(response.body()).jsonObject
+            assertEquals(responseJson.parseToJsonElement("""["a\"b\n中",null]"""), envelope["data"])
+        }
+    }
+
+    @Test
+    fun standardResponseWrapsTheInterceptorsReplacement() = runBlocking {
+        val method = procedure<Int, Int>(
+            "v1.stock.count",
+            RpcMethodPolicy(responseCodec = StandardResponseCodec),
+        )
+        val replace = RpcInterceptor { _, next ->
+            assertEquals("2", next().body)
+            RpcResponse("3")
+        }
+        withTestServer(
+            authenticate = { Principal("caller") },
+            interceptors = listOf(replace),
+            configure = { bind(method) { _, input -> input + 1 } },
+        ) { port ->
+            val response = postRpc(port, method.name, "1")
+            assertEquals(200, response.statusCode())
+            val envelope = responseJson.parseToJsonElement(response.body()).jsonObject
+            assertEquals(responseJson.parseToJsonElement("3"), envelope["data"])
         }
     }
 

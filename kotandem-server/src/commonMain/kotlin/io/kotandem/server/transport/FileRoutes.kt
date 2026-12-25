@@ -535,11 +535,11 @@ internal suspend fun ApplicationCall.handleFileCall(
     val duration = start.elapsedNow().inWholeMilliseconds
     env.events.record(RpcCompleted(status, duration, requestId, traceId, procedure))
     env.onCompleted(status, duration)
-    env.onTrace(
+    if (env.onTrace !== NoTrace) env.onTrace(
         RpcTrace(
             requestId = requestId,
             traceId = traceId,
-            spanId = Traceparent.generate().parentId,
+            spanId = Traceparent.newSpanId(),
             parentSpanId = receivedTraceparent?.parentId,
             sampled = receivedTraceparent?.sampled ?: true,
             procedure = procedure,

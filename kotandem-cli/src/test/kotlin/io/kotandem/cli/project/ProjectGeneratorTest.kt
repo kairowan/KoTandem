@@ -18,6 +18,21 @@ import kotlin.test.assertTrue
  */
 class ProjectGeneratorTest {
     @Test
+    fun doctorChecksNativeGcTriggerRange() {
+        fun checkTrigger(value: String) =
+            validateConfig("kotandem:\n  runtime:\n    gcTriggerPercent: $value", "application")
+
+        for (value in listOf("51", "60", "100")) {
+            val result = checkTrigger(value)
+            assertTrue(result.errors.isEmpty())
+            assertTrue(result.warnings.isEmpty())
+        }
+        for (value in listOf("50", "101", "0.6")) {
+            assertTrue(checkTrigger(value).errors.single().contains("runtime.gcTriggerPercent"))
+        }
+    }
+
+    @Test
     fun kmpMobilePresetConfiguresSharedClientSqliteAndOffline() {
         val command = parseCommand(
             arrayOf("init", "mobile-app", "--package", "dev.example.mobile", "--preset", "kmp-mobile", "--dry-run", "--json")

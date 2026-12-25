@@ -31,6 +31,20 @@ import kotlin.test.assertTrue
  */
 class MonitoringMetricsTest {
     @Test
+    fun routeLabelsAndSpansKeepTheSameProcedureGrammar() = runBlocking {
+        val monitor = Monitoring(this) {}
+        val longest = "a." + "b".repeat(126)
+        val valid = listOf("a.b", "v1.user.get_2", longest)
+        val invalid = listOf("", "a", "a.", "a.b.", ".a.b", "a..b", "a.1", "a._", "A.b", "a.é", longest + "b")
+        for (name in valid + invalid + listOf(null)) {
+            monitor.record(RpcCompleted(200, 1, traceId = "trace", procedure = name))
+            val label = if (name in valid) name else "other"
+            assertEquals(label, RpcRouteKey.of(name, 200).procedure)
+            assertEquals(if (name == null) null else label, monitor.traceSnapshot().spans.last().procedure)
+        }
+    }
+
+    @Test
     fun accumulatesRpcLatencyAndBoundedRouteStatistics() = runBlocking {
         val monitor = Monitoring(this) {}
         monitor.record(RpcCompleted(200, 10, "req-1", "trace-a", "user.get"))

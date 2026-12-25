@@ -19,6 +19,39 @@ internal fun appendSwiftTransport(text: StringBuilder, manifest: ContractManifes
     line("    }")
     line("}")
     line()
+    line("/// Stable framework error codes emitted by KoTandem servers and transports.")
+    line("public enum KotandemErrorCode: String, CaseIterable, Sendable {")
+    line("    case invalidRequest = \"invalid_request\"")
+    line("    case unauthenticated = \"unauthenticated\"")
+    line("    case forbidden = \"forbidden\"")
+    line("    case notFound = \"not_found\"")
+    line("    case conflict = \"conflict\"")
+    line("    case rateLimited = \"rate_limited\"")
+    line("    case overloaded = \"overloaded\"")
+    line("    case serviceUnavailable = \"service_unavailable\"")
+    line("    case deadlineExceeded = \"deadline_exceeded\"")
+    line("    case outcomeUnknown = \"outcome_unknown\"")
+    line("    case internalError = \"internal_error\"")
+    line("    case payloadTooLarge = \"payload_too_large\"")
+    line("    case unsupportedMediaType = \"unsupported_media_type\"")
+    line("    case transportError = \"transport_error\"")
+    line("    case serializationError = \"serialization_error\"")
+    line("    case invalidDelivery = \"invalid_delivery\"")
+    line("    case slowConsumer = \"slow_consumer\"")
+    line("    case unknownError = \"unknown_error\"")
+    line("}")
+    val businessErrorCodes = manifest.apis.flatMap { it.methods }.flatMap { it.errorCodes }.distinct().sorted()
+    if (businessErrorCodes.isNotEmpty()) {
+        line()
+        line("/// Declared application BusinessError codes from the KoTandem contract manifest.")
+        line("public enum KotandemBusinessErrorCode: String, CaseIterable, Sendable {")
+        val caseNames = swiftCamelCaseNames(businessErrorCodes, "KotandemBusinessErrorCode")
+        for ((index, code) in businessErrorCodes.withIndex()) {
+            line("    case ${caseNames[index]} = ${swiftStringLiteral(code)}")
+        }
+        line("}")
+    }
+    line()
     line("/// Stable transport error with a public code and optional HTTP status/field violations.")
     line("public struct KotandemSDKError: Error, Equatable, Sendable {")
     line("    public let code: String")
@@ -29,6 +62,20 @@ internal fun appendSwiftTransport(text: StringBuilder, manifest: ContractManifes
     line("        self.status = status")
     line("        self.fields = fields")
     line("    }")
+    line("    /// True when the error code represents an application BusinessError rather than a framework error.")
+    line("    public var isBusinessError: Bool { KotandemErrorCode(rawValue: code) == nil }")
+    if (businessErrorCodes.isNotEmpty()) {
+        line("    /// Typed business error code when this error matches a contract-declared BusinessError.")
+        line("    public var businessErrorCode: KotandemBusinessErrorCode? { KotandemBusinessErrorCode(rawValue: code) }")
+    }
+    line("    /// Match a framework error code.")
+    line("    public func matches(_ expected: KotandemErrorCode) -> Bool { code == expected.rawValue }")
+    if (businessErrorCodes.isNotEmpty()) {
+        line("    /// Match a contract-declared application BusinessError code.")
+        line("    public func matches(_ expected: KotandemBusinessErrorCode) -> Bool { code == expected.rawValue }")
+    }
+    line("    /// Match an application BusinessError code.")
+    line("    public func matches(_ expected: String) -> Bool { code == expected }")
     line("}")
     line()
     line("private struct KotandemRawError: Decodable {")
@@ -103,6 +150,10 @@ internal fun appendSwiftTransport(text: StringBuilder, manifest: ContractManifes
     line("    public var token: String?")
     line("    public var routePrefix: String")
     line("    public var useWebSocket = false")
+    line("    public var reconnect = false")
+    line("    public var maxReconnectAttempts = 5")
+    line("    public var reconnectInitialDelayMillis: UInt64 = 250")
+    line("    public var reconnectMaxDelayMillis: UInt64 = 5_000")
     line("    public var headers: [String: String]")
     line("    public init(baseURL: URL, token: String? = nil, routePrefix: String = \"\", headers: [String: String] = [:]) {")
     line("        self.baseURL = baseURL")
@@ -215,40 +266,62 @@ internal fun appendSwiftTransport(text: StringBuilder, manifest: ContractManifes
                               parts.scheme == "https" || parts.scheme == "http" else { throw KotandemSDKError(code: "invalid_url") }
                         parts.scheme = parts.scheme == "https" ? "wss" : "ws"
                         guard let url = parts.url else { throw KotandemSDKError(code: "invalid_url") }
-                        var handshake = URLRequest(url: url)
-                        for (key, value) in self.options.headers { handshake.setValue(value, forHTTPHeaderField: key) }
-                        let socket = self.session.webSocketTask(with: handshake)
-                        socket.maximumMessageSize = 1_048_576
-                        socket.resume()
-                        defer { socket.cancel(with: .goingAway, reason: nil) }
-                        try await withTaskCancellationHandler(operation: {
-                            let start = try JSONSerialization.data(withJSONObject: ["token": token, "input": object])
-                            try await socket.send(.string(String(decoding: start, as: UTF8.self)))
-                            var revision: Int64?
-                            while !Task.isCancelled {
-                                guard case .string(let payload) = try await socket.receive() else {
-                                    throw KotandemSDKError(code: "invalid_delivery")
-                                }
-                                let frame = try JSONDecoder().decode(KotandemDeliveryEnvelope<Element>.self, from: Data(payload.utf8))
-                                if let error = frame.error { throw KotandemSDKError(code: error) }
-                                if let next = frame.revision {
-                                    guard let value = frame.value, next >= 0,
-                                          frame.snapshot == true || (next > 0 && revision == next - 1)
-                                    else { throw KotandemSDKError(code: "invalid_delivery") }
-                                    revision = next
-                                    switch continuation.yield(value) {
-                                    case .terminated: return
-                                    case .enqueued: break
-                                    case .dropped: throw KotandemSDKError(code: "slow_consumer")
-                                    @unknown default: throw KotandemSDKError(code: "invalid_delivery")
+                        var revision: Int64?
+                        var attempt = 0
+                        while !Task.isCancelled {
+                            var handshake = URLRequest(url: url)
+                            for (key, value) in self.options.headers { handshake.setValue(value, forHTTPHeaderField: key) }
+                            let socket = self.session.webSocketTask(with: handshake)
+                            socket.maximumMessageSize = 1_048_576
+                            socket.resume()
+                            do {
+                                try await withTaskCancellationHandler(operation: {
+                                    var payloadObject: [String: Any] = ["token": token, "input": object]
+                                    if let cursor = revision { payloadObject["after"] = NSNumber(value: cursor) }
+                                    let start = try JSONSerialization.data(withJSONObject: payloadObject)
+                                    try await socket.send(.string(String(decoding: start, as: UTF8.self)))
+                                    while !Task.isCancelled {
+                                        guard case .string(let payload) = try await socket.receive() else {
+                                            throw KotandemSDKError(code: "invalid_delivery")
+                                        }
+                                        let frame = try JSONDecoder().decode(KotandemDeliveryEnvelope<Element>.self, from: Data(payload.utf8))
+                                        if let error = frame.error { throw KotandemSDKError(code: error) }
+                                        attempt = 0
+                                        if let next = frame.revision {
+                                            guard let value = frame.value, next >= 0,
+                                                  frame.snapshot == true || (next > 0 && revision == next - 1)
+                                            else { throw KotandemSDKError(code: "invalid_delivery") }
+                                            revision = next
+                                            switch continuation.yield(value) {
+                                            case .terminated: return
+                                            case .enqueued: break
+                                            case .dropped: throw KotandemSDKError(code: "slow_consumer")
+                                            @unknown default: throw KotandemSDKError(code: "invalid_delivery")
+                                            }
+                                            try await socket.send(.string("{\"revision\":" + String(next) + "}"))
+                                        } else {
+                                            guard frame.value == nil && frame.snapshot != true else { throw KotandemSDKError(code: "invalid_delivery") }
+                                            try await socket.send(.string("{}"))
+                                        }
                                     }
-                                    try await socket.send(.string("{\"revision\":" + String(next) + "}"))
-                                } else {
-                                    guard frame.value == nil && frame.snapshot != true else { throw KotandemSDKError(code: "invalid_delivery") }
-                                    try await socket.send(.string("{}"))
+                                }, onCancel: { socket.cancel(with: .goingAway, reason: nil) })
+                                socket.cancel(with: .goingAway, reason: nil)
+                                continuation.finish()
+                                return
+                            } catch {
+                                socket.cancel(with: .goingAway, reason: nil)
+                                if error is KotandemSDKError || error is CancellationError || Task.isCancelled {
+                                    throw error
                                 }
+                                if !self.options.reconnect || attempt >= self.options.maxReconnectAttempts {
+                                    throw error
+                                }
+                                let shift = UInt64(min(attempt, 20))
+                                let delayMillis = min(self.options.reconnectMaxDelayMillis, self.options.reconnectInitialDelayMillis << shift)
+                                attempt += 1
+                                try await Task.sleep(nanoseconds: delayMillis * 1_000_000)
                             }
-                        }, onCancel: { socket.cancel(with: .goingAway, reason: nil) })
+                        }
                         continuation.finish()
                         return
                     }

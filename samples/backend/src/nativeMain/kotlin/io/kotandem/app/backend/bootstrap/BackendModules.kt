@@ -13,6 +13,7 @@ import io.kotandem.app.backend.repository.PostgresAuthStore
 import io.kotandem.app.backend.repository.PostgresIdempotency
 import io.kotandem.app.backend.repository.PostgresUsers
 import io.kotandem.app.backend.repository.ProfileIdempotency
+import io.kotandem.app.backend.repository.ProfileWriteAdmission
 import io.kotandem.app.backend.repository.VersionedUsers
 import io.kotandem.app.backend.repository.localProfiles
 import io.kotandem.auth.authentication.AuthService
@@ -50,6 +51,10 @@ internal val profileLocal = ModuleKey<Cache<UserDto>>("profile-local")
 internal val profileChannel = ModuleKey<RedisInvalidationChannel>("profile-channel")
 internal val redis = ModuleKey<Redis>("redis")
 
+/** 固定单连接池已串行执行事务。可热重载的池保留并发保护，以便扩容后仍能限制热点写入。 */
+internal val BackendConfig.concurrentPostgres: Boolean
+    get() = database.driver == BackendDriver.POSTGRESQL && (database.pool.poolSize > 1 || poolReloadMillis > 0)
+
 /** 只登记当前配置需要的工厂。资源创建与回收由应用作用域统一管理。 */
 internal fun Modules.backend(config: BackendConfig, events: EventSink) {
     if (config.database.driver == BackendDriver.MEMORY) {
@@ -67,7 +72,9 @@ internal fun Modules.backend(config: BackendConfig, events: EventSink) {
     }
     provide(idempotency, databaseKey) {
         val db = this[databaseKey]
-        if (db.dialect == PostgresDialect) PostgresIdempotency(db) else ProfileIdempotency(db)
+        if (db.dialect == PostgresDialect) {
+            PostgresIdempotency(db, writes = if (config.concurrentPostgres) ProfileWriteAdmission() else null)
+        } else ProfileIdempotency(db)
     }
     provide(storedUsers, databaseKey) {
         val db = this[databaseKey]
@@ -126,6 +133,10 @@ internal fun Modules.backend(config: BackendConfig, events: EventSink) {
         provide(profiles, storedUsers) { this[storedUsers] }
     }
     if (config.accounts) {
+        // 热切换后的池可能使用不同的事务时限或结构，保留显式事务边界。
+        provide(sessionLookupKey) {
+            config.poolReloadMillis == 0 && config.database.pool.transactionTimeoutMillis == 0L
+        }
         if (cache != null) provide(limitsKey, redis) { this[redis] }
         else provide(limitsKey) { LocalWindow() }
         installGeneratedModules()
@@ -133,9 +144,9 @@ internal fun Modules.backend(config: BackendConfig, events: EventSink) {
 }
 
 /** 账号模式的静态工厂，数据库与限流策略由启动配置决定。 */
-internal suspend fun createAuthentication(database: Database, limits: WindowCounter): AuthService {
+internal suspend fun createAuthentication(database: Database, limits: WindowCounter, sessionLookup: Boolean): AuthService {
     val store = if (database.dialect == PostgresDialect) {
-        PostgresAuthStore(database).also { it.checkSchema() }
+        PostgresAuthStore.open(database, sessionLookup)
     } else PollingAuthStore(database)
     return AuthService(store, OpenSslCrypto, limits)
 }

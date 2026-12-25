@@ -1,5 +1,6 @@
 package io.kotandem.codegen.generator
 
+import java.io.File
 import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
 import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
@@ -13,6 +14,8 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtProjectionKind
 import org.jetbrains.kotlin.psi.KtPsiFactory
+import org.jetbrains.kotlin.psi.KtSuperTypeEntry
+import org.jetbrains.kotlin.psi.KtTypeAlias
 import org.jetbrains.kotlin.psi.KtTypeReference
 import org.jetbrains.kotlin.psi.KtUserType
 
@@ -41,6 +44,7 @@ internal data class Method(
     val apiVersion: String? = null,
     val deprecatedSince: String? = null,
     val deprecatedReplacement: String? = null,
+    val errorCodes: List<String> = emptyList(),
 ) {
     val request = name.replaceFirstChar { it.uppercaseChar() }
 }
@@ -62,6 +66,7 @@ internal data class Param(
 )
 
 private const val ANNOTATION = "io.kotandem.contract.codec.RpcMethod"
+private const val ERROR_CODES_ANNOTATION = "io.kotandem.contract.error.ErrorCodes"
 private const val ROUTE_PACKAGE = "io.kotandem.contract.route"
 private const val RESPONSE_PACKAGE = "io.kotandem.contract.response"
 private val httpAnnotations = mapOf(
@@ -91,6 +96,13 @@ private val semanticAnnotations = mapOf(
     "RequirePermission" to "io.kotandem.contract.authorization.RequirePermission",
 )
 private val permissionPattern = Regex("[A-Za-z][A-Za-z0-9_.:-]{0,63}")
+private val businessErrorCodePattern = Regex("[a-z][a-z0-9_]{0,63}")
+private val frameworkErrorCodes = setOf(
+    "invalid_request", "unauthenticated", "forbidden", "not_found", "conflict",
+    "payload_too_large", "unsupported_media_type", "rate_limited", "internal_error",
+    "outcome_unknown", "deadline_exceeded", "overloaded", "service_unavailable",
+    "unknown_error", "transport_error", "serialization_error", "invalid_delivery", "slow_consumer",
+)
 private val identifier = Regex("[a-z][A-Za-z0-9]*")
 private val routeSegment = Regex("[a-z][a-z0-9_]*")
 private val routePattern = Regex("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*")
@@ -127,8 +139,12 @@ internal fun KtFile.explicitImports(source: String): Map<String, String> {
     return imports
 }
 
-// ponytail: 只解析单文件显式类型。支持继承或跨文件别名时改用符号解析，避免推断错误的协议。
-internal fun parseApi(qualifiedName: String, source: String): Api = withKotlinParser { parser ->
+/** 解析共享接口声明，支持契约源根内的接口继承与非泛型顶层类型别名展开。 */
+internal fun parseApi(
+    qualifiedName: String,
+    source: String,
+    contractSources: File? = null,
+): Api = withKotlinParser { parser ->
     val name = qualifiedName.substringAfterLast('.')
     val file = parser.createFile("$name.kt", source.replace("\r\n", "\n"))
     val error = PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java)
@@ -136,16 +152,17 @@ internal fun parseApi(qualifiedName: String, source: String): Api = withKotlinPa
     val pkg = file.packageFqName.asString()
     require(pkg.matches(packagePattern) && "$pkg.$name" == qualifiedName &&
         name.matches(Regex("[A-Z][A-Za-z0-9]*"))) { "Invalid RPC interface name: $qualifiedName" }
-    val api = file.declarations.filterIsInstance<KtClass>().singleOrNull { it.name == name }
-    require(api != null && api.isInterface() && !api.isSealed() && api.superTypeListEntries.isEmpty() &&
-        api.typeParameters.isEmpty() && api.declarations.isNotEmpty()) {
-        "$qualifiedName: expected a non-empty, non-generic interface without inheritance"
-    }
-    val imports = file.explicitImports(name)
-    val settings = parseInterfaceSettings(api.annotationEntries, imports, name)
-    val methods = api.declarations.map { declaration ->
-        require(declaration is KtNamedFunction) { "$name: only RPC methods may be declared" }
-        parseMethod(declaration, imports, settings)
+    val typeAliases = collectContractTypeAliases(file, contractSources, parser)
+    val methods = parseApiMethods(
+        qualifiedName = qualifiedName,
+        file = file,
+        contractSources = contractSources,
+        parser = parser,
+        typeAliases = typeAliases,
+        visiting = linkedSetOf(),
+    )
+    require(methods.isNotEmpty()) {
+        "$qualifiedName: expected a non-empty, non-generic interface"
     }
     val names = mutableSetOf<String>()
     val routes = mutableSetOf<String>()
@@ -161,6 +178,131 @@ internal fun parseApi(qualifiedName: String, source: String): Api = withKotlinPa
     Api(pkg, name, methods.sortedBy { it.route })
 }
 
+private fun parseApiMethods(
+    qualifiedName: String,
+    file: KtFile,
+    contractSources: File?,
+    parser: KtPsiFactory,
+    typeAliases: Map<String, ValueType>,
+    visiting: MutableSet<String>,
+): List<Method> {
+    require(visiting.add(qualifiedName)) { "Cyclic API inheritance: ${(visiting.toList() + qualifiedName).joinToString(" -> ")}" }
+    try {
+        val name = qualifiedName.substringAfterLast('.')
+        val pkg = file.packageFqName.asString()
+        val api = file.declarations.filterIsInstance<KtClass>().singleOrNull { it.name == name }
+        require(api != null && api.isInterface() && !api.isSealed() && api.typeParameters.isEmpty()) {
+            "$qualifiedName: expected a non-generic interface"
+        }
+        val imports = file.explicitImports(name)
+        val settings = parseInterfaceSettings(api.annotationEntries, imports, name)
+        val inheritedMethods = mutableListOf<Method>()
+        for (entry in api.superTypeListEntries) {
+            require(entry is KtSuperTypeEntry) { "$qualifiedName: unsupported supertype ${entry.text}" }
+            val userType = entry.typeReference?.typeElement as? KtUserType
+                ?: throw IllegalArgumentException("$qualifiedName: unsupported superinterface ${entry.text}")
+            require(userType.qualifier == null && userType.typeArguments.isEmpty()) {
+                "$qualifiedName: superinterface must be a non-generic explicitly imported or same-package interface"
+            }
+            val superShort = requireNotNull(userType.referencedName)
+            val superFqcn = imports[superShort] ?: "$pkg.$superShort"
+            val sameFileSuper = file.declarations.filterIsInstance<KtClass>().singleOrNull { it.name == superShort }
+            val superFile = if (sameFileSuper != null && superFqcn == "$pkg.$superShort") {
+                file
+            } else {
+                val root = requireNotNull(contractSources) {
+                    "$qualifiedName: superinterface $superFqcn requires --contract-sources"
+                }
+                val candidate = File(root, "${superFqcn.replace('.', '/')}.kt")
+                require(candidate.isFile) { "$qualifiedName: superinterface source not found: $superFqcn" }
+                val parsed = parser.createFile(candidate.name, candidate.readText().replace("\r\n", "\n"))
+                val syntax = PsiTreeUtil.findChildOfType(parsed, PsiErrorElement::class.java)
+                require(syntax == null) { "$superFqcn: ${syntax?.errorDescription}" }
+                parsed
+            }
+            inheritedMethods += parseApiMethods(
+                qualifiedName = superFqcn,
+                file = superFile,
+                contractSources = contractSources,
+                parser = parser,
+                typeAliases = typeAliases,
+                visiting = visiting,
+            )
+        }
+        val ownMethods = api.declarations.map { declaration ->
+            require(declaration is KtNamedFunction) { "$name: only RPC methods may be declared" }
+            parseMethod(declaration, imports, settings, typeAliases)
+        }
+        return inheritedMethods + ownMethods
+    } finally {
+        visiting.remove(qualifiedName)
+    }
+}
+
+private fun collectContractTypeAliases(
+    primaryFile: KtFile,
+    contractSources: File?,
+    parser: KtPsiFactory,
+): Map<String, ValueType> {
+    val parsedFiles = mutableListOf(primaryFile)
+    if (contractSources != null && contractSources.isDirectory) {
+        val primaryPkg = primaryFile.packageFqName.asString()
+        val files = contractSources.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .sortedBy { it.path }
+            .toList()
+        for (kt in files) {
+            val parsed = parser.createFile(kt.name, kt.readText().replace("\r\n", "\n"))
+            if (PsiTreeUtil.findChildOfType(parsed, PsiErrorElement::class.java) != null) continue
+            if (parsed.packageFqName.asString() == primaryPkg && parsed.name == primaryFile.name) continue
+            parsedFiles.add(parsed)
+        }
+    }
+    val raw = linkedMapOf<String, Pair<KtTypeReference, Map<String, String>>>()
+    val localShortByPkg = mutableMapOf<String, MutableSet<String>>()
+    for (kt in parsedFiles) {
+        val pkg = kt.packageFqName.asString()
+        for (decl in kt.declarations) {
+            if (decl is KtTypeAlias && decl.typeParameters.isEmpty() && decl.name != null) {
+                localShortByPkg.getOrPut(pkg) { mutableSetOf() }.add(decl.name!!)
+            } else if (decl is KtClass && decl.name != null) {
+                localShortByPkg.getOrPut(pkg) { mutableSetOf() }.add(decl.name!!)
+            }
+        }
+    }
+    for (kt in parsedFiles) {
+        val pkg = kt.packageFqName.asString()
+        val imports = kt.importDirectives.mapNotNull { directive ->
+            if (directive.isAllUnder || directive.alias != null) return@mapNotNull null
+            val path = directive.importedFqName?.asString() ?: return@mapNotNull null
+            path.substringAfterLast('.') to path
+        }.toMap().toMutableMap()
+        for (local in localShortByPkg[pkg].orEmpty()) imports.putIfAbsent(local, "$pkg.$local")
+        for (alias in kt.declarations.filterIsInstance<KtTypeAlias>()) {
+            val aliasName = alias.name ?: continue
+            if (alias.typeParameters.isNotEmpty()) continue
+            val target = alias.getTypeReference() ?: continue
+            val fqcn = if (pkg.isNotEmpty()) "$pkg.$aliasName" else aliasName
+            raw.putIfAbsent(fqcn, target to imports)
+            if (kt === primaryFile) raw.putIfAbsent(aliasName, target to imports)
+        }
+    }
+    if (raw.isEmpty()) return emptyMap()
+    val resolved = linkedMapOf<String, ValueType>()
+    repeat(8) {
+        var changed = false
+        for ((key, pair) in raw) {
+            val next = parseValueType(pair.first, pair.second, strict = false, typeAliases = resolved) ?: continue
+            if (resolved[key] != next) {
+                resolved[key] = next
+                changed = true
+            }
+        }
+        if (!changed) return resolved
+    }
+    return resolved
+}
+
 /** 接口上的分组和响应声明，方法解析时继承并在方法自身声明处覆盖。 */
 private data class InterfaceSettings(
     val apiName: String,
@@ -170,6 +312,7 @@ private data class InterfaceSettings(
     val roles: List<String> = emptyList(),
     val permissions: List<String> = emptyList(),
     val apiVersion: String? = null,
+    val errorCodes: List<String> = emptyList(),
 )
 
 private fun parseInterfaceSettings(
@@ -205,6 +348,7 @@ private fun parseInterfaceSettings(
     return InterfaceSettings(
         context, group, rpcGroup, parseResponseCodec(entries, imports, context),
         inherited.first, inherited.second, parseApiVersion(entries, imports, context),
+        parseErrorCodes(entries, imports, context),
     )
 }
 
@@ -245,6 +389,7 @@ private fun parseMethod(
     fn: KtNamedFunction,
     imports: Map<String, String>,
     settings: InterfaceSettings,
+    typeAliases: Map<String, ValueType> = emptyMap(),
 ): Method {
     val name = fn.nameIdentifier?.text.orEmpty()
     val type = fn.typeReference?.typeElement as? KtUserType
@@ -292,7 +437,9 @@ private fun parseMethod(
         val field = param.nameIdentifier?.text.orEmpty()
         require(field.matches(identifier) && !param.isVarArg && !param.hasDefaultValue() &&
             param.annotationEntries.none { it.useSiteTarget != null }) { "$name: unsupported parameter $field" }
-        val type = requireNotNull(parseValueType(param.typeReference, imports)) { "$name: expected a parameter type" }
+        val type = requireNotNull(parseValueType(param.typeReference, imports, typeAliases = typeAliases)) {
+            "$name: expected a parameter type"
+        }
         val bindingEntries = param.annotationEntries.filter { it.shortName?.asString() in bindingAnnotations }
         if (http == null) {
             require(bindingEntries.isEmpty()) { "$name: HTTP parameter annotations require an HTTP route" }
@@ -318,13 +465,14 @@ private fun parseMethod(
         val element = type.typeArguments.singleOrNull()
         require(element != null && element.projectionKind == KtProjectionKind.NONE && type.qualifier == null &&
             fn.typeReference?.annotationEntries?.isEmpty() == true) { "Expected Flow<T>" }
-        requireNotNull(parseValueType(element.typeReference, imports)) { "Expected Flow<T>" }
-    } else requireNotNull(parseValueType(fn.typeReference, imports)) { "Expected a return type" }
+        requireNotNull(parseValueType(element.typeReference, imports, typeAliases = typeAliases)) { "Expected Flow<T>" }
+    } else requireNotNull(parseValueType(fn.typeReference, imports, typeAliases = typeAliases)) { "Expected a return type" }
     val result = resultType.render()
     val policy = parsePolicy(fn, imports)
     val responseCodec = parseResponseCodec(fn.annotationEntries, imports, name) ?: settings.responseCodec
     val apiVersion = parseApiVersion(fn.annotationEntries, imports, name) ?: settings.apiVersion
     val deprecated = parseDeprecatedApi(fn.annotationEntries, imports, name)
+    val errorCodes = (settings.errorCodes + parseErrorCodes(fn.annotationEntries, imports, name)).distinct().sorted()
     require(!streaming || responseCodec == null) { "$name: response format applies to unary calls only" }
     require(
         !(policy.anonymous && (
@@ -349,7 +497,25 @@ private fun parseMethod(
         apiVersion = apiVersion,
         deprecatedSince = deprecated?.first,
         deprecatedReplacement = deprecated?.second,
+        errorCodes = errorCodes,
     )
+}
+
+private fun parseErrorCodes(
+    entries: List<KtAnnotationEntry>,
+    imports: Map<String, String>,
+    context: String,
+): List<String> {
+    val selected = entries.filter { it.shortName?.asString() == "ErrorCodes" }
+    require(selected.size <= 1) { "$context: duplicate @ErrorCodes" }
+    val entry = selected.singleOrNull() ?: return emptyList()
+    requireAnnotationImport(entry, "ErrorCodes", ERROR_CODES_ANNOTATION, imports, context)
+    val codes = entry.stringArguments()
+    for (code in codes) {
+        require(businessErrorCodePattern.matches(code)) { "$context: invalid @ErrorCodes value '$code'" }
+        require(code !in frameworkErrorCodes) { "$context: @ErrorCodes value '$code' conflicts with framework error code" }
+    }
+    return codes.distinct().sorted()
 }
 
 private fun parseApiVersion(entries: List<KtAnnotationEntry>, imports: Map<String, String>, context: String): String? {
@@ -537,7 +703,7 @@ private fun parsePolicy(fn: KtNamedFunction, imports: Map<String, String>): Sema
     for (entry in fn.annotationEntries) {
         val name = entry.shortName?.asString() ?: continue
         if (name == "RpcMethod" || name in httpAnnotations || name in responseAnnotations ||
-            name == "ApiVersion" || name == "DeprecatedApi"
+            name == "ApiVersion" || name == "DeprecatedApi" || name == "ErrorCodes"
         ) continue
         val expected = semanticAnnotations[name] ?: throw IllegalArgumentException("Unsupported RPC annotation: $name")
         require(imports[name] == expected && entry.typeReference?.text == name) {
@@ -585,7 +751,11 @@ private fun KtAnnotationEntry.stringArguments(): List<String> {
     }
 }
 
-internal fun renderType(reference: KtTypeReference?, imports: Map<String, String>): String {
+internal fun renderType(
+    reference: KtTypeReference?,
+    imports: Map<String, String>,
+    typeAliases: Map<String, ValueType> = emptyMap(),
+): String {
     require(reference != null && reference.annotationEntries.isEmpty()) { "Expected an unannotated type" }
-    return requireNotNull(parseValueType(reference, imports)).render()
+    return requireNotNull(parseValueType(reference, imports, typeAliases = typeAliases)).render()
 }

@@ -24,7 +24,7 @@ alias kotandem="/path/to/KoTandem/kotandem"
 | 命令 | 用途 |
 |---|---|
 | `kotandem init DIR [options]` | 创建独立 Gradle 工程（支持最小原生、数据库后端、KMP 共享库、以及一次生成后端 + Android App + iOS SwiftUI 壳的 `fullstack` 预设） |
-| `kotandem generate feature NAME [--http] [--full]` | 生成共享 `Api` / `Dto`、服务端实现桩并自动写入 RPC、装配与路由接线；`--http` 生成 HTTP 路由；`--full` 一次补齐实体/仓储、SQL 建表迁移、KMP 客户端门面与测试 |
+| `kotandem generate feature NAME [--http] [--full]` | 生成共享 `Api` / `Dto`、服务端实现并自动写入 RPC、装配与路由接线；`--http` 生成 HTTP 路由；`--full` 一次补齐实体/仓储、接入仓储接口的服务端 CRUD 实现、SQL 建表迁移、KMP 客户端门面与测试 |
 | `kotandem generate repository NAME` | 在服务端持久化包生成 `@Entity` 与 `@Repository` 接口并补齐 `kotandem-data` 依赖 |
 | `kotandem generate offline NAME` | 在 KMP `:client` 模块为现有功能生成包含 `OfflineRepository` 与 `OfflineWriteQueue` 的离线客户端门面及单测 |
 | `kotandem generate test NAME` | 为现有功能生成服务端与 KMP 客户端单元测试骨架 |
@@ -32,10 +32,11 @@ alias kotandem="/path/to/KoTandem/kotandem"
 | `kotandem migration status [--json] [--connect]` | 离线列出迁移版本、字节数、语句数、SHA-256 与连续性（`--connect` 仅检查配置存在性并明确报告 `SKIP`） |
 | `kotandem migration preview [VERSION\|NAME] [--json] [--sql]` | 只读检查迁移事务包络与危险语句警告（`DROP` / `TRUNCATE` / 无 `WHERE` 的 `DELETE`/`UPDATE`） |
 | `kotandem inspect SELECTOR [--json] [--contract FILE]` | 按路由、API 名或方法名预览 `contract.json` 策略、参数、约束与可达 DTO |
+| `kotandem contract check\|update` | 在快速 JVM 路径上执行契约兼容检查（`check`）或同步最新清单回 `contract.json` 基线（`update`） |
 | `kotandem openapi [--contract FILE] [--out FILE] [--check]` | 校验契约清单并生成或比对 OpenAPI 3.1.0 文档 |
 | `kotandem sdk --language typescript\|swift --out DIR [--contract FILE] [--check] [--force]` | 生成 TypeScript（fetch + SSE/WebSocket）或 Swift（URLSession + SSE/WebSocket）客户端 |
 | `kotandem doctor [--database] [--json]` | 离线检查 SDK、Java、Gradle Wrapper、工程结构、配置键与凭证占位符、SQL 编号和契约基线 |
-| `kotandem dev [--once] [--target TARGET] [--task TASK]` | 委托 Gradle Wrapper 执行单轮或 `--continuous` 构建 |
+| `kotandem dev [--fast] [--run [--watch]] [--once] [--target TARGET] [--task TASK]` | 委托 Gradle Wrapper（默认开启配置缓存）执行单轮或 `--continuous` 构建；`--fast` 走 JVM 极速编译与双端单测循环，`--run` 在 JVM 上秒级启动开发态本地后端（加 `--watch` 保存自动增量编译并热重启），均不触发原生链接 |
 
 ## `init` 预设与参数组合
 

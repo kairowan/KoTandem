@@ -68,16 +68,19 @@ data class Traceparent(
             )
         }
 
+        /** 只生成本地 span 所需的非零标识，沿用当前请求的 traceId。 */
+        fun newSpanId(random: Random = Random.Default): String = randomNonZeroHex(8, random)
+
         /** 生成新的版本 00 traceparent，标识来自可注入的随机源且保证非全零。 */
         fun generate(random: Random = Random.Default): Traceparent = Traceparent(
             traceId = randomNonZeroHex(16, random),
-            parentId = randomNonZeroHex(8, random),
+            parentId = newSpanId(random),
         )
 
         /** 现有 traceId 恰为 32 位小写十六进制且非全零时沿用并生成新的 parent-id，否则返回 null。 */
         fun fromTraceId(traceId: String, random: Random = Random.Default): Traceparent? =
             if (isValidTraceId(traceId)) {
-                Traceparent(traceId = traceId, parentId = randomNonZeroHex(8, random))
+                Traceparent(traceId = traceId, parentId = newSpanId(random))
             } else {
                 null
             }

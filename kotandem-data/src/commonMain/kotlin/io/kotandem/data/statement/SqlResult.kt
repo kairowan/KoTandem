@@ -55,9 +55,14 @@ class SqlRow internal constructor(private val indices: Map<String, Int>, private
 /** 已脱离驱动句柄的查询结果。具名读取前验证投影，即使没有行也能发现列名漂移。 */
 class SqlResult(private val columns: List<String>, val values: List<List<String?>>) {
     private fun indices(expected: List<String>): Map<String, Int> {
-        val index = columns.withIndex().associate { it.value to it.index }
-        check(index.size == columns.size) { "Duplicate SQL column, use an alias" }
-        check(expected.isEmpty() || (expected.size == columns.size && expected.toSet() == index.keys)) {
+        val index = HashMap<String, Int>(columns.size)
+        columns.forEachIndexed { position, name ->
+            check(index.put(name, position) == null) { "Duplicate SQL column, use an alias" }
+        }
+        // 生成查询通常按声明顺序返回。仅列顺序不同时需要集合校验。
+        check(expected.isEmpty() || expected == columns ||
+            (expected.size == columns.size && expected.toSet() == index.keys)
+        ) {
             "Unexpected SQL projection"
         }
         return index
@@ -71,6 +76,14 @@ class SqlResult(private val columns: List<String>, val values: List<List<String?
     /** 只允许零或一行，多行违反查询约定。 */
     fun <T : Any> oneOrNull(expected: List<String> = emptyList(), map: SqlRow.() -> T): T? {
         val index = indices(expected)
+        return singleRow(index, map)
+    }
+
+    /** 表映射已校验列名唯一。仅在投影顺序完全一致时复用其索引，否则按实际列重新校验。 */
+    internal fun <T : Any> oneOrNull(expected: List<String>, index: Map<String, Int>, map: SqlRow.() -> T): T? =
+        if (columns == expected) singleRow(index, map) else oneOrNull(expected, map)
+
+    private fun <T : Any> singleRow(index: Map<String, Int>, map: SqlRow.() -> T): T? {
         check(values.size <= 1) { "Expected at most one SQL row" }
         return values.firstOrNull()?.let { row(index, it).map() }
     }

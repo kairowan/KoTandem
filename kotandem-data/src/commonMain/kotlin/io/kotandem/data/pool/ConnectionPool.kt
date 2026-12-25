@@ -184,9 +184,15 @@ class ConnectionPool(
             val waitMillis = if (requestRemaining == null) acquireTimeoutMillis
             else minOf(acquireTimeoutMillis, requestRemaining.inWholeMilliseconds.coerceAtLeast(1))
             val granted = try {
-                withTimeoutOrNull(waitMillis) {
-                    slots.acquire()
+                currentCoroutineContext().ensureActive()
+                // 有空位时不创建超时任务，只有真正排队的调用才需要定时器。
+                if (slots.tryAcquire()) {
                     acquired = true
+                } else {
+                    withTimeoutOrNull(waitMillis) {
+                        slots.acquire()
+                        acquired = true
+                    }
                 }
             } catch (failure: Throwable) {
                 // 调用方的截止时间到达也属于外部取消，不能计为池自身的排队超时。

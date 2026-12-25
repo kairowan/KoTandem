@@ -28,6 +28,8 @@ internal fun BackendDatabase.openDatabase(capacity: Int = pool.poolSize, events:
     } else null
     when (driver) {
         BackendDriver.POSTGRESQL -> postgres(
+            // 样例的独立读取只访问自有普通表及 013 的只读视图，不执行会话设置。
+            reusePrimaryKeyReads = true,
             connectionInfo = checkNotNull(postgres), capacity = capacity, acquireTimeoutMillis = acquireTimeoutMillis,
             idleTimeoutMillis = idleTimeoutMillis, maxLifetimeMillis = maxLifetimeMillis,
             transactionTimeoutMillis = transactionTimeoutMillis, telemetry = telemetry,

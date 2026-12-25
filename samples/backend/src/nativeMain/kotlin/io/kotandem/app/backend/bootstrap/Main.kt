@@ -37,11 +37,14 @@ import io.kotandem.server.transport.ChangeSignal
 import io.kotandem.server.transport.IdempotencyStore
 import io.kotandem.server.transport.kotandem
 import io.kotandem.server.transport.toServerLimits
+import kotlin.native.runtime.GC
+import kotlin.native.runtime.NativeRuntimeApi
 import kotlin.system.exitProcess
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -76,7 +79,7 @@ private fun invalidSchema(field: String, reason: String): Nothing {
     exitProcess(3)
 }
 
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(ExperimentalForeignApi::class, NativeRuntimeApi::class)
 private fun runBackend(args: Array<String>) = kotandemApplication(args, backendFields) {
     val config = BackendConfig(configuration, server)
     val monitor = Monitoring(scope, config.logCapacity) { line ->
@@ -160,6 +163,8 @@ private fun runBackend(args: Array<String>) = kotandemApplication(args, backendF
         }
     }
     start {
+        // 只由示例服务进程设置。提早启动并发回收，保留自动调堆和超出目标堆时的暂停保护。
+        GC.heapTriggerCoefficient = config.gcTriggerPercent / 100.0
         val health = HealthRegistry()
         if (config.database.driver != BackendDriver.MEMORY) {
             val database = this[databaseKey]
@@ -245,7 +250,9 @@ private suspend fun serve(
         events = monitor,
         changes = changes,
         idempotency = idempotency,
-        limits = config.server.toServerLimits(),
+        limits = config.server.toServerLimits().copy(
+            requestDispatcher = if (auth != null && config.concurrentPostgres) Dispatchers.IO else null,
+        ),
         mapFailure = ::mapDatabaseFailure,
         health = health,
         prometheus = { monitor.exportPrometheus() },

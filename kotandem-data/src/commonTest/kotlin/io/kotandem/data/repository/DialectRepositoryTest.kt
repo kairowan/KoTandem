@@ -1,13 +1,17 @@
 package io.kotandem.data.repository
 
 import io.kotandem.data.dialect.MySqlDialect
+import io.kotandem.data.dialect.PostgresDialect
+import io.kotandem.data.dialect.SqlDialect
 import io.kotandem.data.dialect.SqliteDialect
 import io.kotandem.data.statement.SqlParameter
 import io.kotandem.data.statement.SqlResult
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
@@ -22,6 +26,82 @@ class DialectRepositoryTest {
     private val updatedAt = Column<Long>("updated_at", SqlParameter::long)
     private val version = Column<Long>("version", SqlParameter::long)
     private val deleted = Column<Boolean>("deleted", SqlParameter::boolean)
+
+    @Test
+    fun primaryKeyLookupReusesOnlyMatchingSqlAndProjection() = runTest {
+        val table = SqlTable("items", id, listOf(id, name, deleted), emptySet(), ManagedColumns(deleted = deleted)) {
+            long("id") to text("name")
+        }
+        val pg = RecordingSession()
+        pg.onFetch = { _, args -> SqlResult(table.names, listOf(listOf(args.single(), "Ada", "f"))) }
+        assertEquals(1L to "Ada", table.findById(pg, 1L))
+        val mysql = RecordingSession(MySqlDialect)
+        mysql.onFetch = { _, _ -> SqlResult(listOf("name", "deleted", "id"), listOf(listOf("Lin", "0", "2"))) }
+        assertEquals(2L to "Lin", table.findById(mysql, 2L))
+        assertContains(mysql.calls.single().first, "WHERE `id` = ? AND `deleted` = FALSE")
+        assertEquals(3L to "Ada", table.findById(pg, 3L))
+        assertSame(pg.calls.first().first, pg.calls.last().first)
+        assertContains(pg.calls.last().first, "WHERE \"id\" = $1 AND \"deleted\" = FALSE")
+        pg.onFetch = { _, _ -> SqlResult(listOf("id", "name", "name"), emptyList()) }
+        assertFailsWith<IllegalStateException> { table.findById(pg, 4L) }
+        pg.onFetch = { _, _ -> SqlResult(table.names, listOf(listOf("5", "Ada"))) }
+        assertFailsWith<IllegalStateException> { table.findById(pg, 5L) }
+    }
+
+    @Test
+    fun updatesShareOnlyUnboundTableMetadataAcrossSessions() = runTest {
+        val table = SqlTable(
+            "items", id, listOf(id, name, deleted, version), setOf(name),
+            ManagedColumns(version = version, deleted = deleted),
+        ) { long("id") to text("name") }
+        val first = RecordingSession()
+        val second = RecordingSession()
+        assertSame(table.statements(first.dialect), table.statements(second.dialect))
+        first.onFetch = { _, _ -> SqlResult(table.names, listOf(listOf("1", "Ada", "f", "3"))) }
+        second.onFetch = { _, _ ->
+            SqlResult(listOf("name", "id", "version", "deleted"), listOf(listOf("Lin", "7", "5", "f")))
+        }
+        val repository = first.repository(table)
+        assertEquals(1L to "Ada", repository.updateById(1L, 2L) { set(name, "Ada") })
+        assertEquals(7L to "Lin", second.repository(table).updateById(7L, 4L) { set(name, "Lin") })
+        assertEquals(listOf("Ada", "1", "2"), first.calls.single().second)
+        assertEquals(listOf("Lin", "7", "4"), second.calls.single().second)
+        assertContains(second.calls.single().first, "WHERE \"id\" = $2 AND \"deleted\" = FALSE AND \"version\" = $3")
+        first.onFetch = { _, _ -> SqlResult(listOf("id", "name", "deleted", "deleted"), emptyList()) }
+        assertFailsWith<IllegalStateException> { repository.updateById(1L, 3L) { set(name, "Other") } }
+    }
+
+    @Test
+    fun customDialectManagedExpressionsFollowEachRepository() = runTest {
+        var clock = "clock_a()"
+        val session = RecordingSession(object : SqlDialect by PostgresDialect {
+            override fun currentTimestampMillis(): String = clock
+        })
+        val table = SqlTable(
+            "items", id, listOf(id, name, updatedAt), setOf(name), ManagedColumns(updatedAt = updatedAt),
+        ) { long("id") }
+        session.onFetch = { _, _ -> SqlResult(table.names, emptyList()) }
+        session.repository(table).updateById(1L) { set(name, "Ada") }
+        clock = "clock_b()"
+        session.repository(table).updateById(2L) { set(name, "Lin") }
+        assertContains(session.calls.first().first, "\"updated_at\" = clock_a()")
+        assertContains(session.calls.last().first, "\"updated_at\" = clock_b()")
+    }
+
+    @Test
+    fun customDialectSqlIsNotCachedByName() = runTest {
+        var marker = ":first"
+        val session = RecordingSession(object : SqlDialect by PostgresDialect {
+            override fun placeholder(index: Int): String = marker
+        })
+        val table = SqlTable("items", id, listOf(id), emptySet()) { long("id") }
+        session.onFetch = { _, _ -> SqlResult(table.names, emptyList()) }
+        table.findById(session, 1L)
+        marker = ":second"
+        table.findById(session, 2L)
+        assertContains(session.calls.first().first, ":first")
+        assertContains(session.calls.last().first, ":second")
+    }
 
     @Test
     fun mysqlInsertAndBatchUseNativeSyntaxAndReadBackRows() = runTest {

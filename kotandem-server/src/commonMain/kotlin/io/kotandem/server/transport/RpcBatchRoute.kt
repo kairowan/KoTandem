@@ -16,9 +16,8 @@ import io.kotandem.core.context.withRequestContext
 import io.kotandem.core.logging.EventSink
 import io.kotandem.core.logging.RpcCompleted
 import io.kotandem.rpc.call.RpcInterceptor
-import io.kotandem.rpc.call.RpcResponse
+import io.kotandem.rpc.call.RpcPayload
 import io.kotandem.rpc.call.RpcRouter
-import io.kotandem.rpc.call.runInterceptors
 import io.kotandem.rpc.protocol.RpcBatchItemResult
 import io.kotandem.rpc.protocol.RpcBatchProtocol
 import io.kotandem.rpc.protocol.RpcBatchResponse
@@ -156,22 +155,11 @@ internal suspend fun ApplicationCall.handleBatch(
                             if (key != null && !keyed) throw RpcFailure(RpcError.INVALID_REQUEST)
                             if (key == null && keyed) throw RpcFailure(RpcError.INVALID_REQUEST)
                             if (keyed) router.authorize(name, actor)
-                            var replayedNow = false
-                            val body = runInterceptors(interceptors + router.groupInterceptors(name), context) {
-                                if (key == null) {
-                                    RpcResponse(router.dispatch(name, actor, parsed.body))
-                                } else {
-                                    val store = checkNotNull(idempotency)
-                                    val principal = actor ?: throw RpcFailure(RpcError.UNAUTHENTICATED)
-                                    val completed = store.execute(
-                                        IdempotencyRequest(name, principal.subject, key, tenantId), parsed.body,
-                                    ) { router.dispatch(name, actor, parsed.body) }
-                                    replayedNow = completed.replayed
-                                    RpcResponse(completed.body)
-                                }
-                            }
-                            replayed = replayedNow
-                            body.body
+                            val result = router.dispatchText(
+                                context, RpcPayload(parsed.body), key, idempotency, interceptors, router.groupInterceptors(name),
+                            )
+                            replayed = result.replayed
+                            result.body
                         }
                     }
                 } ?: throw RpcFailure(RpcError.DEADLINE_EXCEEDED)
@@ -230,11 +218,11 @@ internal suspend fun ApplicationCall.handleBatch(
             val duration = itemStart.elapsedNow().inWholeMilliseconds
             events.record(RpcCompleted(itemStatus, duration, itemRequestId, traceId, name))
             onCompleted(itemStatus, duration)
-            onTrace(
+            if (onTrace !== NoTrace) onTrace(
                 RpcTrace(
                     requestId = itemRequestId,
                     traceId = traceId,
-                    spanId = Traceparent.generate().parentId,
+                    spanId = Traceparent.newSpanId(),
                     parentSpanId = receivedTraceparent?.parentId,
                     sampled = receivedTraceparent?.sampled ?: true,
                     procedure = name,

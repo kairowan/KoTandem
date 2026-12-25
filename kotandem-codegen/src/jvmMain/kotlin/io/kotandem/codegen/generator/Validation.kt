@@ -13,6 +13,7 @@ import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtNullableType
 import org.jetbrains.kotlin.psi.KtProjectionKind
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
+import org.jetbrains.kotlin.psi.KtTypeAlias
 import org.jetbrains.kotlin.psi.KtTypeElement
 import org.jetbrains.kotlin.psi.KtTypeReference
 import org.jetbrains.kotlin.psi.KtUserType
@@ -71,8 +72,11 @@ internal data class ValidationProperty(
     val rules: List<ValidationRule>,
 )
 
-/** 保存一个参考类型的可校验主构造器属性。 */
-internal data class ValidationType(val properties: List<ValidationProperty>)
+/** 保存一个参考类型的可校验主构造器属性及是否实现同构 [Validatable]。 */
+internal data class ValidationType(
+    val properties: List<ValidationProperty>,
+    val validatable: Boolean = false,
+)
 
 /** 保存扫描契约源根得到的参考类型索引，未登记的类型按未知类型跳过。 */
 internal data class ValidationTypes(val types: Map<String, ValidationType>)
@@ -86,6 +90,7 @@ internal data class ValidationCheck(
     val nullable: Boolean,
     val type: ValueType,
     val rules: List<ValidationRule>,
+    val validatable: Boolean = false,
 )
 
 /** 解析契约模块 commonMain 源根的主构造器属性及校验注解，不解析继承和类型别名。 */
@@ -128,7 +133,12 @@ internal fun parseValidationTypes(root: File): ValidationTypes {
                     }
                     properties += ValidationProperty(propertyName, type, rules)
                 }
-                types["$packageName.$name"] = ValidationType(properties)
+                val isValidatable = klass.superTypeListEntries.any { entry ->
+                    val ref = entry.typeReference?.text?.trim()
+                    ref == "$VALIDATION_PACKAGE.Validatable" ||
+                        (ref == "Validatable" && imports["Validatable"] == "$VALIDATION_PACKAGE.Validatable")
+                }
+                types["$packageName.$name"] = ValidationType(properties, validatable = isValidatable)
             }
         }
         ValidationTypes(types)
@@ -146,11 +156,45 @@ private fun KtFile.typeImports(): Map<String, String> {
     return imports
 }
 
-/** 将类型引用展开为完整限定名；宽松模式忽略无法解析的引用，交由未知类型分支跳过。 */
+/** 解析同一包内文件的非泛型顶层类型别名，供事务与声明式包装生成器共享。 */
+internal fun collectPackageTypeAliases(
+    files: List<KtFile>,
+    localTypes: Map<String, String>,
+): Map<String, ValueType> {
+    val raw = linkedMapOf<String, Pair<KtTypeReference, Map<String, String>>>()
+    for (file in files) {
+        val pkg = file.packageFqName.asString()
+        val imports = localTypes + file.typeImports()
+        for (alias in file.declarations.filterIsInstance<KtTypeAlias>()) {
+            val name = alias.name ?: continue
+            if (alias.typeParameters.isNotEmpty()) continue
+            val target = alias.getTypeReference() ?: continue
+            raw.putIfAbsent(name, target to imports)
+            if (pkg.isNotEmpty()) raw.putIfAbsent("$pkg.$name", target to imports)
+        }
+    }
+    if (raw.isEmpty()) return emptyMap()
+    val resolved = linkedMapOf<String, ValueType>()
+    repeat(8) {
+        var changed = false
+        for ((key, pair) in raw) {
+            val next = parseValueType(pair.first, pair.second, strict = false, typeAliases = resolved) ?: continue
+            if (resolved[key] != next) {
+                resolved[key] = next
+                changed = true
+            }
+        }
+        if (!changed) return resolved
+    }
+    return resolved
+}
+
+/** 将类型引用展开为完整限定名；可选展开同模块非泛型类型别名，宽松模式忽略无法解析的引用。 */
 internal fun parseValueType(
     reference: KtTypeReference?,
     imports: Map<String, String>,
     strict: Boolean = true,
+    typeAliases: Map<String, ValueType> = emptyMap(),
 ): ValueType? {
     if (reference == null) {
         require(!strict) { "Expected a type" }
@@ -160,12 +204,17 @@ internal fun parseValueType(
         require(!strict) { "Expected an unannotated type" }
         return null
     }
-    return parseValueElement(reference.typeElement, imports, strict)
+    return parseValueElement(reference.typeElement, imports, strict, typeAliases)
 }
 
-private fun parseValueElement(element: KtTypeElement?, imports: Map<String, String>, strict: Boolean): ValueType? =
+private fun parseValueElement(
+    element: KtTypeElement?,
+    imports: Map<String, String>,
+    strict: Boolean,
+    typeAliases: Map<String, ValueType>,
+): ValueType? =
     when (element) {
-        is KtNullableType -> parseValueElement(element.innerType, imports, strict)?.copy(nullable = true)
+        is KtNullableType -> parseValueElement(element.innerType, imports, strict, typeAliases)?.copy(nullable = true)
         is KtUserType -> {
             val name = requireNotNull(element.referencedName) { "Expected a named type" }
             if (element.qualifier != null) {
@@ -173,14 +222,21 @@ private fun parseValueElement(element: KtTypeElement?, imports: Map<String, Stri
                 return null
             }
             val base = imports[name] ?: name.takeIf { it in builtins }
-            if (base == null) {
+            val aliased = if (element.typeArguments.isEmpty()) {
+                (base?.let { typeAliases[it] } ?: typeAliases[name])
+            } else {
+                null
+            }
+            if (aliased != null) {
+                aliased
+            } else if (base == null) {
                 require(!strict) { "Missing explicit import for $name" }
-                buildValueType(name, element, imports, false)
+                buildValueType(name, element, imports, false, typeAliases)
             } else {
                 require(!strict || !base.startsWith("kotlinx.coroutines.flow.")) {
                     "Unsupported nested or input stream: $base"
                 }
-                buildValueType(base, element, imports, strict)
+                buildValueType(base, element, imports, strict, typeAliases)
             }
         }
         else -> {
@@ -194,6 +250,7 @@ private fun buildValueType(
     element: KtUserType,
     imports: Map<String, String>,
     strict: Boolean,
+    typeAliases: Map<String, ValueType>,
 ): ValueType? {
     val arguments = mutableListOf<ValueType>()
     for (projection in element.typeArguments) {
@@ -201,7 +258,7 @@ private fun buildValueType(
             require(!strict) { "Unsupported type projection: ${projection.text}" }
             return null
         }
-        val argument = parseValueType(projection.typeReference, imports, strict) ?: return null
+        val argument = parseValueType(projection.typeReference, imports, strict, typeAliases) ?: return null
         arguments += argument
     }
     return ValueType(base, arguments)
@@ -385,6 +442,9 @@ private fun collectValidationChecks(
     if (enforced.isNotEmpty()) sink += ValidationCheck(path, expression, effectiveNullable, type, enforced)
     if (type.arguments.isNotEmpty() || type.name in active) return
     val declaration = types.types[type.name] ?: return
+    if (declaration.validatable) {
+        sink += ValidationCheck(path, expression, effectiveNullable, type, emptyList(), validatable = true)
+    }
     for (property in declaration.properties) {
         collectValidationChecks(
             types, owner, "$path.${property.name}",
@@ -449,6 +509,9 @@ internal fun StringBuilder.appendValidator(method: Method, checks: List<Validati
                 patternName
             }
             body += "${indent}if ($condition) violations.add(FieldViolation(${sourceString(check.path)}, ${sourceString(rule.constraint.code)}))"
+        }
+        if (check.validatable) {
+            body += "${indent}collectValidatableViolations($value, ${sourceString(check.path)}, violations)"
         }
         if (check.nullable) body += "}"
     }

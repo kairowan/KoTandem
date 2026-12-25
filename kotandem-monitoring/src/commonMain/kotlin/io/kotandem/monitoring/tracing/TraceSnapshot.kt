@@ -44,13 +44,12 @@ data class TraceSnapshot(
 
 internal fun TraceSnapshot.appendSpan(span: TraceSpan, capacity: Int): TraceSnapshot {
     require(capacity > 0) { "Trace snapshot capacity must be positive" }
-    val combined = spans + span
-    if (combined.size <= capacity) return copy(spans = combined, sequence = sequence + 1)
-    return TraceSnapshot(
-        spans = combined.takeLast(capacity),
-        dropped = dropped + (combined.size - capacity),
-        sequence = sequence + 1,
-    )
+    val removed = (spans.size + 1 - capacity).coerceAtLeast(0)
+    val retained = buildList(spans.size + 1 - removed) {
+        for (index in removed until spans.size) add(spans[index])
+        add(span)
+    }
+    return TraceSnapshot(retained, dropped + removed, sequence + 1)
 }
 
 internal const val NANOS_PER_MILLISECOND: Long = 1_000_000L

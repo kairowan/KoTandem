@@ -44,6 +44,9 @@ internal data class OfflineCommand(val name: String) : Command
 /** 为指定功能生成服务端与共享客户端测试骨架。 */
 internal data class TestCommand(val name: String) : Command
 
+/** 在服务端生成外部能力插件封装与测试骨架。 */
+internal data class PluginCommand(val name: String) : Command
+
 /** 为现有后端模块追加下一个事务版本脚本。 */
 internal data class MigrationCommand(val name: String) : Command
 
@@ -89,9 +92,17 @@ internal data class DoctorCommand(
     val json: Boolean = false,
 ) : Command
 
-/** 委托现有 Gradle 任务构建，默认使用 Gradle 持续构建。 */
+/** 运行契约兼容性检查或将最新生成的契约清单同步回基线文件。 */
+internal data class ContractSyncCommand(
+    val update: Boolean,
+) : Command
+
+/** 委托现有 Gradle 任务构建，默认持续构建；--fast 走 JVM 极速单测循环，--run 在 JVM 启动本地开发服务（--watch 自动热重启）。 */
 internal data class DevCommand(
     val once: Boolean,
     val target: String?,
     val task: String,
+    val fast: Boolean = false,
+    val run: Boolean = false,
+    val watch: Boolean = false,
 ) : Command

@@ -5,6 +5,7 @@ package io.kotandem.data.postgres.connection
 import io.kotandem.data.error.DatabaseException
 import io.kotandem.data.error.DatabaseUnavailable
 import io.kotandem.data.error.CommitResultUnknown
+import io.kotandem.data.postgres.connection.readiness.kt_poll_fd
 import io.kotandem.data.statement.SqlResult
 import io.kotandem.data.statement.SqlRow
 import io.kotandem.data.stream.SqlRowSchema
@@ -14,6 +15,7 @@ import io.kotandem.data.transaction.PrimaryKeyRead
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointerVar
+import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
@@ -27,26 +29,57 @@ import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import platform.posix.EINTR
 import platform.posix.POLLIN
-import platform.posix.poll
-import platform.posix.pollfd
+import platform.posix.POLLOUT
+import platform.posix.errno
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.time.TimeSource
 
 private const val CANCEL_DRAIN_TIMEOUT_MILLIS = 5_000L
-// ponytail: 套接字无可读数据时用可取消的 1 毫秒轮询，后续可接入事件驱动的读写等待。
-private const val POLL_DELAY_MILLIS = 1L
+// poll 在就绪时立即返回。超时只限制无流量时检查取消的间隔。
+private const val SOCKET_WAIT_MILLIS = 10
 private const val POLLING_FAILED = 0
 private const val POLLING_READING = 1
 private const val POLLING_WRITING = 2
 private const val POLLING_OK = 3
 private const val POLLING_ACTIVE = 4
+
+private fun pollSocket(handle: COpaquePointer, events: Int, timeoutMillis: Int): Int = memScoped {
+    val fd = pq.socket(handle)
+    if (fd < 0) throw DatabaseUnavailable()
+    val revents = alloc<IntVar>()
+    val count = kt_poll_fd(fd, events, timeoutMillis, revents.ptr)
+    if (count < 0 && errno != EINTR) throw DatabaseUnavailable()
+    // 断线和挂起事件交还 libpq 处理，保留其建连切换及 SQLSTATE 分类。
+    if (count > 0) revents.value else 0
+}
+
+/** 普通池已经在 IO 上运行，其他调度器和流式调用仍需切换到 IO 等待。 */
+private suspend fun awaitSocket(handle: COpaquePointer, events: Int, selector: SocketSelector? = null): Int {
+    // 短查询就绪时立即返回，超过 1 ms 的读等待交给池内共享的事件队列。
+    val timeout = if (selector == null) SOCKET_WAIT_MILLIS else 1
+    val context = currentCoroutineContext()
+    val ready = if (context[ContinuationInterceptor] === Dispatchers.IO) {
+        context.ensureActive()
+        pollSocket(handle, events, timeout)
+    } else {
+        withContext(Dispatchers.IO) { pollSocket(handle, events, timeout) }
+    }
+    if (ready == 0) {
+        if (selector != null) selector.await(pq.socket(handle), events)
+        yield()
+    }
+    return ready
+}
 
 /**
  * 创建切换为非阻塞模式的独占连接；失败时关闭已打开的 PGconn。
@@ -55,11 +88,15 @@ private const val POLLING_ACTIVE = 4
  * 流式查询与 COPY 的专用连接改用 [openAsyncConnectionCancellable]。
  */
 // ponytail: 等 ConnectionPool 接受挂起建连后再去除这里的同步连接；当前只有专用流式连接可取消。
-internal fun openAsyncConnection(info: String): AsyncPostgresConnection {
+internal fun openAsyncConnection(
+    info: String,
+    reusePrimaryKeyReads: Boolean = false,
+    selector: SocketSelector? = null,
+): AsyncPostgresConnection {
     val handle = openConnection(info)
     try {
         if (pq.setNonBlocking(handle, 1) != 0) throw DatabaseUnavailable()
-        return AsyncPostgresConnection(handle)
+        return AsyncPostgresConnection(handle, reusePrimaryKeyReads, selector)
     } catch (error: Throwable) {
         pq.finish(handle)
         throw error
@@ -84,7 +121,9 @@ internal suspend fun openAsyncConnectionCancellable(info: String): AsyncPostgres
             when (pq.connectPoll(handle)) {
                 POLLING_OK -> break
                 POLLING_FAILED -> throw DatabaseUnavailable()
-                POLLING_ACTIVE, POLLING_READING, POLLING_WRITING -> delay(POLL_DELAY_MILLIS)
+                POLLING_READING -> awaitSocket(handle, POLLIN)
+                POLLING_WRITING -> awaitSocket(handle, POLLOUT)
+                POLLING_ACTIVE -> yield()
                 else -> throw DatabaseUnavailable()
             }
         }
@@ -105,7 +144,11 @@ internal suspend fun openAsyncConnectionCancellable(info: String): AsyncPostgres
  *
  * 普通查询在释放 PGresult 前一次复制所有行；[streamAsync] 使用单行模式逐批复制，均不保留原生指针。
  */
-internal class AsyncPostgresConnection(handle: COpaquePointer) : PostgresConnection(handle), AsyncSqlConnection {
+internal class AsyncPostgresConnection(
+    handle: COpaquePointer,
+    reusePrimaryKeyReads: Boolean = false,
+    private val selector: SocketSelector? = null,
+) : PostgresConnection(handle, reusePrimaryKeyReads), AsyncSqlConnection {
     private var pending = false
     private var unusable = false
 
@@ -115,6 +158,7 @@ internal class AsyncPostgresConnection(handle: COpaquePointer) : PostgresConnect
 
     override suspend fun prepareForReuseAsync(): Boolean {
         if (unusable || pq.status(handle) != CONNECTION_OK || pq.transactionStatus(handle) != IDLE) return false
+        if (cleanReadSession()) return true
         try {
             executeAsync("DISCARD ALL")
         } catch (failure: DatabaseException) {
@@ -146,8 +190,9 @@ internal class AsyncPostgresConnection(handle: COpaquePointer) : PostgresConnect
     }
 
     override suspend fun readByIdAsync(read: PrimaryKeyRead<*>): SqlResult {
-        val rows = executeAsync(read.sql, listOf(read.parameter().encoded))
+        val rows = executeAsync(read.sql, listOf(read.parameter().encoded), primaryKey = reusePrimaryKeyReads)
         check(pq.transactionStatus(handle) == IDLE) { "PostgreSQL connection not idle" }
+        if (reusePrimaryKeyReads) primaryKeyPlan = read.sql
         return rows
     }
 
@@ -330,28 +375,11 @@ internal class AsyncPostgresConnection(handle: COpaquePointer) : PostgresConnect
                 throw DatabaseUnavailable()
             }
             if (pq.busy(handle) != 0) {
-                currentCoroutineContext().ensureActive()
-                if (hasBufferedSocketInput()) {
-                    if (++reads % 16 == 0) yield()
-                } else {
-                    reads = 0
-                    delay(POLL_DELAY_MILLIS)
-                }
+                awaitSocket(handle, POLLIN, selector)
+                if (++reads % 16 == 0) yield()
             }
         }
         return pq.getResult(handle)
-    }
-
-    // 连续可读时直接消费，避免每批数据都引入固定延迟。空闲时仍挂起，连续读取也定期让出线程。
-    private fun hasBufferedSocketInput(): Boolean {
-        val fd = pq.socket(handle)
-        if (fd < 0) return false
-        return memScoped {
-            val descriptor = alloc<pollfd>()
-            descriptor.fd = fd
-            descriptor.events = POLLIN.convert()
-            poll(descriptor.ptr, 1.convert(), 0) > 0
-        }
     }
 
     private fun streamSchema(result: COpaquePointer): SqlRowSchema {
@@ -479,16 +507,12 @@ internal class AsyncPostgresConnection(handle: COpaquePointer) : PostgresConnect
                         }
                     }
                     else -> {
+                        awaitSocket(handle, POLLIN)
                         if (pq.consume(handle) != 1) {
                             unusable = true
                             throw DatabaseUnavailable()
                         }
                         currentCoroutineContext().ensureActive()
-                        if (hasBufferedSocketInput()) {
-                            yield()
-                        } else {
-                            delay(POLL_DELAY_MILLIS)
-                        }
                     }
                 }
             }
@@ -606,11 +630,20 @@ internal class AsyncPostgresConnection(handle: COpaquePointer) : PostgresConnect
         sql: String,
         parameters: List<String?> = emptyList(),
         expectedCommand: String? = null,
+        primaryKey: Boolean = false,
     ): SqlResult {
+        val previous = primaryKeyPlan
+        primaryKeyPlan = null
         if (unusable) throw DatabaseUnavailable()
         currentCoroutineContext().ensureActive()
         try {
-            return sendAndRead(sql, parameters, expectedCommand)
+            // 首次执行由 PQsendQueryParams 一并创建匿名语句，复用时重新绑定本次参数。
+            val sent = memScoped {
+                val values = if (parameters.isEmpty()) null else strings(parameters)
+                if (primaryKey && previous == sql) pq.sendQueryPrepared(handle, "".cstr.ptr, 1, values, null, null, 0)
+                else pq.sendQueryParams(handle, sql.cstr.ptr, parameters.size, null, values, null, null, 0)
+            }
+            return readSentQuery(sent, expectedCommand)
         } catch (cancelled: CancellationException) {
             val recovery = try {
                 withContext(NonCancellable) { recoverCancelledQuery() }
@@ -629,18 +662,11 @@ internal class AsyncPostgresConnection(handle: COpaquePointer) : PostgresConnect
         }
     }
 
-    private suspend fun sendAndRead(
-        sql: String,
-        parameters: List<String?>,
-        expectedCommand: String?,
-    ): SqlResult {
-        memScoped {
-            val values = if (parameters.isEmpty()) null else strings(parameters)
-            if (pq.sendQueryParams(handle, sql.cstr.ptr, parameters.size, null, values, null, null, 0) != 1) {
-                unusable = true
-                if (pq.status(handle) != CONNECTION_OK) throw DatabaseUnavailable()
-                error("PostgreSQL query failed to start")
-            }
+    private suspend fun readSentQuery(sent: Int, expectedCommand: String?): SqlResult {
+        if (sent != 1) {
+            unusable = true
+            if (pq.status(handle) != CONNECTION_OK) throw DatabaseUnavailable()
+            error("PostgreSQL query failed to start")
         }
         pending = true
         flushOutput()
@@ -656,33 +682,39 @@ internal class AsyncPostgresConnection(handle: COpaquePointer) : PostgresConnect
                 if (pq.status(handle) != CONNECTION_OK) throw DatabaseUnavailable()
                 error("PostgreSQL query send failed")
             }
-            currentCoroutineContext().ensureActive()
-            delay(POLL_DELAY_MILLIS)
+            // 发送缓冲区满时服务端也可能正在发送错误或通知，先消费可读事件。
+            val events = awaitSocket(handle, POLLIN or POLLOUT)
+            if (events and POLLIN != 0 && pq.consume(handle) != 1) {
+                unusable = true
+                throw DatabaseUnavailable()
+            }
         }
     }
 
     private suspend fun readResults(expectedCommand: String?): SqlResult {
-        // ponytail: 完整结果一次复制，不提供慢消费者占用的流式默认路径。
-        val results = mutableListOf<COpaquePointer>()
+        val first = awaitResultOrNull()
+        if (first == null) {
+            pending = false
+            if (pq.status(handle) != CONNECTION_OK) {
+                unusable = true
+                throw DatabaseUnavailable()
+            }
+            error("PostgreSQL query returned no result")
+        }
         try {
+            // 扩展协议只接受一条语句。异常多结果也要读到末尾，逐个释放，避免污染下一次借用。
+            var extra = false
             while (true) {
-                val result = awaitResultOrNull() ?: break
-                results.add(result)
+                val next = awaitResultOrNull() ?: break
+                pq.clear(next)
+                extra = true
             }
             pending = false
-            val first = results.firstOrNull()
-            if (first == null) {
-                if (pq.status(handle) != CONNECTION_OK) {
-                    unusable = true
-                    throw DatabaseUnavailable()
-                }
-                error("PostgreSQL query returned no result")
-            }
             val parsed = postgresResult(handle, first, expectedCommand)
-            check(results.size == 1) { "Unexpected PostgreSQL results" }
+            check(!extra) { "Unexpected PostgreSQL results" }
             return parsed
         } finally {
-            for (result in results) pq.clear(result)
+            pq.clear(first)
         }
     }
 
@@ -712,12 +744,8 @@ internal class AsyncPostgresConnection(handle: COpaquePointer) : PostgresConnect
                 if (pq.consume(handle) != 1) return false
                 if (pq.busy(handle) != 0) {
                     if (started.elapsedNow().inWholeMilliseconds >= CANCEL_DRAIN_TIMEOUT_MILLIS) return false
-                    if (hasBufferedSocketInput()) {
-                        if (++reads % 16 == 0) yield()
-                    } else {
-                        reads = 0
-                        delay(POLL_DELAY_MILLIS)
-                    }
+                    awaitSocket(handle, POLLIN)
+                    if (++reads % 16 == 0) yield()
                 }
             }
             val result = pq.getResult(handle) ?: return pq.status(handle) == CONNECTION_OK

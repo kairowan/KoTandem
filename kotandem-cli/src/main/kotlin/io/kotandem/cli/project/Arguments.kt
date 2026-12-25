@@ -18,14 +18,16 @@ Usage:
   kotandem generate repository NAME
   kotandem generate offline NAME
   kotandem generate test NAME
+  kotandem generate plugin NAME
   kotandem migration create NAME
   kotandem migration status [--json] [--connect]
   kotandem migration preview [VERSION|NAME] [--json] [--sql]
   kotandem inspect SELECTOR [--json] [--contract FILE]
+  kotandem contract check|update
   kotandem openapi [--contract FILE] [--out FILE] [--check]
   kotandem sdk --language typescript|swift --out DIR [--contract FILE] [--check] [--force]
   kotandem doctor [--database] [--json]
-  kotandem dev [--once] [--target TARGET] [--task TASK]
+  kotandem dev [--fast] [--run [--watch]] [--once] [--target TARGET] [--task TASK]
   kotandem --version
   kotandem --help
 
@@ -51,6 +53,8 @@ Commands:
                            OfflineWriteQueue) and test in :client for feature NAME.
   generate test NAME       Generate unit test stubs for feature NAME in :server
                            and :client (when KMP shared).
+  generate plugin NAME     Generate an external integration ApplicationPlugin and
+                           unit test in :server/plugin for NAME.
   migration create NAME    Add the next NNN_NAME.sql transaction template. NAME uses
                            lowercase snake_case.
   migration status         List local migrations with SHA-256 digests and contiguity.
@@ -64,6 +68,8 @@ Commands:
                            such as v1.user.get, an API FQCN or simple name, or a
                            unique method name. Use --contract FILE to choose the
                            manifest and --json for the stable JSON form.
+  contract check|update    Run contract compatibility check on JVM (check) or sync the
+                           generated contract manifest back to contract.json (update).
   openapi                  Validate contract.json and print an OpenAPI 3.1 document.
                            --out FILE writes it; without --out the JSON goes to
                            stdout. --check requires --out, compares the generated
@@ -80,10 +86,13 @@ Commands:
                            --database adds datasource presence, migration envelope and
                            destructive-operation preflight. Database connection checks
                            are reported as SKIP, never as a pass. --json prints JSON.
-  dev                      Delegate to Gradle's linkDebugExecutable task. Gradle
-                           watches its own inputs and reruns; press Ctrl-C to stop.
-                           Use --once for one round, --target to select -PkoTarget and
-                           --task to choose another Gradle task.
+  dev                      Delegate to Gradle's linkDebugExecutable task with configuration
+                           cache enabled. Gradle watches its own inputs and reruns; press
+                           Ctrl-C to stop. Use --fast for the fast JVM compile/test loop
+                           without Native linking, --run to boot the server on JVM in
+                           seconds for local curl/mobile debugging (add --watch to auto-
+                           recompile and restart on file edits), --once for one round,
+                           --target to select -PkoTarget and --task to choose another task.
 
 Run project commands from a KoTandem project root. The SDK is resolved from
 KOTANDEM_HOME first, then from the project's .kotandem-home file.
@@ -119,6 +128,7 @@ internal fun parseCommand(args: Array<String>): Command {
         "generate" -> parseGenerate(args.drop(1))
         "migration" -> parseMigration(args.drop(1))
         "inspect" -> parseInspect(args.drop(1))
+        "contract" -> parseContract(args.drop(1))
         "openapi" -> parseOpenApi(args.drop(1))
         "sdk" -> parseSdk(args.drop(1))
         "doctor" -> parseDoctor(args.drop(1))
@@ -347,7 +357,7 @@ private fun validMavenRepo(url: String): Boolean =
 private fun parseGenerate(args: List<String>): Command {
     if (args.isEmpty()) {
         throw CliUsageException(
-            "Usage: kotandem generate feature NAME [--http] [--full] | repository NAME | offline NAME | test NAME"
+            "Usage: kotandem generate feature NAME [--http] [--full] | repository NAME | offline NAME | test NAME | plugin NAME"
         )
     }
     return when (args[0]) {
@@ -409,6 +419,16 @@ private fun parseGenerate(args: List<String>): Command {
                 throw CliUsageException("Invalid feature name: use a lowercase identifier such as product")
             }
             TestCommand(name)
+        }
+        "plugin" -> {
+            val name = args.getOrNull(1)
+            if (args.size != 2 || name == null) {
+                throw CliUsageException("Usage: kotandem generate plugin NAME")
+            }
+            if (!validFeatureName(name)) {
+                throw CliUsageException("Invalid plugin name: use a lowercase identifier such as stripe")
+            }
+            PluginCommand(name)
         }
         else -> throw CliUsageException("Unknown generate kind: ${args[0]}. Use feature, repository, offline or test.")
     }
@@ -529,8 +549,21 @@ private fun parseInspect(args: List<String>): Command {
     return InspectCommand(selector = value, json = json, contract = contract)
 }
 
+private fun parseContract(args: List<String>): Command {
+    val action = args.singleOrNull()
+        ?: throw CliUsageException("Usage: kotandem contract check|update")
+    return when (action) {
+        "check" -> ContractSyncCommand(update = false)
+        "update", "sync" -> ContractSyncCommand(update = true)
+        else -> throw CliUsageException("Unknown contract action: $action. Use check or update.")
+    }
+}
+
 private fun parseDev(args: List<String>): Command {
     var once = false
+    var fast = false
+    var runServer = false
+    var watch = false
     var target: String? = null
     var task: String? = null
     var index = 0
@@ -541,6 +574,18 @@ private fun parseDev(args: List<String>): Command {
             argument == "--once" -> {
                 if (once) throw CliUsageException("Duplicate option: --once")
                 once = true
+            }
+            argument == "--fast" -> {
+                if (fast) throw CliUsageException("Duplicate option: --fast")
+                fast = true
+            }
+            argument == "--run" -> {
+                if (runServer) throw CliUsageException("Duplicate option: --run")
+                runServer = true
+            }
+            argument == "--watch" -> {
+                if (watch) throw CliUsageException("Duplicate option: --watch")
+                watch = true
             }
             argument == "--target" -> {
                 if (target != null) throw CliUsageException("Duplicate option: --target")
@@ -558,14 +603,33 @@ private fun parseDev(args: List<String>): Command {
                 if (task != null) throw CliUsageException("Duplicate option: --task")
                 task = inline
             }
-            else -> throw CliUsageException("Usage: kotandem dev [--once] [--target TARGET] [--task TASK]")
+            else -> throw CliUsageException("Usage: kotandem dev [--fast] [--run [--watch]] [--once] [--target TARGET] [--task TASK]")
         }
         index++
     }
     if (target != null && !targetPattern.matches(target)) throw CliUsageException("Invalid Gradle target")
-    val selectedTask = task ?: "linkDebugExecutable"
+    if (fast && runServer) throw CliUsageException("--fast and --run cannot be combined")
+    if (watch && !runServer) throw CliUsageException("--watch requires --run")
+    if (watch && once) throw CliUsageException("--watch and --once cannot be combined")
+    if ((fast || runServer) && target != null && target != "jvm") {
+        val flag = if (runServer) "--run" else "--fast"
+        throw CliUsageException("$flag uses the JVM target and cannot be combined with --target $target")
+    }
+    val resolvedTarget = if (fast || runServer) "jvm" else target
+    val selectedTask = task ?: when {
+        runServer -> ":server:runJvm"
+        fast -> "jvmTest"
+        else -> "linkDebugExecutable"
+    }
     if (!taskPattern.matches(selectedTask) || selectedTask.startsWith("-") || selectedTask.length > 200) {
         throw CliUsageException("Invalid Gradle task")
     }
-    return DevCommand(once = once, target = target, task = selectedTask)
+    return DevCommand(
+        once = once || runServer,
+        target = resolvedTarget,
+        task = selectedTask,
+        fast = fast,
+        run = runServer,
+        watch = watch,
+    )
 }

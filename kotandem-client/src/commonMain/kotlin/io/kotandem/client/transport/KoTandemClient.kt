@@ -13,6 +13,7 @@ import io.kotandem.contract.route.ParameterLocation
 import io.kotandem.contract.route.ProcedureRoute
 import io.kotandem.contract.route.RouteKind
 import io.kotandem.contract.route.joinRoutePath
+import io.kotandem.contract.validation.validateRequest
 import io.kotandem.core.context.Deadline
 import io.kotandem.core.context.RequestContext
 import io.kotandem.core.context.RequestIds
@@ -140,7 +141,7 @@ class KoTandemClient private constructor(
             baseUrl: String,
             httpClient: HttpClient? = null,
             configure: ClientConfig.() -> Unit,
-        ): KoTandemClient = KoTandemClient(baseUrl, httpClient, ClientConfig().apply(configure))
+        ): KoTandemClient = KoTandemClient(baseUrl, httpClient, ClientConfig().apply(configure).applyFeaturePlugins())
     }
 
     /** 使用当前平台的默认引擎，关闭时释放客户端及引擎。 */
@@ -202,6 +203,7 @@ class KoTandemClient private constructor(
     private val compression = config.compression
     private val contentFormat = config.contentFormat
     private val maxBatchItems = config.maxBatchItems
+    private val validateRequests = config.validateRequests
     private val base = Url(baseUrl).also {
         require(it.protocol == URLProtocol.HTTPS ||
             (it.protocol == URLProtocol.HTTP && it.host == "127.0.0.1"))
@@ -256,6 +258,10 @@ class KoTandemClient private constructor(
         var failed = true
         var cancelled = false
         try {
+            if (validateRequests) {
+                val violations = validateRequest(method.policy.validator, request)
+                if (violations.isNotEmpty()) throw RpcFailure(RpcError.INVALID_REQUEST, violations)
+            }
             val parent = requestContextOrNull()
             val tenantId = tenantContextOrNull()?.tenantId?.value
             val timeout = requestTimeoutMillis.milliseconds

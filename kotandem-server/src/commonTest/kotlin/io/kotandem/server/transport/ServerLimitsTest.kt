@@ -4,14 +4,18 @@ import io.kotandem.contract.error.RpcError
 import io.kotandem.contract.error.RpcFailure
 import io.kotandem.core.context.Deadline
 import io.kotandem.core.context.Principal
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -24,6 +28,50 @@ import kotlin.time.Duration.Companion.seconds
  * Description: 验证请求准入的排队上限、统一期限、逐方法并发与每用户订阅额度。
  */
 class ServerLimitsTest {
+    @Test
+    fun admissionKeepsCallerJobWhenDispatcherAlreadyMatches() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val admission = RequestAdmission(ServerLimits(requestDispatcher = dispatcher))
+        val deadline = Deadline.after(10.seconds, testScheduler.timeSource)
+        launch(dispatcher) {
+            val caller = currentCoroutineContext()[Job]
+            admission.execute(deadline, "same") {
+                assertEquals(caller, currentCoroutineContext()[Job])
+            }
+        }.join()
+    }
+
+    @Test
+    fun admittedWorkSharesDispatcherAndReleasesPermitsOnCancellation() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val admission = RequestAdmission(
+            ServerLimits(
+                maxRequests = 1,
+                maxPendingRequests = 0,
+                requestConcurrency = mapOf("a" to 1),
+                requestDispatcher = dispatcher,
+            ),
+        )
+        val deadline = Deadline.after(10.seconds, testScheduler.timeSource)
+        suspend fun currentDispatcher() = currentCoroutineContext()[ContinuationInterceptor]
+        val original = currentDispatcher()
+        val entered = CompletableDeferred<Unit>()
+        val first = launch {
+            admission.execute(deadline, "a") {
+                assertEquals<ContinuationInterceptor?>(dispatcher, currentDispatcher())
+                entered.complete(Unit)
+                CompletableDeferred<Unit>().await()
+            }
+        }
+        entered.await()
+        first.cancelAndJoin()
+        for (name in listOf("a", "b")) {
+            val actual = admission.execute(deadline, name) { currentDispatcher() }
+            assertEquals<ContinuationInterceptor?>(dispatcher, actual)
+        }
+        assertEquals(original, currentDispatcher())
+    }
+
     @Test
     fun pendingQueueIsBoundedAndImmediateOverloadDoesNotWait() = runTest {
         val admission = RequestAdmission(

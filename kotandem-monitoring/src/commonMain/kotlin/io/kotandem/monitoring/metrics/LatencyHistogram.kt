@@ -18,9 +18,11 @@ data class LatencyHistogram(
 ) {
     init {
         require(boundsMillis.isNotEmpty()) { "Latency histogram bounds must not be empty" }
-        require(boundsMillis.all { it > 0 }) { "Latency histogram bounds must be positive" }
-        require(boundsMillis.zipWithNext().all { (left, right) -> left < right }) {
-            "Latency histogram bounds must be strictly increasing"
+        var previous = 0L
+        for (bound in boundsMillis) {
+            require(bound > 0) { "Latency histogram bounds must be positive" }
+            require(bound > previous) { "Latency histogram bounds must be strictly increasing" }
+            previous = bound
         }
         require(bucketCounts.size == boundsMillis.size + 1) {
             "Latency histogram bucket count does not match bounds"

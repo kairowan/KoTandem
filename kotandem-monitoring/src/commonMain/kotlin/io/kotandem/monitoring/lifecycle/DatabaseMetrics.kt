@@ -8,9 +8,6 @@ import io.kotandem.core.logging.PoolWait
 import io.kotandem.core.logging.SqlFinished
 import io.kotandem.core.logging.TransactionFinished
 import io.kotandem.core.logging.TransactionStatus
-import kotlinx.serialization.json.JsonObjectBuilder
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 
 /** 当前池容量、业务占用名额、空闲连接和等待者，以及本进程累计借用和物理连接变化。 */
 data class PoolMetrics(
@@ -91,7 +88,7 @@ data class DatabaseMetrics(
         PoolChange.INTERCEPTOR_FAILED -> copy(interceptorFailures = interceptorFailures + 1)
     }
 
-    internal fun json() = buildJsonObject {
+    internal fun writeFields(line: LogLine) = with(line) {
         put("sql_total", statements)
         put("sql_slow_total", slow)
         put("sql_failed_total", failed)
@@ -144,7 +141,7 @@ internal fun DatabaseEvent.level(): String = when (this) {
     else -> "ERROR"
 }
 
-internal fun JsonObjectBuilder.databaseEvent(event: DatabaseEvent) {
+internal fun LogLine.databaseEvent(event: DatabaseEvent) {
     when (event) {
         is SqlFinished -> {
             put("event", if (event.slow) "sql.slow" else "sql.completed")

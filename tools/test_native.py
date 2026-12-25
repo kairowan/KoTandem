@@ -19,7 +19,7 @@ from threading import Thread
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def wait_for_port(server, log):
+def wait_for_port(server, log, poll_interval=0.05):
     deadline = time.monotonic() + 20
     with open(log, encoding="utf-8") as stream:
         while time.monotonic() < deadline and server.poll() is None:
@@ -27,12 +27,12 @@ def wait_for_port(server, log):
             line = stream.readline()
             if not line.endswith("\n"):
                 stream.seek(offset)
+                time.sleep(poll_interval)
             else:
                 # Ktor can write its own startup message before its newline on the same stream.
                 ready = re.search(r'"event":"server\.ready","port":([0-9]{1,5})[,}]', line)
                 if ready and 1 <= int(ready[1]) <= 65535:
                     return int(ready[1])
-            time.sleep(0.05)
     raise RuntimeError("Native server did not become ready")
 
 
@@ -119,9 +119,29 @@ def binary(name, target, variant="debug"):
     return ROOT / "samples" / name / "build/bin" / target / (variant + "Executable") / (name + ".kexe")
 
 
+def database_delta(ready, completed):
+    """Export only cumulative counters between readiness and the final RPC log snapshot."""
+    keys = ("pool_acquired_total", "pool_wait_us_total", "pool_timeouts_total", "pool_cancelled_total",
+            "sql_total", "sql_duration_us_total", "transactions_total", "transaction_duration_us_total")
+    first, last = ready.get("database"), completed.get("database")
+    if not isinstance(first, dict) or not isinstance(last, dict):
+        return {}
+    result = {}
+    for key in keys:
+        before, after = first.get(key), last.get(key)
+        if type(before) is not int or type(after) is not int or not 0 <= before <= after:
+            return {}
+        result[key] = after - before
+    count = completed.get("rpc_total")
+    if ready.get("rpc_total") != 0 or type(count) is not int or count <= 0:
+        return {}
+    return dict(result, rpc_total=count)
+
+
 @contextmanager
 def running_backend(target, token, variant="debug", postgres=None, sensitive=(), events=None, redis=None,
-                    settings=None, stop_signal=signal.SIGTERM, on_start=None, listen_port=0, expected_log=None):
+                    settings=None, stop_signal=signal.SIGTERM, on_start=None, listen_port=0, expected_log=None,
+                    executable=None, ready_poll_interval=0.05, secret_pattern=None, database_counters=None):
     """Start a backend, yield its port, and optionally pass the PID to ``on_start``."""
     env = process_env(token)
     if settings:
@@ -133,10 +153,10 @@ def running_backend(target, token, variant="debug", postgres=None, sensitive=(),
     if postgres is not None:
         env["KOTANDEM_POSTGRES"] = postgres
     with tempfile.NamedTemporaryFile() as log, tempfile.NamedTemporaryFile() as errors:
-        server = subprocess.Popen([binary("backend", target, variant), str(listen_port)], env=env,
+        server = subprocess.Popen([executable or binary("backend", target, variant), str(listen_port)], env=env,
                                   stdout=log, stderr=errors)
         try:
-            port = wait_for_port(server, log.name)
+            port = wait_for_port(server, log.name, ready_poll_interval)
             if on_start is not None:
                 on_start(server.pid)
             yield port
@@ -149,13 +169,35 @@ def running_backend(target, token, variant="debug", postgres=None, sensitive=(),
                 server.wait()
                 raise
             assert server.returncode == 0, ("Native shutdown failed", server.returncode)
-        output = Path(log.name).read_text() + Path(errors.name).read_text()
+        # Scan long-running workloads in one pass without loading both log files into memory.
+        completed = False
+        ready_line = final_line = None
+        occurrences = 0
+        private = ["林音", "reject_this", "O'Connor", *sensitive]
+        if token:
+            private.append(token)
+        if postgres:
+            private.append(postgres)
+        for path in (log.name, errors.name):
+            with open(path, encoding="utf-8") as stream:
+                for line in stream:
+                    completed |= "rpc.completed" in line
+                    if expected_log is not None:
+                        occurrences += line.count(expected_log)
+                    if any(value in line for value in private) or (secret_pattern and secret_pattern.search(line)):
+                        raise AssertionError("Private data in backend logs")
+                    if database_counters is not None and path == log.name and '{"timestamp":' in line:
+                        if '"event":"server.ready"' in line:
+                            ready_line = line
+                        elif '"event":"rpc.completed"' in line:
+                            final_line = line
+        assert completed
+        if ready_line and final_line:
+            # Native launchers can prefix the first log line. Decode only two snapshots, even in a 24 h run.
+            snapshots = [json.loads(line[line.index('{"timestamp":'):]) for line in (ready_line, final_line)]
+            database_counters.update(database_delta(*snapshots))
         if expected_log is not None:
-            assert output.count(expected_log) == 1, expected_log
-        assert "rpc.completed" in output and (token is None or token not in output) and "林音" not in output
-        assert "reject_this" not in output and "O'Connor" not in output
-        assert not postgres or postgres not in output
-        assert all(value not in output for value in sensitive)
+            assert occurrences == 1, expected_log
         if events is not None:
             for line in Path(log.name).read_text().splitlines():
                 index = line.find('{"timestamp":')
@@ -242,6 +284,9 @@ def verify_configuration(target, variant, token):
     settings = check(demo)
     assert settings["port"] == 8002 and settings["modules"] == ["profiles", "updates", "idempotency"]
     assert check(demo, "0")["port"] == 0
+    assert settings["gc_trigger_percent"] == 60
+    assert check(dict(demo, KOTANDEM_GC_TRIGGER_PERCENT="90"))["gc_trigger_percent"] == 90
+    assert check(dict(demo, KOTANDEM_GC_TRIGGER_PERCENT="50"), expected=2)["key"] == "GC_TRIGGER_PERCENT"
     reload_env = dict(demo, KOTANDEM_OTLP_RELOAD_INTERVAL_MS="50")
     assert check(reload_env, expected=2)["key"] == "OTLP_ENDPOINT"
     preview = check(dict(reload_env, KOTANDEM_OTLP_ENDPOINT="http://private-marker:4318"))
@@ -252,7 +297,8 @@ def verify_configuration(target, variant, token):
                       KOTANDEM_LIBPQ="/missing", KOTANDEM_LIBCRYPTO="/missing")
     settings = check(production)
     assert settings["auth"] == "accounts" and settings["modules"] == [
-        "database", "idempotency", "stored-users", "updates", "redis", "profiles", "credential-limits", "authentication",
+        "database", "idempotency", "stored-users", "updates", "redis", "profiles",
+        "session-lookup", "credential-limits", "authentication",
     ]
     assert settings["profile_cache"] is True and settings["profile_invalidation"] is False
     invalidation = dict(production, KOTANDEM_REDIS_PROFILE_INVALIDATION="true")
@@ -269,12 +315,15 @@ def verify_configuration(target, variant, token):
         path = Path(tmp) / "custom.yaml"
         env = dict(process_env(token), KOTANDEM_CONFIG=str(path))
         assert check(env, expected=2)["key"] == "CONFIG_FILE"
-        path.write_text("kotandem:\n  server:\n    port: 9011\n  redis:\n    profileCache: false\n")
+        path.write_text("kotandem:\n  runtime:\n    gcTriggerPercent: 75\n  server:\n    port: 9011\n"
+                        "  redis:\n    profileCache: false\n")
         assert check(dict(production, KOTANDEM_CONFIG=str(path)))["profile_cache"] is False
         path.with_name("custom-development.yaml").write_text("kotandem:\n  logging:\n    capacity: 12\n")
         path.with_name("custom-local.yaml").write_text("kotandem:\n  server:\n    port: 9012\n")
         preview = check(env)
         assert preview["port"] == 9012 and preview["log_capacity"] == 12
+        assert preview["gc_trigger_percent"] == 75
+        assert check(dict(env, KOTANDEM_GC_TRIGGER_PERCENT="90"))["gc_trigger_percent"] == 90
         assert check(dict(env, KOTANDEM_PORT="9013"))["port"] == 9013
         assert check(env, "9014")["port"] == 9014
         path.write_text("kotandem:\n  datasource:\n    default:\n      pool:\n"

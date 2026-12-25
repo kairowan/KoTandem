@@ -57,6 +57,11 @@ private fun runCli(args: Array<String>): Int {
                 executeGeneration("Tests '${command.name}'", planFeatureTests(project, command.name), project)
                 0
             }
+            is PluginCommand -> {
+                val project = loadProject(currentDirectory())
+                executeGeneration("Plugin '${command.name}'", planPlugin(project, command.name), project)
+                0
+            }
             is MigrationCommand -> {
                 val project = loadProject(currentDirectory())
                 executeGeneration("Migration '${command.name}'", planMigration(project, command.name), project)
@@ -65,6 +70,7 @@ private fun runCli(args: Array<String>): Int {
             is MigrationStatusCommand -> runMigrationStatus(currentDirectory(), command)
             is MigrationPreviewCommand -> runMigrationPreview(currentDirectory(), command)
             is InspectCommand -> runInspect(currentDirectory(), command)
+            is ContractSyncCommand -> runContractSync(currentDirectory(), command)
             is OpenApiCommand -> runOpenApi(currentDirectory(), command)
             is SdkCommand -> runSdk(currentDirectory(), command)
             is DoctorCommand -> runDoctor(currentDirectory(), command)

@@ -46,7 +46,12 @@ class RequestContextTest {
             RequestContext("request", "trace", null, "v1.test.read\n")
         }
         assertTrue(RequestIds.isValid("request_1:2-3"))
+        assertTrue(RequestIds.isValid("Z._:-0az".repeat(8)))
         assertFalse(RequestIds.isValid(""))
+        assertFalse(RequestIds.isValid("a".repeat(65)))
+        assertFalse(RequestIds.isValid("abc\n"))
+        assertFalse(RequestIds.isValid("请求"))
+        assertFalse(RequestIds.isValid("id/1"))
         assertTrue(RequestIds.next().matches(Regex("[0-9a-f]{32}")))
         assertTrue(RequestIds.nextTrace().matches(Regex("[0-9a-f]{32}")))
     }

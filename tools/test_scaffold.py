@@ -183,9 +183,11 @@ internal suspend fun checkTransactions() {
 }
 """)
     main = project / "server/src/nativeMain/kotlin/dev/example/demo/server/bootstrap/Main.kt"
-    main.write_text(main.read_text().replace("= kotandemApplication(args)", """= if (args.firstOrNull() == "--test-transactions") {
+    updated = main.read_text().replace("= kotandemApplication(", """= if (args.firstOrNull() == "--test-transactions") {
     kotlinx.coroutines.runBlocking { dev.example.demo.server.persistence.checkTransactions() }
-} else kotandemApplication(args)"""))
+} else kotandemApplication(""", 1)
+    assert "--test-transactions" in updated, "Failed to inject --test-transactions into generated Main.kt"
+    main.write_text(updated)
     command = ["./gradlew", f"-PkoTarget={target}", ":server:linkDebugExecutable" + target[0].upper() + target[1:]]
     for repeat in (False, True):
         result = subprocess.run(command, cwd=project, env=process_env(None), text=True,

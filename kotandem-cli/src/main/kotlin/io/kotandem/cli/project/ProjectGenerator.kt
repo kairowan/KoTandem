@@ -96,6 +96,7 @@ internal fun planProject(spec: ProjectSpec, sdkHome: Path?): ProjectPlan {
     val basicValues = mapOf("pkg" to spec.packageName, "name" to spec.name)
 
     if (!spec.modularLayout) {
+        putText("gradle.properties", renderGradleProperties())
         putTemplate("settings.gradle.kts", values = basicValues)
         putTemplate("build.gradle.kts", values = basicValues)
         putTemplate("build.sh", values = basicValues, executable = true)

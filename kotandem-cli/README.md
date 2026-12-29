@@ -1,5 +1,7 @@
 # kotandem-cli
 
+可直接使用 [GitHub Releases SDK](../docs/release/README.md) 中的预编译 CLI 和框架制品。以下源码构建步骤用于框架开发。
+
 KoTandem 的命令行工程工具，负责独立项目初始化、业务切片/仓储/迁移生成、离线健康诊断、契约预览，以及 OpenAPI 3.1 与 TypeScript / Swift 客户端 SDK 生成。
 
 CLI 仅在开发机与 CI 上使用 JVM（JDK 17+）运行，不进入任何运行时或原生服务端依赖。项目初始化核心已抽离为纯规格规划接口（[ProjectSpec.kt](src/main/kotlin/io/kotandem/cli/project/ProjectSpec.kt) 与 [ProjectGenerator.kt](src/main/kotlin/io/kotandem/cli/project/ProjectGenerator.kt)），便于 CLI、Web 向导与后续 IDE 插件复用同一套模板。
@@ -80,7 +82,7 @@ alias kotandem="/path/to/KoTandem/kotandem"
 `--preset kmp-mobile` 和 `--preset fullstack` 默认生成两端。显式指定 `--android-app` 或 `--ios-app` 可只生成对应平台。`--sdk-mode maven` 默认从 Maven Central 使用 `io.github.kairowan` 的 `0.0.1`，指定私有 `--maven-repo` 时沿用 `io.kotandem` 坐标。离线模板在初始化时复用 SDK 的 Room 与 Keystore 源码，应用自行编译这两个适配器。
 
 ```sh
-./kotandem init ../my-shop --package dev.example.shop --preset fullstack --sdk-mode maven
+./kotandem init ../my-shop --package dev.example.shop --preset fullstack
 cd ../my-shop
 export KOTANDEM_TOKEN="$(openssl rand -hex 16)"
 printf '%s' "$KOTANDEM_TOKEN" | pbcopy  # macOS

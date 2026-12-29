@@ -56,6 +56,6 @@
 
 | 文档 | 内容 |
 |---|---|
-| [Maven 构件与 BOM](release/README.md) | 框架模块坐标、`kotandem-bom`、`maven-publish` 命令与未发布范围 |
+| [GitHub Releases 与 SDK 安装](release/README.md) | SDK 安装、版本校验、可选运行库与既有 Maven 工程 |
 | [原生发布包与部署指南](../deploy/README.md) | `build.sh package` 产物结构、动态库、`systemd` / `nginx` 示例、探针与回滚步骤 |
 | [性能演进历史日志（归档）](engineering/archive/performance-history.md) | 第 1–36 轮调优实验与采样记录 |

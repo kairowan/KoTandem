@@ -220,7 +220,7 @@ class UserService(private val repository: UserRepository) {
 
 **数据库事件**　[数据层](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/statement/SqlTelemetry.kt)在驱动调用边界计时，通过 core 的 EventSink 发送枚举和数值。禁止拦截器取得 SQL 原文、参数值、异常正文、行内容和连接配置。后端入口根据数据源配置装配，数据层不依赖监控实现。[监控插件](../../kotandem-monitoring/src/commonMain/kotlin/io/kotandem/monitoring/lifecycle/DatabaseMetrics.kt)先累计 SQL、事务与连接池指标，再按策略入队。事务编号限进程内关联，独立主键读不伪造事务编号，保存点与物理提交分开计数。参见[配置与统计口径](../guide/reference.md#数据库监控)。
 
-**CI 验收**　[工作流](../../.github/workflows/ci.yml)在 Linux x64 与 macOS ARM64 上运行同一入口 `./build.sh ci`，覆盖规范、JVM、Native、PostgreSQL、同步、Redis、脚手架及调试发布包的打包与启动验收。测试只使用临时集群、独立 Redis 实例和私有临时目录；不读取开发者配置，也不使用生产凭证。[发布工作流](../../.github/workflows/release.yml)在 `v*` 标签上让三个原生目标各自构建同一发布包并上传 GitHub Release，手工触发只上传构建产物。CI 成功不能代替发布目标矩阵、Linux ARM64、移动真机和外部服务的实测。
+**CI 验收**　[工作流](../../.github/workflows/ci.yml)在 Linux x64 与 macOS ARM64 上运行同一入口 `./build.sh ci`，覆盖规范、JVM、Native、PostgreSQL、同步、Redis、脚手架及调试发布包的打包与启动验收。测试只使用临时集群、独立 Redis 实例和私有临时目录；不读取开发者配置，也不使用生产凭证。[发布工作流](../../.github/workflows/release.yml)在版本标签上检查并发布 SDK、三个原生包和九个可选运行库到 GitHub Releases，手工触发只上传构建产物。CI 成功不能代替发布目标矩阵、Linux ARM64、移动真机和外部服务的实测。
 
 **运行日志**　入口生成或验证追踪标识并绑定到协程上下文，禁止依赖线程固定。业务组件提交类型化事件，出口按字段白名单过滤、限长、处理控制字符并编码为单行 JSON。进程输出到 stdout，节点采集器负责缓冲、批量传输和重试。接收端按环境、服务和权限分区检索。可映射到 [OpenTelemetry 日志模型](https://opentelemetry.io/docs/specs/otel/logs/data-model/)。
 

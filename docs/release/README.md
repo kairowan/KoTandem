@@ -1,10 +1,70 @@
-# Maven Central 发布与 Gradle 消费指南
+# 通过 GitHub Releases 安装 KoTandem
 
-KoTandem 通过 Maven Central（坐标组 `io.github.kairowan`，开源协议 Apache-2.0）发布全部框架模块、`kotandem-bom`、`kotandem-codegen` 以及 `kotandem-gradle-plugin`（插件 ID：`io.github.kairowan.kotandem`）。外部项目只需标准 Gradle 脚本即可直接引入，无需 clone 仓库、无需 `includeBuild`、也无需手写 `kotandemGenerator` 依赖。
+从 [KoTandem Releases](https://github.com/kairowan/KoTandem/releases) 选择含有 SDK 附件的版本。下载 `kotandem-sdk-<版本>.tar.gz` 和同名 `.sha256`。GitHub 自动生成的 Source code 归档不含预编译依赖。
 
-原生服务运行包与部署说明仍见 [发布包与部署](../../deploy/README.md)。
+## 安装和创建工程
 
-## 外部项目如何通过 Gradle 直接使用 `0.0.1`
+在 macOS 或 Linux 上安装 JDK 17。以下命令中的版本号仅作示例，请替换为下载页上的实际版本，省略标签开头的 `v`。在下载目录执行，解压到新的版本目录。
+
+```sh
+set -eu
+version=0.1.0
+sdk="kotandem-sdk-$version"
+shasum -a 256 -c "$sdk.tar.gz.sha256"
+test ! -e "$sdk"
+tar -xzf "$sdk.tar.gz"
+export KOTANDEM_HOME="$PWD/$sdk"
+export PATH="$KOTANDEM_HOME:$PATH"
+kotandem --version
+kotandem init my-shop --package dev.example.shop --preset fullstack
+cd my-shop
+kotandem doctor
+```
+
+Linux 也可以使用 `sha256sum -c`。校验不通过时停止安装。避免将新旧 SDK 解压到同一个目录。要使用最小工程，执行 `kotandem init hello`。
+
+SDK 包内有 CLI、Gradle Wrapper、代码生成器、Gradle 插件、BOM 和预编译的框架模块。生成的工程从 SDK 内置的 `repository/` 目录解析 `io.kotandem` 依赖，不需要发布者账号、源码仓库或本机 Cargo。Gradle、Kotlin 工具链和第三方依赖在首次构建时仍需联网或准备缓存。
+
+新工程通过 `.kotandem-home` 记录本机 SDK 位置，该文件被 Git 忽略。换机器或在 CI 中构建时，解压同版本 SDK 并设置 `KOTANDEM_HOME`。环境变量优先于本机记录，版本不匹配时构建会停止。源码检出的 CLI 仍使用原来的 Gradle 复合构建。已有源码工程请继续使用对应源码，直接切换目录不会自动改写原有的 `includeBuild` 设置。
+
+## 选择发布附件
+
+| 附件 | 用途 |
+|---|---|
+| `kotandem-sdk-<版本>.tar.gz` | 在开发机上创建和构建项目，包含各平台框架依赖 |
+| `kotandem-<版本>-<目标>.tar.gz` | 部署示例后端和示例客户端，含配置、迁移和部署说明 |
+| `kotandem-runtime-<版本>-<目标>-standard-http.zip` | 启用可选 Rust HTTP 传输 |
+| `kotandem-runtime-<版本>-<目标>-performance-http.zip` | 使用性能优先的 Rust HTTP 传输 |
+| `kotandem-runtime-<版本>-<目标>-performance-postgres.zip` | PostgreSQL 服务使用性能优先的 Rust 传输和可读事件等待 |
+
+目标可选 `macosArm64`、`linuxX64` 和 `linuxArm64`。默认服务使用 CIO，无需下载运行库。选用 Rust 时，下载同版本、同目标的 ZIP 及其校验文件，先校验，再将以下属性写入生成工程的 `gradle.properties`。请替换路径和摘要，保留 ZIP 原文件。
+
+```properties
+koRuntime=standard
+koRuntimeBundle=/absolute/path/to/kotandem-runtime-0.1.0-macosArm64-standard-http.zip
+koRuntimeSha256=<校验文件中的64位十六进制摘要>
+```
+
+本地路径建议放在未提交的 Gradle 配置中或改用命令行 `-P` 参数。GitHub 的下载链接包含重定向，建议先下载到本地再交给插件。部署说明见[原生发布包与部署](https://github.com/kairowan/KoTandem/blob/main/deploy/README.md)。
+
+## 维护者如何验证和发布
+
+[Release 工作流](https://github.com/kairowan/KoTandem/blob/main/.github/workflows/release.yml) 支持在 Actions 中手动输入版本号演练。演练仅保留构建产物。推送符合版本规则的 `v*` 标签才会创建 GitHub Release。预发布版本使用形如 `v0.1.0-rc.1` 的标签。工作流检查 SDK、三个原生包和九个可选运行库及其 SHA-256，不覆盖已有 Release，也不再自动上传 Sonatype。
+
+在 Apple Silicon Mac 的源码根目录可单独演练 SDK 打包。下列 `stage` 命令会重建指定的临时目录，只向本机文件目录写入 Gradle 制品。不要将它指向已有仓库或个人文件目录。
+
+```sh
+set -eu
+version=0.1.0-rc.1
+python3 tools/publish_central.py stage --version "$version" --group io.kotandem --staging-dir build/sdk-repository
+./gradlew -p kotandem-cli "-PkoSdkReleaseVersion=$version" installDist test
+python3 tools/package_sdk.py --version "$version" --repository build/sdk-repository
+python3 tools/test_sdk_release.py --version "$version"
+```
+
+## 已有 Maven Central 工程
+
+已发布的 `0.0.1` 继续使用 `io.github.kairowan` 坐标和 `io.github.kairowan.kotandem` 插件。显式添加 `--sdk-mode maven` 仍可生成此类工程。GitHub Release 的下载地址不能直接作为 Gradle 仓库 URL。下面的示例仅适用于已发布到 Central 的旧版本。
 
 ### 1. `settings.gradle.kts`
 
@@ -68,55 +128,3 @@ kotandem {
 ```
 
 > 正式版本（如 `0.0.1`）下，`io.github.kairowan.kotandem` 插件会自动在 `kotandemGenerator` 配置中关联同版本的 `io.github.kairowan:kotandem-codegen:0.0.1`，无需额外声明。
-
-## 安全与敏感信息隔离（严禁上传本地配置）
-
-- **绝不提交任何密钥、GPG 私钥、Sonatype Token 或本地配置文件到 Git**。
-- `.gitignore` 已强制忽略 `.env`、`.env.*`、`local.properties`、`publish.local.properties`、`gradle-local.properties`、`*.gpg`、`*.asc`、`*.key`、`*.pem`、`*.p12`、`*.jks`、`secring*` 以及 `config/*-local.*`、`config/*.secret.*`。
-- `tools/publish_central.py` 在每次 `stage` / `verify` 前都会自动扫描 `git ls-files`，若检测到任何本地配置文件或私钥标记被 Git 跟踪将立即中止构建。
-- 发布凭证与 GPG 私钥仅通过环境变量（推荐直接配置在 GitHub Repository Secrets）读取：
-  - `CENTRAL_USERNAME`：Sonatype Central Portal User Token 用户名
-  - `CENTRAL_PASSWORD`：Sonatype Central Portal User Token 密码
-  - `SIGNING_KEY`：ASCII-armored GPG 私钥（支持原文或 Base64 编码）
-  - `SIGNING_PASSWORD`：GPG 私钥口令
-
-## 推送 `v0.0.1` 到 Maven Central 的标准步骤
-
-1. **在 Sonatype Central Portal 验证命名空间**
-   - 使用 GitHub 账号 `kairowan` 登录 [central.sonatype.com](https://central.sonatype.com)，一键验证 `io.github.kairowan` 命名空间，并生成 User Token。
-2. **准备 GPG 密钥并上传公钥**
-   - 本地生成 GPG 密钥对，将公钥上传到 `keys.openpgp.org` / `keyserver.ubuntu.com`；将私钥导出后填入 GitHub Secrets（本地密钥文件不要放在仓库目录内）。
-3. **在 GitHub 仓库配置 4 个 Secrets**
-   - 路径：`Settings -> Secrets and variables -> Actions -> Repository secrets`
-   - 依次添加：`CENTRAL_USERNAME`、`CENTRAL_PASSWORD`、`SIGNING_KEY`、`SIGNING_PASSWORD`。
-4. **推送标签触发自动发布**
-   ```sh
-   git tag v0.0.1
-   git push origin v0.0.1
-   ```
-   [.github/workflows/release.yml](../../.github/workflows/release.yml) 中的 `maven-central` 任务会自动在 `macos-15` Runner 上执行全目标构建、GPG 签名、POM/javadoc/sources/命名空间校验、打包并上传到 Sonatype Central Portal。
-
-## 本地演练与校验命令
-
-在不上传远程仓库、不触碰敏感凭证的前提下，可在本地随时验证构建与 Maven Central 合规性：
-
-```sh
-# 1. 本地暂存、合规检查并打包（不签名、不上传）
-python3 tools/publish_central.py all --version 0.0.1 --group io.github.kairowan --target jvm
-
-# 2. 全目标（JVM + macOS/Linux/iOS Native + JS）本地演练
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  python3 tools/publish_central.py all --version 0.0.1 --group io.github.kairowan
-
-# 3. 若需要本地带签名演练并手动上传（通过环境变量注入，严禁写入仓库文件）
-export SIGNING_KEY="$(gpg --armor --export-secret-keys <KEY_ID>)"
-export SIGNING_PASSWORD="<passphrase>"
-export CENTRAL_USERNAME="<token-user>"
-export CENTRAL_PASSWORD="<token-pass>"
-python3 tools/publish_central.py all --version 0.0.1 --group io.github.kairowan --require-signing --upload
-```
-
-## 内部构建兼容说明
-
-- 仓库内部开发与复合构建（`includeBuild`）仍保持默认 `koGroup=io.kotandem`、`koVersion=0.1.0-SNAPSHOT` 与插件 ID `io.kotandem`，与现有示例和脚手架测试完全兼容。
-- 当传入 `-PkoGroup=io.github.kairowan` 时，[tools/publishing.gradle.kts](../../tools/publishing.gradle.kts) 与 [kotandem-gradle-plugin/build.gradle.kts](../../kotandem-gradle-plugin/build.gradle.kts) 会自动切换到 `io.github.kairowan` 坐标并跳过 `io.kotandem` 插件标记发布，确保 100% 满足 Maven Central 命名空间校验。

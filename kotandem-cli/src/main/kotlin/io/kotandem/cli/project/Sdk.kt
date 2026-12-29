@@ -71,7 +71,13 @@ internal fun inspectSdk(root: Path): SdkResolution {
             issues.add("$label cannot be resolved")
             return null to issues
         }
-        val missing = requiredSdkFiles.filterNot { Files.isRegularFile(real.resolve(it)) }
+        val required = if (Files.isRegularFile(real.resolve("kotandem-sdk.version"))) {
+            listOf(
+                "gradlew", "gradle/libs.versions.toml", "tools/standards.gradle.kts",
+                "repository/io/kotandem/kotandem-gradle-plugin/$CLI_VERSION/kotandem-gradle-plugin-$CLI_VERSION.jar",
+            )
+        } else requiredSdkFiles
+        val missing = required.filterNot { Files.isRegularFile(real.resolve(it)) }
         if (missing.isNotEmpty()) {
             issues.add("$label is missing SDK files: ${missing.joinToString()}")
             return null to issues

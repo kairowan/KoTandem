@@ -30,7 +30,7 @@ cd ../hello-world
 
 项目目录必须为空或尚未创建，目录名以小写字母开头，可包含小写字母、数字和连字符，最长 63 个字符。省略 `--package` 时，上例使用 `io.kotandem.example.helloworld`。包名至少两段，每段以小写字母开头，只使用小写字母和数字，不能使用 Kotlin 保留字。新项目自带 Gradle Wrapper 和 `checkStandards`，按照应用包名、模块和职责检查手写源码。`--dry-run` 仅预览将生成的文件清单而不落盘，`--json` 输出稳定的 `kotandem-init` v1 JSON 结果，便于自动化脚本或未来的 IDE 插件复用。
 
-本地模式（`--sdk-mode local`，默认）通过 Gradle 复合构建使用本地 SDK 源码，生成工程的 `.kotandem-home` 存放本机路径并已加入忽略列表。换机器或在 CI 构建时，设置 `KOTANDEM_HOME` 指向对应版本的 SDK 根目录。`--sdk-mode maven` 默认使用 Maven Central 上的 `io.github.kairowan:kotandem-bom:0.0.1` 与同版本插件。显式指定 `--maven-repo` 时沿用 `io.kotandem` 坐标，可通过 `KOTANDEM_HOME` 本地加载插件。插件、CLI 和生成器仅在构建机使用 JVM。
+本地模式（`--sdk-mode local`，默认）优先使用 [GitHub Release SDK](../release/README.md) 内置的预编译制品，源码检出时使用 Gradle 复合构建，生成工程的 `.kotandem-home` 存放本机路径并已加入忽略列表。换机器或在 CI 构建时，设置 `KOTANDEM_HOME` 指向对应版本的 SDK 根目录。`--sdk-mode maven` 默认使用 Maven Central 上的 `io.github.kairowan:kotandem-bom:0.0.1` 与同版本插件。显式指定 `--maven-repo` 时沿用 `io.kotandem` 坐标，可通过 `KOTANDEM_HOME` 本地加载插件。插件、CLI 和生成器仅在构建机使用 JVM。
 
 CLI 的完整命令列表为 `init`、`generate feature|repository|offline|test`、`migration create|status|preview`、`inspect`、`openapi`、`sdk`、`doctor`、`dev`、`--version` 和 `--help`：
 
@@ -1585,7 +1585,7 @@ python3 tools/test_release.py macosArm64 release
 
 部署说明覆盖目标机动态库、配置与迁移检查、systemd 单元、TLS/WebSocket 反向代理、就绪探针、滚动切换和回滚。服务端仍是明文 HTTP，需由可信网关终止 TLS。`/health` 返回固定存活响应；`/health/live` 不执行数据库探针，`/ready`／`/health/ready`／`/health/startup` 会执行已注册检查（样例配置 PostgreSQL 后包含 `SELECT 1`，没有 Redis 探针）。写入重试必须由调用方复用同一个 `Idempotency-Key`。
 
-[发布工作流](../../.github/workflows/release.yml)在 `v*` 标签上分别用 Linux x64、Linux ARM64 和 macOS ARM64 宿主构建、验证并上传 GitHub Release 资产；手工触发只上传构建产物。发布包的结构检查可在任意构建机执行，启动与停机验证只在目标与宿主一致时执行；systemd 与 nginx 示例尚未在真实主机验收。
+[发布工作流](../../.github/workflows/release.yml)在 `v*` 版本标签上发布 SDK、三个原生包和九个可选运行库。Linux ARM64 由 Linux x64 交叉构建；手工触发只上传构建产物。发布包的结构检查可在任意构建机执行，启动与停机验证只在目标与宿主一致时执行；systemd 与 nginx 示例尚未在真实主机验收。
 
 ### Maven 构件与 BOM
 

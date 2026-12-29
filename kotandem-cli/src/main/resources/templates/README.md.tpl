@@ -1,6 +1,6 @@
 # @name@
 
-使用本地 KoTandem SDK 和 JDK 17+ 构建。换机器时设置环境变量 KOTANDEM_HOME 指向 SDK 源码根目录。
+使用本地 KoTandem SDK 和 JDK 17+ 构建。换机器时设置环境变量 KOTANDEM_HOME 指向 同版本 SDK 根目录。
 在 Apple Silicon macOS 或 Linux x64/arm64 运行 ./build.sh，使用输出的两个可执行文件路径。
 在同一个终端中执行以下命令，将 TARGET 替换为构建输出中的目标名。
 
@@ -21,5 +21,5 @@
 演示令牌通过 KOTANDEM_TOKEN 提供。修改端口时同时更新客户端配置。
 
 Native 服务端默认使用 CIO。可在 gradle.properties 设置 koRuntime=standard 或 performance，
-同时设置 koRuntimeBundle 和 koRuntimeSha256。使用本地 SDK 的 docs/guide/reference.md 中
-“新工程的原生服务端运行库”一节核对平台、版本和摘要。客户端不链接服务端运行库。
+同时设置 koRuntimeBundle 和 koRuntimeSha256。参照发布包 README.md 或源码仓库的
+docs/guide/reference.md 核对平台、版本和摘要。客户端不链接服务端运行库。

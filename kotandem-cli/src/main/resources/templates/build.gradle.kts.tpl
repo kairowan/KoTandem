@@ -10,7 +10,7 @@ plugins {
 extra["kotandemApplicationPackage"] = "@pkg@"
 apply(from = "tools/standards.gradle.kts")
 
-val sdkVersion = "0.1.0-SNAPSHOT"
+val sdkVersion = "@sdkVersion@"
 val coroutineLibrary = libs.coroutines
 val ktorServer = libs.ktor.server
 dependencies { add("kotandemGenerator", "io.kotandem:kotandem-codegen:$sdkVersion") }

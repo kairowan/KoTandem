@@ -88,9 +88,11 @@ Same-host loopback keep-alive queries from our latest Round 33 benchmark (see **
 
 ## 30-Second Full-Stack Quickstart
 
+Download the SDK archive and its checksum from [GitHub Releases](https://github.com/kairowan/KoTandem/releases). Verify and extract it, then run these commands from the SDK directory.
+
 ```sh
 # 1. Scaffold backend + shared contract + KMP offline library + Compose Android & iOS apps
-./kotandem init ../my-shop --package dev.example.shop --preset fullstack --sdk-mode maven
+./kotandem init ../my-shop --package dev.example.shop --preset fullstack
 cd ../my-shop
 
 # 2. Generate a temporary token and launch the zero-JVM native server
@@ -141,4 +143,4 @@ Step-by-step tutorials, code walkthroughs, and browser tools are live at **[kair
 
 - **Docs Index**: [docs/README.md](docs/README.md) · **Benchmarks**: [docs/benchmarks.md](docs/benchmarks.md) · **CLI Manual**: [kotandem-cli/README.md](kotandem-cli/README.md) · **Samples Guide**: [samples/README.md](samples/README.md)
 - **Architecture & Standards**: [Architecture Diagrams](docs/architecture/README.md) · [Engineering Specs](docs/engineering/README.md) · [Coding Standards](docs/engineering/coding.md)
-- **Release & Deployment**: [Native Release & Deploy](deploy/README.md) · [Maven Artifacts & BOM](docs/release/README.md)
+- **Release & Deployment**: [Native Release & Deploy](deploy/README.md) · [GitHub Releases and SDK setup](docs/release/README.md)

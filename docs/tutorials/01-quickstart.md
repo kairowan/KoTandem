@@ -4,8 +4,10 @@
 
 ## 第一步　生成并启动工程
 
+从 [GitHub Releases](https://github.com/kairowan/KoTandem/releases) 下载 SDK 压缩包和校验文件，校验并解压后，在 SDK 根目录执行以下命令。
+
 ```sh
-./kotandem init ../my-shop --package dev.example.shop --preset fullstack --sdk-mode maven
+./kotandem init ../my-shop --package dev.example.shop --preset fullstack
 cd ../my-shop
 export KOTANDEM_TOKEN="$(openssl rand -hex 16)"
 printf '%s' "$KOTANDEM_TOKEN" | pbcopy  # macOS

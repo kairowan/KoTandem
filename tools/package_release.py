@@ -28,11 +28,15 @@ def project_version():
     return values[0]
 
 
+def validate_version(version):
+    if not _VERSION.fullmatch(version) or ".." in version:
+        raise ValueError("Version must be a semantic version without path characters")
+
+
 def release_stem(version, target, variant):
     if target not in TARGETS or variant not in VARIANTS:
         raise ValueError("Unsupported target or variant")
-    if not _VERSION.fullmatch(version) or ".." in version:
-        raise ValueError("Version must be a semantic version without path characters")
+    validate_version(version)
     suffix = "" if variant == "release" else "-debug"
     return "kotandem-{}-{}{}".format(version, target, suffix)
 
@@ -160,33 +164,37 @@ def _write_archive(staging, archive, top):
                         info.mode = 0o755
                         tar.addfile(info)
                     else:
-                        info.mode = 0o755 if relative.startswith("bin/") else 0o644
+                        info.mode = 0o755 if relative.startswith("bin/") or relative in ("kotandem", "gradlew") else 0o644
                         with path.open("rb") as content:
                             tar.addfile(info, content)
+
+
+def write_bundle(staging, stem, version, manifest):
+    archive = RELEASE_DIR / (stem + ".tar.gz")
+    manifest["version"] = version
+    _manifest(staging, manifest)
+    (staging / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    temporary_archive = staging.parent / archive.name
+    _write_archive(staging, temporary_archive, stem)
+    digest = sha256_file(temporary_archive)
+    receipt = temporary_archive.with_name(archive.name + ".sha256")
+    receipt.write_text("{}  {}\n".format(digest, archive.name), encoding="utf-8")
+    os.replace(temporary_archive, archive)
+    os.replace(receipt, RELEASE_DIR / receipt.name)
+    print("Release bundle: {}".format(archive.relative_to(ROOT)))
+    print("SHA-256: {}".format(digest))
+    return archive
 
 
 def package(target, variant, version):
     RELEASE_DIR.mkdir(parents=True, exist_ok=True)
     stem = release_stem(version, target, variant)
-    archive = RELEASE_DIR / (stem + ".tar.gz")
-    sidecar = RELEASE_DIR / (archive.name + ".sha256")
     with tempfile.TemporaryDirectory(dir=str(RELEASE_DIR)) as temporary:
         staging = Path(temporary) / "bundle"
         staging.mkdir()
-        manifest = _stage(staging, target, variant)
-        manifest["version"] = version
-        _manifest(staging, manifest)
-        (staging / "manifest.json").write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
-        temporary_archive = Path(temporary) / archive.name
-        _write_archive(staging, temporary_archive, stem)
-        os.replace(temporary_archive, archive)
-    digest = sha256_file(archive)
-    sidecar.write_text("{}  {}\n".format(digest, archive.name), encoding="utf-8")
-    print("Release bundle: {}".format(archive.relative_to(ROOT)))
-    print("SHA-256: {}".format(digest))
-    return archive
+        return write_bundle(staging, stem, version, _stage(staging, target, variant))
 
 
 def main():

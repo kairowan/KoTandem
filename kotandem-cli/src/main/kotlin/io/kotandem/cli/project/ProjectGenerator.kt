@@ -93,11 +93,19 @@ internal fun planProject(spec: ProjectSpec, sdkHome: Path?): ProjectPlan {
         }
     }
     val base = spec.packageName.replace('.', '/')
-    val basicValues = mapOf("pkg" to spec.packageName, "name" to spec.name, "port" to spec.serverPort.toString())
+    val release = sdkHome?.resolve("kotandem-sdk.version")?.takeIf { spec.sdkMode == SdkMode.LOCAL && Files.isRegularFile(it) }
+    val bundled = release != null
+    if (release != null && (spec.sdkVersion != CLI_VERSION || Files.readString(release).trim() != CLI_VERSION)) {
+        throw CliUsageException("Use the matching KoTandem SDK release for version ${spec.sdkVersion}")
+    }
+    val basicValues = mapOf(
+        "pkg" to spec.packageName, "name" to spec.name, "port" to spec.serverPort.toString(), "sdkVersion" to spec.sdkVersion,
+    )
 
     if (!spec.modularLayout) {
         putText("gradle.properties", renderGradleProperties())
-        putTemplate("settings.gradle.kts", values = basicValues)
+        if (bundled) putText("settings.gradle.kts", renderSettings(spec, bundled))
+        else putTemplate("settings.gradle.kts", values = basicValues)
         putTemplate("build.gradle.kts", values = basicValues)
         putTemplate("build.sh", values = basicValues, executable = true)
         putTemplate("README.md", values = basicValues)
@@ -115,7 +123,7 @@ internal fun planProject(spec: ProjectSpec, sdkHome: Path?): ProjectPlan {
 
     putText("kotandem.yaml", renderProjectManifest(spec))
     putText("gradle.properties", renderGradleProperties() + if (spec.androidApp) "android.useAndroidX=true\n" else "")
-    putText("settings.gradle.kts", renderModularSettings(spec))
+    putText("settings.gradle.kts", renderSettings(spec, bundled))
     putText("build.gradle.kts", renderModularRootBuild(spec))
     putText("contract/build.gradle.kts", renderContractBuild(spec))
     putText("client/build.gradle.kts", renderClientBuild(spec))
@@ -282,33 +290,40 @@ private fun renderProjectManifest(spec: ProjectSpec): String = buildString {
     }
 }
 
-private fun StringBuilder.appendRepositories(spec: ProjectSpec, plugins: Boolean) {
+private fun StringBuilder.appendRepositories(spec: ProjectSpec, bundled: Boolean, plugins: Boolean) {
     appendLine("    repositories {")
-    if (spec.sdkMode == SdkMode.MAVEN) {
+    if (bundled) {
+        appendLine("""        val sdk = providers.environmentVariable("KOTANDEM_HOME").orNull ?: file(".kotandem-home").readText().trim()""")
+        appendLine("""        require(file("${'$'}sdk/kotandem-sdk.version").readText().trim() == "${spec.sdkVersion}") { "KoTandem SDK version mismatch" }""")
+        appendLine("""        maven { url = uri(file("${'$'}sdk/repository")); content { includeGroup("io.kotandem") } }""")
+    } else if (spec.sdkMode == SdkMode.MAVEN) {
         appendLine("        mavenLocal()")
         spec.mavenRepo?.let { appendLine("""        maven { url = uri("$it") }""") }
     }
-    appendLine("        mavenCentral()")
-    if (plugins) appendLine("        gradlePluginPortal()")
-    if (spec.mobile) appendLine("        google()")
+    val filter = if (bundled) """ { content { excludeGroup("io.kotandem") } }""" else ""
+    appendLine("        mavenCentral()$filter")
+    if (plugins) appendLine("        gradlePluginPortal()$filter")
+    if (spec.mobile) appendLine("        google()$filter")
     appendLine("    }")
 }
 
-private fun renderModularSettings(spec: ProjectSpec): String = buildString {
+private fun renderSettings(spec: ProjectSpec, bundled: Boolean): String = buildString {
     appendLine("pluginManagement {")
-    if (spec.sdkMode == SdkMode.LOCAL) {
+    if (bundled) {
+        appendLine("""    plugins { id("io.kotandem") version "${spec.sdkVersion}" }""")
+    } else if (spec.sdkMode == SdkMode.LOCAL) {
         appendLine("    val sdk = providers.environmentVariable(\"KOTANDEM_HOME\").orNull ?: file(\".kotandem-home\").readText().trim()")
         appendLine("    includeBuild(\"\$sdk/kotandem-gradle-plugin\")")
     } else if (!spec.central) {
         appendLine("    val localSdk = providers.environmentVariable(\"KOTANDEM_HOME\").orNull")
         appendLine("    if (localSdk != null) includeBuild(\"\$localSdk/kotandem-gradle-plugin\")")
     }
-    appendRepositories(spec, plugins = true)
+    appendRepositories(spec, bundled, plugins = true)
     appendLine("}")
     appendLine("dependencyResolutionManagement {")
-    appendRepositories(spec, plugins = false)
+    appendRepositories(spec, bundled, plugins = false)
     appendLine("}")
-    if (spec.sdkMode == SdkMode.LOCAL) {
+    if (spec.sdkMode == SdkMode.LOCAL && !bundled) {
         appendLine("includeBuild(providers.environmentVariable(\"KOTANDEM_HOME\").orNull ?: file(\".kotandem-home\").readText().trim())")
     }
     appendLine("rootProject.name = \"${spec.name}\"")
@@ -710,7 +725,7 @@ private fun renderModularReadme(spec: ProjectSpec): String = buildString {
     }
     appendLine("- 数据库适配器：`${spec.database.cliValue}`")
     if (spec.sdkMode == SdkMode.LOCAL) {
-        appendLine("- Native 服务端默认使用 CIO。选用预编译运行库时，在 gradle.properties 指定 koRuntime、koRuntimeBundle 和 koRuntimeSha256，详见 SDK 的 docs/guide/reference.md。")
+        appendLine("- Native 服务端默认使用 CIO。选用预编译运行库时，在 gradle.properties 指定 koRuntime、koRuntimeBundle 和 koRuntimeSha256，详见发布包 README.md 或源码仓库的 docs/guide/reference.md。")
     }
     appendLine("- SDK 消费模式：`${spec.sdkMode.cliValue}`（`${spec.sdkVersion}`）")
     appendLine()

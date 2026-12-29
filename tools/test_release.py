@@ -41,7 +41,7 @@ def verify_checksum(archive):
     assert fields[0] == sha256_file(archive), "Release archive checksum does not match"
 
 
-def extract(archive, root, stem):
+def extract(archive, root, stem, executables=("bin/backend.kexe", "bin/user-client.kexe")):
     with tarfile.open(archive, "r:gz") as tar:
         members = tar.getmembers()
         assert members, "Release archive is empty"
@@ -50,7 +50,7 @@ def extract(archive, root, stem):
             assert not path.is_absolute() and ".." not in path.parts, member.name
             assert member.isfile() or member.isdir(), "Unexpected archive member: {}".format(member.name)
             assert member.name == stem or member.name.startswith(stem + "/"), member.name
-        for name in ("bin/backend.kexe", "bin/user-client.kexe"):
+        for name in executables:
             member = tar.getmember(stem + "/" + name)
             assert member.mode & 0o111, "Executable bit missing: {}".format(name)
         try:
@@ -63,7 +63,7 @@ def extract(archive, root, stem):
     return bundle
 
 
-def verify_manifest(bundle, version, target, variant):
+def verify_contents(bundle, version, target, variant):
     manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["format"] == 1 and manifest["name"] == "KoTandem"
     assert manifest["version"] == version
@@ -91,6 +91,11 @@ def verify_manifest(bundle, version, target, variant):
         if path.is_file() and path.relative_to(bundle).as_posix() != "manifest.json"
     )
     assert sorted(listed) == actual_files, "Manifest does not list exactly the archive files"
+    return listed
+
+
+def verify_manifest(bundle, version, target, variant):
+    listed = verify_contents(bundle, version, target, variant)
     assert len([path for path in listed if path.startswith("sql/") and path.endswith(".sql")]) >= 6
     assert not any(
         path.startswith("config/") and re.search(r"-local\.(?:yaml|yml|json)$", path) for path in listed

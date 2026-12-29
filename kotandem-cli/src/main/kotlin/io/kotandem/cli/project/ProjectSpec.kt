@@ -7,7 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 internal const val CENTRAL_VERSION = "0.0.1"
-internal const val CLI_VERSION = "0.1.0-SNAPSHOT"
+internal val CLI_VERSION = ProjectPreset::class.java.`package`.implementationVersion ?: "0.1.0-SNAPSHOT"
 
 /** 项目初始化预设，统一映射客户端形态、数据库适配器、离线能力与移动端宿主壳默认值。 */
 internal enum class ProjectPreset(val cliValue: String) {

@@ -88,9 +88,11 @@ val product = productClient.cachedProduct(
 
 ## 30 秒体验全栈工程
 
+从 [GitHub Releases](https://github.com/kairowan/KoTandem/releases) 下载 SDK 压缩包和校验文件，校验并解压后，在 SDK 根目录执行以下命令。
+
 ```sh
 # 1. 一键生成后端 + 共享契约 + KMP 离线库 + Compose Android & iOS 工程
-./kotandem init ../my-shop --package dev.example.shop --preset fullstack --sdk-mode maven
+./kotandem init ../my-shop --package dev.example.shop --preset fullstack
 cd ../my-shop
 
 # 2. 生成临时令牌并启动无 JVM 原生后端
@@ -141,4 +143,4 @@ curl http://127.0.0.1:18080/healthz   # 服务端健康探针
 
 - **文档总目录**：[docs/README.md](docs/README.md) · **性能基准**：[docs/benchmarks.md](docs/benchmarks.md) · **CLI 手册**：[kotandem-cli/README.md](kotandem-cli/README.md) · **接入样例**：[samples/README.md](samples/README.md)
 - **架构与规范**：[矢量架构图册](docs/architecture/README.md) · [工程架构规范](docs/engineering/README.md) · [强制代码与分包规范](docs/engineering/coding.md)
-- **发布与部署**：[原生发布包与部署](deploy/README.md) · [Maven 构件与 BOM](docs/release/README.md)
+- **发布与部署**：[原生发布包与部署](deploy/README.md) · [GitHub Releases 与 SDK 安装](docs/release/README.md)

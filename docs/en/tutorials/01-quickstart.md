@@ -4,8 +4,10 @@ Generate a Kotlin/Native backend and two mobile apps that share a Compose Multip
 
 ## Step 1. Generate and run the project
 
+Download the SDK archive and its checksum from [GitHub Releases](https://github.com/kairowan/KoTandem/releases). Verify and extract it, then run these commands from the SDK directory.
+
 ```sh
-./kotandem init ../my-shop --package dev.example.shop --preset fullstack --sdk-mode maven
+./kotandem init ../my-shop --package dev.example.shop --preset fullstack
 cd ../my-shop
 export KOTANDEM_TOKEN="$(openssl rand -hex 16)"
 printf '%s' "$KOTANDEM_TOKEN" | pbcopy  # macOS

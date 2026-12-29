@@ -49,7 +49,7 @@ koRuntimeSha256=<校验文件中的64位十六进制摘要>
 
 ## 维护者如何验证和发布
 
-[Release 工作流](https://github.com/kairowan/KoTandem/blob/main/.github/workflows/release.yml) 支持在 Actions 中手动输入版本号演练。演练仅保留构建产物。推送符合版本规则的 `v*` 标签才会创建 GitHub Release。预发布版本使用形如 `v0.1.0-rc.1` 的标签。工作流检查 SDK、三个原生包和九个可选运行库及其 SHA-256，不覆盖已有 Release，也不再自动上传 Sonatype。
+[Release 工作流](https://github.com/kairowan/KoTandem/blob/main/.github/workflows/release.yml) 支持在 Actions 中手动输入版本号演练。演练仅保留构建产物。推送符合版本规则的 `v*` 标签才会创建 GitHub Release。若同一仓库的 main 分支已有同一提交和版本的成功演练，且三个构建归档都未过期，标签流程会复用这些附件并重新校验。找不到匹配演练时会重新构建。预发布版本使用形如 `v0.1.0-rc.1` 的标签。工作流检查 SDK、三个原生包和九个可选运行库及其 SHA-256，不覆盖已有 Release，也不再自动上传 Sonatype。
 
 在 Apple Silicon Mac 的源码根目录可单独演练 SDK 打包。下列 `stage` 命令会重建指定的临时目录，只向本机文件目录写入 Gradle 制品。不要将它指向已有仓库或个人文件目录。
 

@@ -34,34 +34,6 @@ jobs:
           print("version=" + version)
           PY
 
-  sdk:
-    needs: version
-    runs-on: macos-15
-    timeout-minutes: 90
-    env:
-      KOTANDEM_VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Assemble SDK with precompiled modules and CLI
-        run: |
-          python3 tools/publish_central.py stage --version "$KOTANDEM_VERSION" --group io.kotandem --staging-dir build/sdk-repository
-          ./gradlew -p kotandem-cli "-PkoSdkReleaseVersion=$KOTANDEM_VERSION" installDist test
-          python3 tools/package_sdk.py --version "$KOTANDEM_VERSION" --repository build/sdk-repository
-          python3 tools/test_sdk_release.py --version "$KOTANDEM_VERSION"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bundle-sdk
-          path: build/release/kotandem-sdk-*.tar.gz*
-          if-no-files-found: error
-          retention-days: 7
-
   bundle:
     needs: version
     name: Bundle ${{ matrix.target }}
@@ -102,6 +74,14 @@ jobs:
           python3 tools/native_runtime.py "${{ matrix.target }}" performance
           python3 tools/native_runtime.py "${{ matrix.target }}" performance --postgres
           cp build/runtime/kotandem-runtime-*.zip* build/release/
+      # Share one Apple runner and its Gradle caches with the macOS release build.
+      - name: Assemble SDK with precompiled modules and CLI
+        if: matrix.target == 'macosArm64'
+        run: |
+          python3 tools/publish_central.py stage --version "$KOTANDEM_VERSION" --group io.kotandem --staging-dir build/sdk-repository
+          ./gradlew -p kotandem-cli "-PkoSdkReleaseVersion=$KOTANDEM_VERSION" installDist test
+          python3 tools/package_sdk.py --version "$KOTANDEM_VERSION" --repository build/sdk-repository
+          python3 tools/test_sdk_release.py --version "$KOTANDEM_VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: bundle-${{ matrix.target }}
@@ -110,8 +90,8 @@ jobs:
           retention-days: 7
 
   publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [sdk, bundle, version]
+    name: Verify release assets and publish on tags
+    needs: [bundle, version]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -139,6 +119,7 @@ jobs:
             sha256sum "$asset" | cmp - "$asset.sha256"
           done
       - name: Create GitHub Release without replacing existing assets
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

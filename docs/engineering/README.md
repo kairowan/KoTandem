@@ -1,21 +1,17 @@
 # KoTandem 工程架构与分层规范
 
-[阅读六页图册](KoTandem-Engineering.pdf) · [总体架构](../architecture/README.md) · [框架通用能力](framework-capabilities.md) · [路由分组与响应格式](routing-and-responses.md) · [数据库方言与适配器](database-adapters.md) · [业务错误](business-errors.md) · [API 生命周期](api-lifecycle.md) · [文件审计存储](audit-storage.md) · [测试服务助手](testing.md) · [路线图实现状态](roadmap-status.md) · [声明式业务开发](declarative.md) · [运行四模块示例](../../examples/engineering/README.md) · [构建脚本](../../examples/engineering/build.sh)
+[架构图册](../architecture/README.md) · [性能基准](../benchmarks.md) · [框架通用能力](framework-capabilities.md) · [路由、响应与错误/版本](routing-and-responses.md) · [数据库方言与适配器](database-adapters.md) · [声明式业务开发](declarative.md) · [离线业务与运维](offline-operations.md) · [测试服务助手](testing.md) · [路线图与成熟度](roadmap-status.md) · [四模块验证示例](../../examples/engineering/README.md)
 
 开发前阅读[强制代码与分包规范](coding.md)。仓库内的 [KoTandem 开发 Skill](../../.agents/skills/kotandem-development/SKILL.md) 和 [Gradle 检查](../../tools/standards.gradle.kts) 共用这套约定。
 
 **适用范围**　本文给出正式工程的建议规范。[根工程](../../README.md)包含运行时框架模块、可选 Android Room 适配器、`kotandem-bom`、CLI、Gradle 插件和构建期代码生成器；接入样例包含单次 RPC、用户资料订阅和[可选离线资料仓储](../guide/reference.md#离线资料与写队列)。文件传输与客户端离线能力由独立框架模块提供。独立示例保留构建期生成与插件验证。请求上下文、声明式契约、异步 PostgreSQL、缓存策略、订阅多路复用、资源作用域与韧性端口、健康探针、类型化查询与映射、声明式运行期（含 `@Scheduled`）、文件传输、客户端离线、指标导出、配置重载和单进程调度见[框架通用能力](framework-capabilities.md)。用户仓储支持内存、PostgreSQL、SQLite 和 MySQL，三个持久化后端均已验证迁移、账号会话与资料同步。后端已接入 PostgreSQL 提交通知、JSON 运行日志、HTTP 健康探针、OTLP 传输和可选的端点与连接池重载。参见[离线业务与运维](offline-operations.md)。原生发布包和标签工作流已实现，集中采集与移动端发布流水线仍是设计目标。
 
-| 图 | 主要决策 | 文件 |
-|---|---|---|
-| 01 工程分层 | 依赖朝向、适配器与工具隔离 | [SVG](01-layers.svg) · [PNG](01-layers.png) |
-| 02 依赖注入与插件 | 对象作用域、启动顺序与失败回滚 | [SVG](02-assembly.svg) · [PNG](02-assembly.png) |
-| 03 编译与生成 | 任务范围、输入输出与缓存 | [SVG](03-build.svg) · [PNG](03-build.png) |
-| 04 发布产物 | 按平台优化、保留入口和诊断文件 | [SVG](04-artifacts.svg) · [PNG](04-artifacts.png) |
-| 05 类描述、分包与代码规范 | 类型 KDoc、包路径与变更评审 | [SVG](05-standards.svg) · [PNG](05-standards.png) |
-| 06 日志采集 | 运行、审计和崩溃诊断三条路径 | [SVG](06-logging.svg) · [PNG](06-logging.png) |
+| 编号 | 工程规范图 | 涵盖的关键决策 | 矢量图 |
+|---|---|---|---|
+| **01** | **工程分层、依赖注入与插件生命周期** | 依赖朝向、适配器隔离、`ModuleKey` 作用域、启动顺序与失败逆序回滚 | [01-layers-and-lifecycle.svg](01-layers-and-lifecycle.svg) |
+| **02** | **构建流水线、规范门禁与日志脱敏** | JVM 代码生成 vs Native 单目标链接、三平台发布产物、`checkStandards` 与运行/审计/崩溃日志三条路径 | [02-build-and-quality.svg](02-build-and-quality.svg) |
 
-![应用显式装配业务与适配器。两者依赖框架公开接口，构建工具独立运行。](01-layers.svg)
+![工程分层、依赖注入与插件生命周期](01-layers-and-lifecycle.svg)
 
 ## 1　模块归属和允许的依赖
 
@@ -53,7 +49,7 @@ Gradle 工程按独立发布、目标平台或依赖隔离需求拆分。内部�
 
 ## 2　依赖注入与插件化
 
-应用入口是唯一的集中装配位置。[应用启动 DSL](../../kotandem-server/src/nativeMain/kotlin/io/kotandem/server/application/KoTandemApplication.kt)先合并并校验配置，再登记插件和模块。预检只构建依赖图，不执行插件启动或外部资源工厂。优先采用构造器注入，依赖较多时由编译期工具生成等价的工厂调用。业务方法禁止从全局容器查找依赖。测试直接传入替身，无需改动生产注册表。
+应用入口是唯一的集中装配位置。[应用启动 DSL](../../kotandem-server/src/commonMain/kotlin/io/kotandem/server/application/KoTandemApplication.kt)先合并并校验配置，再登记插件和模块。预检只构建依赖图，不执行插件启动或外部资源工厂。优先采用构造器注入，依赖较多时由编译期工具生成等价的工厂调用。业务方法禁止从全局容器查找依赖。测试直接传入替身，无需改动生产注册表。
 
 | 生命周期 | 持有者 | 不允许的引用或操作 |
 |---|---|---|

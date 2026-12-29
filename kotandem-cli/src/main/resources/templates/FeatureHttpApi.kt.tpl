@@ -5,6 +5,9 @@ import io.kotandem.contract.codec.ReadOnly
 import io.kotandem.contract.route.Get
 import io.kotandem.contract.route.Group
 import io.kotandem.contract.route.Path
+import io.kotandem.contract.validation.Length
+import io.kotandem.contract.validation.NoControlCharacters
+import io.kotandem.contract.validation.NotBlank
 
 /**
  * Project Name: KoTandem
@@ -13,8 +16,14 @@ import io.kotandem.contract.route.Path
  */
 @Group("/@name@s")
 interface @Name@Api {
-    /** 按编号读取公开资料；当前生成的服务端实现仅提供可直接编译的演示桩。 */
+    /** 按编号读取公开资料，拒绝空白、过长或带控制字符的编号。 */
     @Get("/{id}")
     @ReadOnly
-    suspend fun get@Name@(@Path("id") id: String): @Name@Dto
+    suspend fun get@Name@(
+        @Path("id")
+        @NotBlank
+        @Length(max = 64)
+        @NoControlCharacters
+        id: String,
+    ): @Name@Dto
 }

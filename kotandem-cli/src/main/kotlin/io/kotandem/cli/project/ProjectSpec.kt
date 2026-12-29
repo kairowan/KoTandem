@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+internal const val CENTRAL_VERSION = "0.0.1"
 internal const val CLI_VERSION = "0.1.0-SNAPSHOT"
 
 /** 项目初始化预设，统一映射客户端形态、数据库适配器、离线能力与移动端宿主壳默认值。 */
@@ -72,6 +73,13 @@ internal data class ProjectSpec(
     val sdkVersion: String = CLI_VERSION,
     val mavenRepo: String? = null,
 ) {
+    val mobile: Boolean get() = androidApp || iosApp
+    val serverPort: Int get() = if (mobile) 18080 else 8080
+
+    // 私有仓库沿用 SDK 本地发布坐标，Central 使用已发布的命名空间。
+    val central: Boolean get() = sdkMode == SdkMode.MAVEN && mavenRepo == null
+    val group: String get() = if (central) "io.github.kairowan" else "io.kotandem"
+
     /** 兼容最简根构建布局的条件；其余组合采用分模块独立的 build.gradle.kts 布局。 */
     val modularLayout: Boolean
         get() = client != ClientKind.NATIVE_CLI ||

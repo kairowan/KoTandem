@@ -28,20 +28,23 @@ class TraceSnapshotTest {
 
     @Test
     fun appendSpanKeepsOnlyRecentEntriesWithinCapacity() {
-        var snapshot = TraceSnapshot()
-        for (index in 0 until 5) {
-            snapshot = snapshot.appendSpan(span("trace-$index"), capacity = 3)
+        for (capacity in listOf(1, 3, 8, 9, 64)) {
+            var window = TraceWindow(capacity)
+            assertEquals(TraceSnapshot(), window.snapshot())
+            repeat(capacity) { window = window.append(span("trace-$it")) }
+            val full = window
+            repeat(2 * capacity + 1) { window = window.append(span("trace-${it + capacity}")) }
+            val snapshot = window.snapshot()
+            assertEquals((2 * capacity + 1).toLong(), snapshot.dropped)
+            assertEquals((3 * capacity + 1).toLong(), snapshot.sequence)
+            assertEquals(List(capacity) { "trace-${2 * capacity + 1 + it}" }, snapshot.spans.map { it.traceId })
+            assertEquals(List(capacity) { "trace-$it" }, full.snapshot().spans.map { it.traceId })
         }
-        assertEquals(listOf("trace-2", "trace-3", "trace-4"), snapshot.spans.map { it.traceId })
-        assertEquals(2L, snapshot.dropped)
-
-        val belowCapacity = TraceSnapshot()
-            .appendSpan(span("trace-x"), capacity = 3)
-            .appendSpan(span("trace-y"), capacity = 3)
+        val belowCapacity = TraceWindow(3).append(span("trace-x")).append(span("trace-y")).snapshot()
         assertEquals(2, belowCapacity.spans.size)
         assertEquals(0L, belowCapacity.dropped)
         assertFailsWith<IllegalArgumentException> {
-            TraceSnapshot().appendSpan(span("trace-z"), capacity = 0)
+            TraceWindow(0)
         }
     }
 

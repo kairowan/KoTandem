@@ -139,6 +139,24 @@ class TransactionTest {
     }
 
     @Test
+    fun firstCallbackCanComeFromASavepointAndOnlyRunsOnOuterCommit() = runTest {
+        val db = ConnectionPool(1, StandardTestDispatcher(testScheduler)) { open() }
+        val calls = mutableListOf<String>()
+        try {
+            db.transaction {
+                db.transaction(Propagation.NESTED) { afterCommit { calls.add("first") } }
+                db.transaction(Propagation.NESTED) { afterCommit { calls.add("second") } }
+                afterCommit { calls.add("last") }
+                assertTrue(calls.isEmpty())
+            }
+            db.transaction { query("next") }
+            assertEquals(listOf("first", "second", "last"), calls)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun afterCommitCallbacksRunAfterCommitAndNestedRollbackDiscardsOwnCallbacks() = runTest {
         val db = ConnectionPool(2, StandardTestDispatcher(testScheduler)) { open() }
         val callbacks = mutableListOf<String>()

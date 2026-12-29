@@ -28,10 +28,11 @@ DOC_ENTRIES: list[tuple[str, str, str, str, str, str | None]] = [
     ("tutorials/04-realtime-sync.md", "docs/tutorials/04-realtime-sync.md", "实战教程（从零到上线）", "04 · 实时订阅与多实例同步", "Tutorial 04: Realtime Subscriptions (WebSocket / SSE) & Sync", "docs/en/tutorials/04-realtime-sync.md"),
     ("tutorials/05-mobile-offline.md", "docs/tutorials/05-mobile-offline.md", "实战教程（从零到上线）", "05 · 移动端离线优先与自动续期", "Tutorial 05: Mobile Offline-First, Room Queue & Refresh Rotation", "docs/en/tutorials/05-mobile-offline.md"),
     ("tutorials/06-production-ops.md", "docs/tutorials/06-production-ops.md", "实战教程（从零到上线）", "06 · 可观测性与无 JVM 部署", "Tutorial 06: Observability, Hot Reload & Zero-JVM Deployment", "docs/en/tutorials/06-production-ops.md"),
+    ("benchmarks.md", "docs/benchmarks.md", "参考手册与总览", "性能基准与对比", "Benchmarks & Performance", None),
     ("guide/reference.md", "docs/guide/reference.md", "参考手册与总览", "完整技术参考手册", "Complete Technical Reference Manual", None),
     ("kotandem-cli/README.md", "kotandem-cli/README.md", "参考手册与总览", "KoTandem CLI 手册", "KoTandem CLI Handbook", None),
     ("samples/README.md", "samples/README.md", "参考手册与总览", "接入示例导览", "Integration Samples Guide", None),
-    ("engineering/roadmap-status.md", "docs/engineering/roadmap-status.md", "参考手册与总览", "路线图实现状态", "Roadmap & Verification Status", None),
+    ("engineering/roadmap-status.md", "docs/engineering/roadmap-status.md", "参考手册与总览", "路线图与能力成熟度", "Roadmap & Capability Maturity", None),
     ("README.md", "README.md", "参考手册与总览", "项目首页 README", "Project Overview (README)", "README.en.md"),
     ("docs/README.md", "docs/README.md", "参考手册与总览", "文档总目录", "Documentation Index", None),
     ("architecture/README.md", "docs/architecture/README.md", "架构与工程规范", "目标架构图册说明", "Target Architecture Diagrams", None),
@@ -39,12 +40,9 @@ DOC_ENTRIES: list[tuple[str, str, str, str, str, str | None]] = [
     ("engineering/coding.md", "docs/engineering/coding.md", "架构与工程规范", "强制代码与分包规范", "Mandatory Coding & Packaging Standards", None),
     ("examples/engineering/README.md", "examples/engineering/README.md", "架构与工程规范", "独立工程验证示例", "Standalone Engineering Verification Sample", None),
     ("engineering/framework-capabilities.md", "docs/engineering/framework-capabilities.md", "框架专题指南", "框架通用能力", "Core Framework Capabilities", None),
-    ("engineering/routing-and-responses.md", "docs/engineering/routing-and-responses.md", "框架专题指南", "路由分组与响应格式", "Route Groups & Response Envelopes", None),
-    ("engineering/business-errors.md", "docs/engineering/business-errors.md", "框架专题指南", "业务错误", "Typed Business Errors", None),
-    ("engineering/api-lifecycle.md", "docs/engineering/api-lifecycle.md", "框架专题指南", "API 生命周期", "API Lifecycle & Compatibility", None),
+    ("engineering/routing-and-responses.md", "docs/engineering/routing-and-responses.md", "框架专题指南", "路由分组、响应与错误/版本", "Route Groups, Envelopes & Errors", None),
     ("engineering/database-adapters.md", "docs/engineering/database-adapters.md", "框架专题指南", "数据库方言与适配器", "Database Dialects & Adapters", None),
     ("engineering/declarative.md", "docs/engineering/declarative.md", "框架专题指南", "声明式业务开发", "Declarative Business Development", None),
-    ("engineering/audit-storage.md", "docs/engineering/audit-storage.md", "框架专题指南", "文件审计存储", "File Audit Storage", None),
     ("engineering/offline-operations.md", "docs/engineering/offline-operations.md", "框架专题指南", "离线业务与运维", "Offline Operations & Verification", None),
     ("engineering/testing.md", "docs/engineering/testing.md", "框架专题指南", "测试服务助手", "Test Server Helpers", None),
     ("kotandem-core/README.md", "kotandem-core/README.md", "核心模块说明", "kotandem-core", "kotandem-core", None),
@@ -92,10 +90,7 @@ def build_site(out_dir: Path) -> None:
         shutil.rmtree(out_dir)
     shutil.copytree(ROOT / "site", out_dir)
 
-    # Copy banner SVG and hero illustration
-    banner_src = ROOT / "docs/assets/banner.svg"
-    assert banner_src.is_file(), f"Missing {banner_src}"
-    shutil.copy2(banner_src, out_dir / "assets/banner.svg")
+    # Copy hero illustration
     hero_src = ROOT / "docs/assets/hero.jpg"
     assert hero_src.is_file(), f"Missing {hero_src}"
     shutil.copy2(hero_src, out_dir / "assets/hero.jpg")

@@ -25,6 +25,21 @@ class BackendConfigTest {
     }
 
     @Test
+    fun rustWorkerCountIsBoundedAndRequiresRestart() {
+        val common = mapOf("TOKEN" to token, "POSTGRES" to "sample", "POOL_RELOAD_INTERVAL_MS" to "100")
+        val original = load(*common.toList().toTypedArray())
+        assertEquals(2, original.rustWorkers)
+        for (n in 1..4) assertEquals(n, load("TOKEN" to token, "RUST_WORKERS" to n.toString()).rustWorkers)
+        for (value in listOf("0", "5", "1.5", "")) {
+            val error = assertFailsWith<InvalidSetting> { load("TOKEN" to token, "RUST_WORKERS" to value) }
+            assertEquals("RUST_WORKERS", error.key)
+        }
+        val changed = common + ("RUST_WORKERS" to "4")
+        val next = Configuration { changed[it.removePrefix("KOTANDEM_")] }
+        assertEquals("CONFIG_RESTART_REQUIRED", assertFailsWith<InvalidSetting> { original.reloadPool(next) }.key)
+    }
+
+    @Test
     fun nativeGcTriggerIsValidatedAndRequiresRestart() {
         assertEquals(60, load("TOKEN" to token).gcTriggerPercent)
         for (value in listOf(51, 90, 100)) {
@@ -39,6 +54,43 @@ class BackendConfigTest {
         val next = Configuration { changed[it.removePrefix("KOTANDEM_")] }
         val config = load(*common.toList().toTypedArray())
         assertEquals("CONFIG_RESTART_REQUIRED", assertFailsWith<InvalidSetting> { config.reloadPool(next) }.key)
+    }
+
+    @Test
+    fun profileTransactionReuseIsPostgresOnlyAndRequiresRestart() {
+        val key = "PG_REUSE_PROFILE_TRANSACTION"
+        val common = mapOf("TOKEN" to token, "POSTGRES" to "sample", "POOL_RELOAD_INTERVAL_MS" to "100")
+        val config = load(*common.toList().toTypedArray())
+        assertFalse(config.database.reuseProfileTransaction)
+        val changed = common + (key to "true")
+        val enabled = load(*changed.toList().toTypedArray())
+        assertTrue(enabled.database.reuseProfileTransaction)
+        assertTrue("\"pg_reuse_profile_transaction\":true" in enabled.summary(emptyList()))
+        val next = Configuration { changed[it.removePrefix("KOTANDEM_")] }
+        assertEquals("CONFIG_RESTART_REQUIRED", assertFailsWith<InvalidSetting> { config.reloadPool(next) }.key)
+        assertEquals(key, assertFailsWith<InvalidSetting> { load("TOKEN" to token, key to "true") }.key)
+        assertEquals(key, assertFailsWith<InvalidSetting> { load(*common.toList().toTypedArray(), key to "yes") }.key)
+    }
+
+    @Test
+    fun preparedProfileWritesRequireSessionReuseAndRestart() {
+        val key = "PG_PREPARE_PROFILE_TRANSACTION"
+        val common = mapOf("TOKEN" to token, "POSTGRES" to "sample", "POOL_RELOAD_INTERVAL_MS" to "100")
+        val reuse = common + ("PG_REUSE_PROFILE_TRANSACTION" to "true")
+        val original = load(*reuse.toList().toTypedArray())
+        assertFalse(original.database.prepareProfileTransaction)
+        val prepared = reuse + (key to "true")
+        assertTrue(load(*prepared.toList().toTypedArray()).database.prepareProfileTransaction)
+        val combine = "PG_COMBINE_PROFILE_RENAME"
+        val combined = prepared + (combine to "true")
+        val test = load(*combined.toList().toTypedArray(), "ENV" to "test").database
+        assertTrue(test.combineProfileRename && test.prepareProfileTransaction)
+        assertEquals(combine, assertFailsWith<InvalidSetting> { load(*combined.toList().toTypedArray()) }.key)
+        val next = Configuration { prepared[it.removePrefix("KOTANDEM_")] }
+        assertEquals("CONFIG_RESTART_REQUIRED", assertFailsWith<InvalidSetting> { original.reloadPool(next) }.key)
+        for (invalid in listOf(common + (key to "true"), reuse + (key to "invalid"))) {
+            assertEquals(key, assertFailsWith<InvalidSetting> { load(*invalid.toList().toTypedArray()) }.key)
+        }
     }
 
     @Test

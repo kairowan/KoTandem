@@ -24,24 +24,30 @@ class GreetingClient(
     store: LocalStore = InMemoryLocalStore(),
     defaultTtlMillis: Long? = 300_000L,
     configureClient: ClientConfig.() -> Unit = {},
-) {
+) : AutoCloseable {
+    private val cache = OfflineRepository(store, StringOfflineCodec, defaultTtlMillis = defaultTtlMillis)
     private val transport = KoTandemClient.create(baseUrl) {
         token { tokenProvider() }
         configureClient()
     }
     private val greetings = RemoteGreetingApi(transport)
-    private val cache = OfflineRepository(store, StringOfflineCodec, defaultTtlMillis = defaultTtlMillis)
     private val cursors = OfflineCursorStore(store)
 
     /** 使用共享契约发起一次网络问候调用（发网前自动执行客户端同构预检）。 */
     suspend fun hello(name: String): String = greetings.hello(name)
 
-    /** 按离线策略读取问候语，默认网络优先并在非取消网络失败时回退账户隔离的本地缓存。 */
+    private fun greetingKey(name: String): String = "greeting:$name"
+
+    /** 仅读取当前账户的有效缓存，未命中时返回 null，存储故障继续向上抛出。 */
+    suspend fun lastGreeting(account: String, name: String): String? =
+        cache.cached(account, greetingKey(name))?.value
+
+    /** 按离线策略读取问候语，默认网络优先并在暂时性故障时回退账户隔离的本地缓存。 */
     suspend fun cachedHello(
         account: String,
         name: String,
         policy: FetchPolicy = FetchPolicy.NETWORK_FIRST,
-    ): String? = cache.read(account, "greeting:$name", policy) { greetings.hello(name) }
+    ): String? = cache.readWithTransientFallback(account, greetingKey(name), policy) { hello(name) }
 
     /** 先零延迟发射本地缓存，再持续消费服务端实时变更流并持久化游标。 */
     fun observeLiveHello(
@@ -50,14 +56,14 @@ class GreetingClient(
         stream: Flow<Change<String>>,
     ): Flow<String> = cache.observeLive(
         account = account,
-        key = "greeting:$name",
+        key = greetingKey(name),
         subscription = "greeting.$name",
         cursors = cursors,
         stream = stream,
     )
 
     /** 释放底层 HTTP 客户端资源。 */
-    fun close() {
+    override fun close() {
         transport.close()
     }
 }

@@ -19,3 +19,7 @@
 可添加 application-development.yaml 以及不提交到版本库的 application-local.yaml。
 服务端支持 --config 指定路径和 --check-config 预检，客户端可通过 KOTANDEM_CLIENT_CONFIG 指定文件。
 演示令牌通过 KOTANDEM_TOKEN 提供。修改端口时同时更新客户端配置。
+
+Native 服务端默认使用 CIO。可在 gradle.properties 设置 koRuntime=standard 或 performance，
+同时设置 koRuntimeBundle 和 koRuntimeSha256。使用本地 SDK 的 docs/guide/reference.md 中
+“新工程的原生服务端运行库”一节核对平台、版本和摘要。客户端不链接服务端运行库。

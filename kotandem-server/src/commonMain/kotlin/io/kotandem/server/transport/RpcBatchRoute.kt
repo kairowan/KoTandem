@@ -12,6 +12,7 @@ import io.kotandem.core.context.Principal
 import io.kotandem.core.context.TenantId
 import io.kotandem.core.context.RequestContext
 import io.kotandem.core.context.RequestIds
+import io.kotandem.core.context.runTimedOrNull
 import io.kotandem.core.context.withRequestContext
 import io.kotandem.core.logging.EventSink
 import io.kotandem.core.logging.RpcCompleted
@@ -27,7 +28,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -139,7 +139,7 @@ internal suspend fun ApplicationCall.handleBatch(
             var replayed = false
             val itemRaw = try {
                 val initial = RequestContext(itemRequestId, traceId, null, name, deadline, tenantId)
-                val response = withTimeoutOrNull(deadline.remaining.inWholeMilliseconds) {
+                val response = deadline.runTimedOrNull {
                     admission.execute(deadline, name) {
                         if (!accepting.value) throw RpcFailure(RpcError.UNAVAILABLE)
                         val actor = principalFor(name, initial)

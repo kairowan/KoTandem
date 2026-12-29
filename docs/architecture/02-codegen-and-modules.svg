@@ -1,0 +1,199 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 860" width="1440" height="860" xml:lang="zh-CN" role="img" aria-labelledby="t2 d2">
+  <title id="t2">KoTandem · 编译期代码生成与模块分层</title>
+  <desc id="d2">展示一份共享契约如何经由 kotandem-codegen 在构建期产出六类零反射代码与多端 SDK，以及 KoTandem 严格单向无环的模块分层关系。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090f1d"/>
+      <stop offset="55%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#111936"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="20%" cy="22%" r="45%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="85%" cy="78%" r="45%">
+      <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#14b8a6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="brandBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2dd4bf"/>
+      <stop offset="50%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#94a3b8" fill-opacity="0.15"/>
+    </pattern>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="124%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#020617" flood-opacity="0.45"/>
+    </filter>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#2dd4bf"/>
+    </marker>
+    <marker id="arrIndigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#818cf8"/>
+    </marker>
+  </defs>
+  <style>
+    .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  </style>
+
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#dots)"/>
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#glow1)"/>
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#glow2)"/>
+  <rect x="1" y="1" width="1438" height="858" rx="23" fill="none" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Header -->
+  <g transform="translate(48, 34)">
+    <rect x="0" y="2" width="38" height="38" rx="10" fill="#131c31" stroke="url(#brandBar)" stroke-width="1.6"/>
+    <path d="M10 11h5v8l8-8h7l-10 10 10 10h-7l-8-8v8h-5z" fill="#818cf8"/>
+    <path d="M23 21l7-7v14z" fill="#2dd4bf"/>
+    <text x="52" y="22" fill="#f8fafc" font-size="22" font-weight="700" class="sans">KoTandem</text>
+    <text x="52" y="40" fill="#94a3b8" font-size="12.5" font-weight="500" class="sans">Compile-Time Codegen &amp; Acyclic Module Graph</text>
+  </g>
+  <g transform="translate(1156, 38)">
+    <rect x="0" y="0" width="236" height="32" rx="16" fill="#131e36" stroke="#334155"/>
+    <text x="118" y="20.5" text-anchor="middle" fill="#a5b4fc" font-size="12" font-weight="600" class="mono">ARCHITECTURE · 02 / 04</text>
+  </g>
+
+  <text x="48" y="114" fill="#f8fafc" font-size="30" font-weight="700" class="sans">编译期代码生成与模块分层</text>
+  <text x="424" y="114" fill="#94a3b8" font-size="15" class="sans">构建期 PSI 静态解析生成全部胶水代码，运行时零反射、依赖严格单向无环</text>
+
+  <!-- Upper Section: Codegen Pipeline -->
+  <g filter="url(#shadow)">
+    <rect x="48" y="138" width="1344" height="316" rx="18" fill="#111b2e" stroke="#334155" stroke-width="1.4"/>
+    <text x="74" y="170" fill="#7dd3fc" font-size="15" font-weight="700" class="sans">PART A · 编译期零反射代码生成流水线（JVM 构建期运行，绝不进入 Native 运行时）</text>
+
+    <!-- Input Box -->
+    <g transform="translate(74, 190)">
+      <rect x="0" y="0" width="268" height="236" rx="14" fill="#17203a" stroke="#818cf8" stroke-opacity="0.6" stroke-width="1.5"/>
+      <rect x="18" y="18" width="106" height="22" rx="11" fill="#312e81"/>
+      <text x="71" y="33" text-anchor="middle" fill="#c7d2fe" font-size="11" font-weight="600" class="mono">SOURCE INPUTS</text>
+      <text x="18" y="68" fill="#ffffff" font-size="17" font-weight="700" class="sans">开发者声明源码</text>
+      <text x="18" y="98" fill="#e2e8f0" font-size="12.5" class="mono">• @RpcMethod / @Get / @Group</text>
+      <text x="18" y="122" fill="#e2e8f0" font-size="12.5" class="mono">• @StreamMethod / @Idempotent</text>
+      <text x="18" y="146" fill="#e2e8f0" font-size="12.5" class="mono">• @Entity / @Repository / .sql</text>
+      <text x="18" y="170" fill="#e2e8f0" font-size="12.5" class="mono">• @Transactional / @Cacheable</text>
+      <text x="18" y="194" fill="#e2e8f0" font-size="12.5" class="mono">• @Scheduled / @Mapper</text>
+      <text x="18" y="218" fill="#94a3b8" font-size="11.5" class="sans">显式接口、注解与版本 SQL 脚本</text>
+    </g>
+
+    <!-- Arrow 1 -->
+    <line x1="342" y1="308" x2="394" y2="308" stroke="#818cf8" stroke-width="2.2" marker-end="url(#arrIndigo)"/>
+
+    <!-- Engine Box -->
+    <g transform="translate(402, 212)">
+      <rect x="0" y="0" width="224" height="192" rx="16" fill="#0f2529" stroke="#2dd4bf" stroke-opacity="0.7" stroke-width="1.6"/>
+      <rect x="0" y="0" width="224" height="4" rx="2" fill="url(#brandBar)"/>
+      <text x="112" y="42" text-anchor="middle" fill="#5eead4" font-size="12" font-weight="700" class="mono">BUILD-TIME ENGINE</text>
+      <text x="112" y="74" text-anchor="middle" fill="#ffffff" font-size="19" font-weight="700" class="sans">kotandem-codegen</text>
+      <text x="112" y="100" text-anchor="middle" fill="#99f6e4" font-size="12.5" class="mono">+ gradle-plugin + cli</text>
+      <line x1="24" y1="118" x2="200" y2="118" stroke="#115e59"/>
+      <text x="112" y="142" text-anchor="middle" fill="#cbd5e1" font-size="12" class="sans">Kotlin PSI 静态解析</text>
+      <text x="112" y="164" text-anchor="middle" fill="#cbd5e1" font-size="12" class="sans">稳定输出 · 增量缓存</text>
+    </g>
+
+    <!-- Arrow 2 -->
+    <line x1="626" y1="308" x2="678" y2="308" stroke="#2dd4bf" stroke-width="2.2" marker-end="url(#arrTeal)"/>
+
+    <!-- 6 Output Grid (3x2) -->
+    <g transform="translate(686, 190)">
+      <rect x="0" y="0" width="218" height="110" rx="12" fill="#0b1324" stroke="#38bdf8" stroke-opacity="0.45"/>
+      <text x="16" y="28" fill="#7dd3fc" font-size="14" font-weight="700" class="sans">① 客户端强类型代理</text>
+      <text x="16" y="54" fill="#cbd5e1" font-size="12" class="mono">UserApiClient</text>
+      <text x="16" y="76" fill="#94a3b8" font-size="11.5" class="sans">suspend 代理 · 参数封装</text>
+      <text x="16" y="95" fill="#94a3b8" font-size="11.5" class="sans">自动接入 KMP commonMain</text>
+
+      <rect x="232" y="0" width="218" height="110" rx="12" fill="#0b1324" stroke="#2dd4bf" stroke-opacity="0.45"/>
+      <text x="248" y="28" fill="#5eead4" font-size="14" font-weight="700" class="sans">② 服务端静态绑定</text>
+      <text x="248" y="54" fill="#cbd5e1" font-size="12" class="mono">bindUserApi · DI 工厂</text>
+      <text x="248" y="76" fill="#94a3b8" font-size="11.5" class="sans">零反射路由 · 参数校验</text>
+      <text x="248" y="95" fill="#94a3b8" font-size="11.5" class="sans">GeneratedModules 装配</text>
+
+      <rect x="464" y="0" width="218" height="110" rx="12" fill="#0b1324" stroke="#818cf8" stroke-opacity="0.45"/>
+      <text x="480" y="28" fill="#c7d2fe" font-size="14" font-weight="700" class="sans">③ 契约门禁与文档</text>
+      <text x="480" y="54" fill="#cbd5e1" font-size="12" class="mono">contract.json · OpenAPI</text>
+      <text x="480" y="76" fill="#94a3b8" font-size="11.5" class="sans">破坏性变更 CI 自动拦截</text>
+      <text x="480" y="95" fill="#94a3b8" font-size="11.5" class="sans">OpenAPI 3.1 规范导出</text>
+
+      <rect x="0" y="126" width="218" height="110" rx="12" fill="#0b1324" stroke="#fbbf24" stroke-opacity="0.45"/>
+      <text x="16" y="154" fill="#fde68a" font-size="14" font-weight="700" class="sans">④ 仓储与命名 SQL</text>
+      <text x="16" y="180" fill="#cbd5e1" font-size="12" class="mono">GeneratedRepositories</text>
+      <text x="16" y="202" fill="#94a3b8" font-size="11.5" class="sans">写入白名单 · 乐观锁</text>
+      <text x="16" y="221" fill="#94a3b8" font-size="11.5" class="sans">类型安全 SQL 扩展与迁移</text>
+
+      <rect x="232" y="126" width="218" height="110" rx="12" fill="#0b1324" stroke="#a78bfa" stroke-opacity="0.45"/>
+      <text x="248" y="154" fill="#ddd6fe" font-size="14" font-weight="700" class="sans">⑤ 声明式切面包装</text>
+      <text x="248" y="180" fill="#cbd5e1" font-size="12" class="mono">Declarative* · Schedules</text>
+      <text x="248" y="202" fill="#94a3b8" font-size="11.5" class="sans">授权 → 限流 → 缓存 → 事务</text>
+      <text x="248" y="221" fill="#94a3b8" font-size="11.5" class="sans">提交后失效与 Cron 注册</text>
+
+      <rect x="464" y="126" width="218" height="110" rx="12" fill="#0b1324" stroke="#34d399" stroke-opacity="0.45"/>
+      <text x="480" y="154" fill="#6ee7b7" font-size="14" font-weight="700" class="sans">⑥ 跨语言外部 SDK</text>
+      <text x="480" y="180" fill="#cbd5e1" font-size="12" class="mono">TypeScript · Swift SDK</text>
+      <text x="480" y="202" fill="#94a3b8" font-size="11.5" class="sans">fetch / URLSession 传输</text>
+      <text x="480" y="221" fill="#94a3b8" font-size="11.5" class="sans">支持 RPC / HTTP / SSE / WS</text>
+    </g>
+  </g>
+
+  <!-- Lower Section: Module Dependency Layers -->
+  <g filter="url(#shadow)">
+    <rect x="48" y="476" width="1344" height="350" rx="18" fill="#111b2e" stroke="#334155" stroke-width="1.4"/>
+    <text x="74" y="508" fill="#5eead4" font-size="15" font-weight="700" class="sans">PART B · 模块分层与严格单向依赖（依赖方向严格向下，底层绝不反向引用上层或具体驱动）</text>
+
+    <!-- Layer 1: App / Samples -->
+    <g transform="translate(74, 528)">
+      <rect x="0" y="0" width="1292" height="58" rx="12" fill="#16213c" stroke="#818cf8" stroke-opacity="0.5"/>
+      <text x="20" y="34" fill="#c7d2fe" font-size="13.5" font-weight="700" class="sans">应用装配层</text>
+      <rect x="148" y="13" width="320" height="32" rx="8" fill="#0b1324" stroke="#4f46e5" stroke-opacity="0.5"/>
+      <text x="308" y="33" text-anchor="middle" fill="#e2e8f0" font-size="12.5" class="mono">backend (Native 入口 · 显式装配)</text>
+      <rect x="486" y="13" width="320" height="32" rx="8" fill="#0b1324" stroke="#38bdf8" stroke-opacity="0.5"/>
+      <text x="646" y="33" text-anchor="middle" fill="#e2e8f0" font-size="12.5" class="mono">android / ios / desktop / web App</text>
+      <rect x="824" y="13" width="448" height="32" rx="8" fill="#0b1324" stroke="#14b8a6" stroke-opacity="0.5"/>
+      <text x="1048" y="33" text-anchor="middle" fill="#e2e8f0" font-size="12.5" class="mono">user-service (私有业务) · user-contract (公开契约)</text>
+    </g>
+
+    <!-- Layer 2: Runtime & Adapters -->
+    <g transform="translate(74, 602)">
+      <rect x="0" y="0" width="1292" height="62" rx="12" fill="#132238" stroke="#2dd4bf" stroke-opacity="0.45"/>
+      <text x="20" y="36" fill="#5eead4" font-size="13.5" font-weight="700" class="sans">运行与适配层</text>
+      <rect x="148" y="14" width="268" height="34" rx="8" fill="#0b1324" stroke="#2dd4bf" stroke-opacity="0.4"/>
+      <text x="282" y="35" text-anchor="middle" fill="#e2e8f0" font-size="12" class="mono">server · config · auth · declarative</text>
+      <rect x="430" y="14" width="302" height="34" rx="8" fill="#0b1324" stroke="#fbbf24" stroke-opacity="0.4"/>
+      <text x="581" y="35" text-anchor="middle" fill="#e2e8f0" font-size="12" class="mono">data-postgres / sqlite / mysql · cache-redis</text>
+      <rect x="746" y="14" width="254" height="34" rx="8" fill="#0b1324" stroke="#38bdf8" stroke-opacity="0.4"/>
+      <text x="873" y="35" text-anchor="middle" fill="#e2e8f0" font-size="12" class="mono">client · offline · offline-room</text>
+      <rect x="1014" y="14" width="258" height="34" rx="8" fill="#0b1324" stroke="#a78bfa" stroke-opacity="0.4"/>
+      <text x="1143" y="35" text-anchor="middle" fill="#e2e8f0" font-size="12" class="mono">monitoring · otlp · audit · scheduler</text>
+    </g>
+
+    <!-- Layer 3: Protocols & Ports -->
+    <g transform="translate(74, 680)">
+      <rect x="0" y="0" width="1292" height="58" rx="12" fill="#121e33" stroke="#38bdf8" stroke-opacity="0.4"/>
+      <text x="20" y="34" fill="#7dd3fc" font-size="13.5" font-weight="700" class="sans">协议与端口层</text>
+      <rect x="148" y="13" width="236" height="32" rx="8" fill="#0b1324" stroke="#334155"/>
+      <text x="266" y="33" text-anchor="middle" fill="#e2e8f0" font-size="12.5" class="mono">kotandem-rpc</text>
+      <rect x="402" y="13" width="236" height="32" rx="8" fill="#0b1324" stroke="#334155"/>
+      <text x="520" y="33" text-anchor="middle" fill="#e2e8f0" font-size="12.5" class="mono">kotandem-sync</text>
+      <rect x="656" y="13" width="286" height="32" rx="8" fill="#0b1324" stroke="#334155"/>
+      <text x="799" y="33" text-anchor="middle" fill="#e2e8f0" font-size="12.5" class="mono">kotandem-data · kotandem-cache</text>
+      <rect x="960" y="13" width="312" height="32" rx="8" fill="#0b1324" stroke="#334155"/>
+      <text x="1116" y="33" text-anchor="middle" fill="#e2e8f0" font-size="12.5" class="mono">kotandem-file · kotandem-test</text>
+    </g>
+
+    <!-- Layer 4: Core Foundation -->
+    <g transform="translate(74, 754)">
+      <rect x="0" y="0" width="912" height="54" rx="12" fill="#0d1729" stroke="#475569"/>
+      <text x="20" y="32" fill="#cbd5e1" font-size="13.5" font-weight="700" class="sans">零依赖底座</text>
+      <rect x="148" y="11" width="366" height="32" rx="8" fill="#17203a" stroke="#6366f1" stroke-opacity="0.5"/>
+      <text x="331" y="31" text-anchor="middle" fill="#e2e8f0" font-size="12.5" class="mono">kotandem-core（生命周期 · 上下文 · 日志端口）</text>
+      <rect x="530" y="11" width="364" height="32" rx="8" fill="#0f2529" stroke="#14b8a6" stroke-opacity="0.5"/>
+      <text x="712" y="31" text-anchor="middle" fill="#e2e8f0" font-size="12.5" class="mono">kotandem-contract（注解 · 错误 · 校验约定）</text>
+
+      <rect x="930" y="0" width="362" height="54" rx="12" fill="#1b1834" stroke="#818cf8" stroke-opacity="0.45"/>
+      <text x="1111" y="23" text-anchor="middle" fill="#c7d2fe" font-size="12.5" font-weight="700" class="sans">独立构建与版本管理（不进入运行时）</text>
+      <text x="1111" y="42" text-anchor="middle" fill="#94a3b8" font-size="11.5" class="mono">kotandem-cli · gradle-plugin · codegen · bom</text>
+    </g>
+  </g>
+</svg>

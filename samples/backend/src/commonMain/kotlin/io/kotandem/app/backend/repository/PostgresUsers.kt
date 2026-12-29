@@ -16,6 +16,7 @@ import io.kotandem.data.transaction.SqlSession
 import io.kotandem.feature.user.contract.dto.UserDto
 import io.kotandem.feature.user.service.repository.checkProfileVersion
 import io.kotandem.sync.subscription.Change
+import kotlinx.coroutines.currentCoroutineContext
 
 private fun UserEntity.toDto(): UserDto = UserDto(id, username, avatar)
 
@@ -39,7 +40,13 @@ internal class PostgresUsers(
 
     override suspend fun rename(id: String, username: String, expectedVersion: Long?): UserDto? {
         if (invalidate == null) {
-            if (expectedVersion == null) return records.updateById(id, username)?.toDto()
+            if (expectedVersion == null) {
+                val rename = currentCoroutineContext()[ProfileRename]
+                if (rename == null) return records.updateById(id, username)?.toDto()
+                return database.transaction {
+                    if (rename.matches(this, id)) rename.rename(username) else records.updateById(id, username)?.toDto()
+                }
+            }
             return database.transaction {
                 // PostgreSQL 等待并发写入后会复核版本条件。只有未命中才需区分用户缺失和版本冲突。
                 val updated = renameAtVersion(id, username, expectedVersion)

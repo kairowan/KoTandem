@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
  */
 internal class LogLine {
     private val buffer = StringBuilder(1280)
+    private val digits = CharArray(19)
 
     fun encode(fields: LogLine.() -> Unit): String {
         buffer.clear()
@@ -28,7 +29,18 @@ internal class LogLine {
 
     fun put(key: String, value: Long) {
         field(key)
-        buffer.append(value)
+        // Native 的 append(Long) 会先构造十进制字符串。复用消费协程私有的数字缓冲区。
+        if (value < 0) {
+            buffer.append(value)
+            return
+        }
+        var rest = value
+        var pos = digits.size
+        do {
+            digits[--pos] = '0' + (rest % 10).toInt()
+            rest /= 10
+        } while (rest != 0L)
+        buffer.appendRange(digits, pos, digits.size)
     }
 
     fun put(key: String, value: Int) = put(key, value.toLong())

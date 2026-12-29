@@ -46,6 +46,12 @@ internal fun createProject(command: InitCommand) {
         println("Dry run for $target (preset=${spec.preset.cliValue}, client=${spec.client.cliValue}, db=${spec.database.cliValue}, sdk=${spec.sdkMode.cliValue}).")
         println("Planned files (${plan.files.size}):")
         plan.files.map { it.relativePath }.sorted().forEach { println("  $it") }
+    } else if (spec.mobile) {
+        println("Created $target. Run these commands from the project root (see README.md).")
+        println("Server: set KOTANDEM_TOKEN to a local demo token (32–128 letters, digits, _ or -), then ./build.sh run")
+        if (spec.androidApp) println("Android: open the project root in Android Studio, start an emulator, then ./build.sh run-android")
+        if (spec.iosApp) println("iOS: ./build.sh run-ios or open ios/${spec.appTypePrefix()}.xcodeproj in Xcode")
+        println("Enter the same token in the app and tap Call backend.")
     } else {
         println("Created $target. Run ./build.sh in that directory.")
     }

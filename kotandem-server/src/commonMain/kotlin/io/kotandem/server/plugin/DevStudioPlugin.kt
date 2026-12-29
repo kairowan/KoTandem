@@ -46,6 +46,12 @@ class DevStudioConfig {
     /** 暴露运行态聚合快照的 HTTP GET 路径。 */
     var path: String = "/_dev/snapshot"
 
+    /** 是否同时挂载零外部依赖的嵌入式 HTML 控制台页面。 */
+    var enableUi: Boolean = true
+
+    /** 嵌入式 HTML 控制台页面的 HTTP GET 路径。 */
+    var uiPath: String = "/_dev"
+
     /** 是否聚合 [HealthRegistryKey] 健康探针（需同时安装 `HealthPlugin`）。 */
     var includeHealth: Boolean = false
 
@@ -79,12 +85,19 @@ val DevStudioPlugin: ApplicationPlugin<DevStudioConfig> = createApplicationPlugi
 ) {
     validate { cfg, pluginCfg ->
         if (cfg.environment == "production") throw InvalidSetting("DEV_STUDIO_ENV")
-        val path = pluginCfg.path
-        val reserved = path == "/health" || path.startsWith("/health/") || path == "/ready" || path == "/metrics" ||
-            path == "/rpc" || path.startsWith("/rpc/") || path == "/events" || path.startsWith("/events/") ||
-            path == "/sync" || path.startsWith("/sync/")
-        if (!path.startsWith("/") || reserved || path.any { it.isWhitespace() || it.isISOControl() }) {
-            throw InvalidSetting("DEV_STUDIO_PATH")
+        fun validateDevPath(candidate: String, settingKey: String) {
+            val reserved = candidate == "/health" || candidate.startsWith("/health/") || candidate == "/ready" ||
+                candidate == "/metrics" || candidate == "/rpc" || candidate.startsWith("/rpc/") ||
+                candidate == "/events" || candidate.startsWith("/events/") ||
+                candidate == "/sync" || candidate.startsWith("/sync/")
+            if (!candidate.startsWith("/") || reserved || candidate.any { it.isWhitespace() || it.isISOControl() }) {
+                throw InvalidSetting(settingKey)
+            }
+        }
+        validateDevPath(pluginCfg.path, "DEV_STUDIO_PATH")
+        if (pluginCfg.enableUi) {
+            validateDevPath(pluginCfg.uiPath, "DEV_STUDIO_UI_PATH")
+            if (pluginCfg.uiPath == pluginCfg.path) throw InvalidSetting("DEV_STUDIO_UI_PATH")
         }
     }
     val capturedCfg = config
@@ -127,4 +140,93 @@ val DevStudioPlugin: ApplicationPlugin<DevStudioConfig> = createApplicationPlugi
             )
         }
     }
+}
+
+/** 渲染零外部依赖的嵌入式 `/_dev` 诊断台 HTML 页面，实时消费指定 [snapshotPath] JSON 快照。 */
+fun renderDevStudioHtml(snapshotPath: String = "/_dev/snapshot"): String {
+    val safePath = snapshotPath.replace("\\", "\\\\").replace("\"", "\\\"")
+    return """
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>KoTandem Dev Studio</title>
+  <style>
+    :root { --bg:#090f1d; --card:#111b2e; --border:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --teal:#2dd4bf; --indigo:#818cf8; --rose:#fb7185; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:Inter,-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; background:var(--bg); color:var(--text); }
+    header { display:flex; align-items:center; justify-content:space-between; padding:16px 24px; border-bottom:1px solid var(--border); background:#0d1526; }
+    h1 { margin:0; font-size:18px; display:flex; align-items:center; gap:10px; }
+    .pill { font-size:12px; padding:3px 10px; border-radius:999px; background:#0f282c; color:var(--teal); border:1px solid rgba(45,212,191,.4); }
+    .controls { display:flex; gap:10px; align-items:center; }
+    button { background:#17203a; color:#c7d2fe; border:1px solid rgba(129,140,248,.45); border-radius:8px; padding:6px 12px; cursor:pointer; font-size:13px; }
+    button:hover { background:#1e2a4a; }
+    main { max-width:1280px; margin:20px auto; padding:0 20px 40px; display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:16px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px; }
+    .card.wide { grid-column:1 / -1; }
+    .card h2 { margin:0 0 12px; font-size:14px; color:var(--teal); text-transform:uppercase; letter-spacing:.04em; }
+    .kv { display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid rgba(148,163,184,.1); font-size:13px; }
+    .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+    table { width:100%; border-collapse:collapse; font-size:12.5px; }
+    th, td { text-align:left; padding:8px 10px; border-bottom:1px solid rgba(148,163,184,.12); }
+    th { color:var(--muted); font-weight:600; }
+    .ok { color:var(--teal); } .bad { color:var(--rose); }
+    .empty { color:var(--muted); font-size:13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>KoTandem Dev Studio <span id="envBadge" class="pill">loading...</span></h1>
+    <div class="controls">
+      <label style="font-size:13px;color:var(--muted)"><input id="autoPoll" type="checkbox" checked /> 自动刷新 (3s)</label>
+      <button id="refreshBtn" type="button">立即刷新</button>
+    </div>
+  </header>
+  <main>
+    <section class="card"><h2>运行概览</h2><div id="overview" class="empty">加载中...</div></section>
+    <section class="card"><h2>健康探针</h2><div id="health" class="empty">未启用</div></section>
+    <section class="card"><h2>实时同步主题与开关</h2><div id="topics" class="empty">无数据</div></section>
+    <section class="card wide"><h2>近期录制流量（TrafficRecorder）</h2><div id="traffic" class="empty">暂无调用</div></section>
+    <section class="card wide"><h2>脱敏审计记录</h2><div id="audits" class="empty">暂无审计记录</div></section>
+  </main>
+  <script>
+    const SNAPSHOT_URL = "$safePath";
+    const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    async function refresh() {
+      try {
+        const res = await fetch(SNAPSHOT_URL, { cache: "no-store" });
+        const data = await res.json();
+        document.getElementById("envBadge").textContent = data.environment + " · " + data.host + ":" + data.port;
+        document.getElementById("overview").innerHTML =
+          '<div class="kv"><span>环境</span><strong class="mono">' + esc(data.environment) + '</strong></div>' +
+          '<div class="kv"><span>监听地址</span><strong class="mono">' + esc(data.host + ":" + data.port) + '</strong></div>' +
+          '<div class="kv"><span>最低客户端版本</span><span class="mono">' + esc(data.minimumAppVersion || "-") + '</span></div>' +
+          '<div class="kv"><span>最新客户端版本</span><span class="mono">' + esc(data.latestAppVersion || "-") + '</span></div>';
+        if (data.health) {
+          const checks = Object.entries(data.health.checks || {}).map(([k, v]) =>
+            '<div class="kv"><span class="mono">' + esc(k) + '</span><span class="' + (v.healthy ? 'ok' : 'bad') + '">' + (v.healthy ? 'HEALTHY' : 'UNHEALTHY') + ' ' + esc(v.detail || '') + '</span></div>'
+          ).join("");
+          document.getElementById("health").innerHTML = checks || '<div class="ok">Status: ' + esc(data.health.status) + '</div>';
+        }
+        const topicHtml = (data.liveTopics || []).map((t) => '<span class="pill mono" style="margin:3px;display:inline-block">' + esc(t) + '</span>').join("");
+        const flagsHtml = data.flags ? '<pre class="mono" style="font-size:12px;overflow:auto">' + esc(JSON.stringify(data.flags, null, 2)) + '</pre>' : '';
+        document.getElementById("topics").innerHTML = (topicHtml || '<div class="empty">无活跃主题</div>') + flagsHtml;
+        const calls = data.recentCalls || [];
+        document.getElementById("traffic").innerHTML = calls.length ? '<table><thead><tr><th>过程</th><th>状态</th><th>耗时 (ms)</th><th>时间</th></tr></thead><tbody>' +
+          calls.map((c) => '<tr><td class="mono">' + esc(c.procedure) + '</td><td class="' + (c.status < 400 ? 'ok' : 'bad') + '">' + esc(c.status) + '</td><td class="mono">' + esc(c.durationMillis) + '</td><td class="mono">' + esc(c.recordedAtMillis) + '</td></tr>').join("") + '</tbody></table>' : '<div class="empty">暂无调用记录</div>';
+        const audits = data.recentAudits || [];
+        document.getElementById("audits").innerHTML = audits.length ? '<table><thead><tr><th>动作</th><th>结果</th><th>对象类型</th></tr></thead><tbody>' +
+          audits.map((a) => '<tr><td class="mono">' + esc(a.action) + '</td><td>' + esc(a.result) + '</td><td class="mono">' + esc(a.targetType || '-') + '</td></tr>').join("") + '</tbody></table>' : '<div class="empty">暂无审计记录</div>';
+      } catch (e) {
+        document.getElementById("envBadge").textContent = "disconnected";
+      }
+    }
+    document.getElementById("refreshBtn").addEventListener("click", refresh);
+    refresh();
+    setInterval(() => { if (document.getElementById("autoPoll").checked) refresh(); }, 3000);
+  </script>
+</body>
+</html>
+    """.trimIndent()
 }

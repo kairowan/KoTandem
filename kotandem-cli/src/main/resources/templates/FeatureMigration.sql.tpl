@@ -4,8 +4,8 @@
 BEGIN;
 
 CREATE TABLE IF NOT EXISTS @qualifiedTable@ (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL
+    id VARCHAR(64) NOT NULL PRIMARY KEY,
+    name VARCHAR(128) NOT NULL
 );
 
 COMMIT;

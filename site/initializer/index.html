@@ -68,7 +68,7 @@
           </button>
           <button class="preset-card" data-preset="kmp-mobile" type="button">
             <strong>📱 kmp-mobile</strong>
-            <span data-i18n="presetKmp">SQLite 后端 + KMP 离线共享库</span>
+            <span data-i18n="presetKmp">KMP 共享 Compose 界面 + SQLite 后端</span>
           </button>
           <button class="preset-card" data-preset="backend" type="button">
             <strong>🗄️ backend</strong>
@@ -107,8 +107,8 @@
 
         <div class="check-row">
           <label class="check-item"><input id="optOffline" type="checkbox" checked /> <span data-i18n-html="chkOffline">启用离线缓存与写队列 (<code>--offline</code>)</span></label>
-          <label class="check-item"><input id="optAndroid" type="checkbox" checked /> <span data-i18n-html="chkAndroid">生成 Android App 宿主模块 (<code>--android-app</code>)</span></label>
-          <label class="check-item"><input id="optIos" type="checkbox" checked /> <span data-i18n-html="chkIos">生成 iOS SwiftUI 壳源码 (<code>--ios-app</code>)</span></label>
+          <label class="check-item"><input id="optAndroid" type="checkbox" checked /> <span data-i18n-html="chkAndroid">生成 Android Compose 应用 (<code>--android-app</code>)</span></label>
+          <label class="check-item"><input id="optIos" type="checkbox" checked /> <span data-i18n-html="chkIos">生成 iOS Compose 与 Xcode 工程 (<code>--ios-app</code>)</span></label>
         </div>
 
         <div class="field">
@@ -161,7 +161,7 @@
         cliManual: "查看 CLI 完整手册 →",
         lblPreset: "1. 选择工程预设",
         presetFullstack: "后端 + KMP 离线 + Android + iOS",
-        presetKmp: "SQLite 后端 + KMP 离线共享库",
+        presetKmp: "KMP 共享 Compose 界面 + SQLite 后端",
         presetBackend: "原生后端 + 数据库适配器",
         presetMinimal: "最简三模块 Native 演示",
         lblProject: "2. 项目目录名（小写字母、数字、连字符）",
@@ -175,8 +175,8 @@
         optDbMysql: "mysql（MySQL / MariaDB）",
         optDbNone: "none（纯内存演示）",
         chkOffline: "启用离线缓存与写队列 (<code>--offline</code>)",
-        chkAndroid: "生成 Android App 宿主模块 (<code>--android-app</code>)",
-        chkIos: "生成 iOS SwiftUI 壳源码 (<code>--ios-app</code>)",
+        chkAndroid: "生成 Android Compose 应用 (<code>--android-app</code>)",
+        chkIos: "生成 iOS Compose 与 Xcode 工程 (<code>--ios-app</code>)",
         lblSdk: "6. SDK 依赖消费模式",
         optSdkLocal: "local（复合构建，直接引用本地 KoTandem 仓库）",
         optSdkMaven: "maven（基于 kotandem-bom 与 Maven 仓库）",
@@ -200,7 +200,7 @@
         cliManual: "Read CLI Handbook →",
         lblPreset: "1. Choose Project Preset",
         presetFullstack: "Backend + KMP Offline + Android + iOS",
-        presetKmp: "SQLite Backend + KMP Offline Shared Lib",
+        presetKmp: "Shared Compose UI + SQLite backend",
         presetBackend: "Native Backend + Database Adapter",
         presetMinimal: "Minimal 3-Module Native Demo",
         lblProject: "2. Project Directory (lowercase, digits, hyphen)",
@@ -214,8 +214,8 @@
         optDbMysql: "mysql (MySQL / MariaDB)",
         optDbNone: "none (In-memory demo)",
         chkOffline: "Enable offline cache & write queue (<code>--offline</code>)",
-        chkAndroid: "Generate Android App host module (<code>--android-app</code>)",
-        chkIos: "Generate iOS SwiftUI shell sources (<code>--ios-app</code>)",
+        chkAndroid: "Generate Android Compose app (<code>--android-app</code>)",
+        chkIos: "Generate iOS Compose app and Xcode project (<code>--ios-app</code>)",
         lblSdk: "6. SDK Dependency Mode",
         optSdkLocal: "local (Composite build referencing local KoTandem repo)",
         optSdkMaven: "maven (Via kotandem-bom & Maven repository)",
@@ -239,7 +239,7 @@
     const PRESETS = {
       minimal:      { client: "native-cli", db: "none",   offline: false, android: false, ios: false },
       backend:      { client: "native-cli", db: "sqlite", offline: false, android: false, ios: false },
-      "kmp-mobile": { client: "kmp-shared", db: "sqlite", offline: true,  android: false, ios: false },
+      "kmp-mobile": { client: "kmp-shared", db: "sqlite", offline: true,  android: true,  ios: true },
       fullstack:    { client: "kmp-shared", db: "sqlite", offline: true,  android: true,  ios: true  },
     };
     let currentPreset = "fullstack";
@@ -284,15 +284,18 @@
       const ios = document.getElementById("optIos").checked;
       const sdkMode = document.getElementById("sdkMode").value;
       const feat = document.getElementById("firstFeature").value.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-      const defaults = PRESETS[currentPreset];
+      // The CLI uses positive flags. Fall back to explicit options when removing a preset default.
+      const preset = PRESETS[currentPreset].offline && (!offline || (!android && !ios))
+        ? "minimal" : currentPreset;
+      const defaults = PRESETS[preset];
 
       const initParts = [`./kotandem init ../${name}`, `--package ${pkg}`];
-      if (currentPreset !== "minimal") initParts.push(`--preset ${currentPreset}`);
+      if (preset !== "minimal") initParts.push(`--preset ${preset}`);
       if (client !== defaults.client) initParts.push(`--client ${client}`);
       if (db !== defaults.db) initParts.push(`--db ${db}`);
       if (offline && !defaults.offline) initParts.push("--offline");
-      if (android && !defaults.android) initParts.push("--android-app");
-      if (ios && !defaults.ios) initParts.push("--ios-app");
+      if (android && (!defaults.android || !ios)) initParts.push("--android-app");
+      if (ios && (!defaults.ios || !android)) initParts.push("--ios-app");
       if (sdkMode === "maven") initParts.push("--sdk-mode maven");
 
       const cmds = [
@@ -307,7 +310,15 @@
       cmds.push("", s.cmdStep3);
       cmds.push("./build.sh");
       if (android) cmds.push("./build.sh android");
-      if (client === "kmp-shared") cmds.push("./build.sh xcframework");
+      if (ios) cmds.push("./build.sh ios");
+      if (android || ios) {
+        cmds.push("", '# Terminal 1', 'export KOTANDEM_TOKEN="$(openssl rand -hex 16)"',
+          "# macOS: printf '%s' \"$KOTANDEM_TOKEN\" | pbcopy", "./build.sh run", "", "# Terminal 2");
+        if (android) cmds.push("./build.sh run-android");
+        if (ios) cmds.push("./build.sh run-ios");
+      } else if (client === "kmp-shared") {
+        cmds.push("./build.sh xcframework");
+      }
 
       document.getElementById("cmdOutput").textContent = cmds.join("\n");
 
@@ -323,7 +334,7 @@
         `contract/src/commonMain/kotlin/${base}/contract/api/GreetingApi.kt`,
         "contract/contract.json",
         `server/src/commonMain/kotlin/${base}/server/service/GreetingService.kt`,
-        `server/src/nativeMain/kotlin/${base}/server/bootstrap/Main.kt`,
+        `server/src/${modular ? "commonMain" : "nativeMain"}/kotlin/${base}/server/bootstrap/Main.kt`,
       ];
       if (modular) {
         files.push("kotandem.yaml", "gradle.properties", "contract/build.gradle.kts", "client/build.gradle.kts", "server/build.gradle.kts");
@@ -335,6 +346,7 @@
           `client/src/commonMain/kotlin/${base}/client/sdk/GreetingClient.kt`,
           `client/src/commonTest/kotlin/${base}/client/sdk/GreetingClientTest.kt`,
         );
+        if (offline) files.push(`client/src/commonMain/kotlin/${base}/client/sdk/OfflineReads.kt`);
       }
       if (db !== "none") {
         files.push(
@@ -343,23 +355,44 @@
           `server/src/nativeMain/kotlin/${base}/server/bootstrap/DatabaseBootstrap.kt`,
         );
       }
+      if (android || ios) {
+        const ui = `mobile/src/commonMain/kotlin/${base}/mobile/ui`;
+        files.push(
+          "mobile/build.gradle.kts",
+          `${ui}/GreetingApp.kt`,
+          `${ui}/GreetingScreen.kt`,
+          `${ui}/GreetingState.kt`,
+          `mobile/src/commonTest/kotlin/${base}/mobile/ui/GreetingStateTest.kt`,
+        );
+      }
       if (android) {
         files.push(
           "android/build.gradle.kts",
           "android/src/main/AndroidManifest.xml",
-          `android/src/main/kotlin/${base}/android/bootstrap/AppContainer.kt`,
+          "android/run.sh",
+          "android/src/debug/AndroidManifest.xml",
+          "android/src/debug/res/xml/local_network.xml",
           `android/src/main/kotlin/${base}/android/app/MainActivity.kt`,
         );
         if (offline) {
-          files.push(`android/src/main/kotlin/${base}/android/sync/GreetingSyncWorker.kt`);
+          files.push(
+            `android/src/main/kotlin/${base}/android/bootstrap/AppContainer.kt`,
+            `android/src/main/kotlin/${base}/android/sync/GreetingSyncWorker.kt`,
+            `android/src/main/kotlin/${base}/android/store/AndroidCredentialStore.kt`,
+            `android/src/main/kotlin/${base}/android/store/RoomLocalStore.kt`,
+          );
         }
       }
       if (ios) {
         const prefix = pascal(name);
         files.push(
           `ios/Sources/${prefix}App.swift`,
-          "ios/Sources/GreetingViewModel.swift",
-          "ios/Sources/ContentView.swift",
+          `ios/${prefix}.xcodeproj/project.pbxproj`,
+          `ios/${prefix}.xcodeproj/xcshareddata/xcschemes/${prefix}.xcscheme`,
+          `mobile/src/iosMain/kotlin/${base}/mobile/bootstrap/MainViewController.kt`,
+          "ios/Info.plist",
+          "ios/App.xcconfig",
+          "ios/run.sh",
           "ios/README.md",
         );
       }

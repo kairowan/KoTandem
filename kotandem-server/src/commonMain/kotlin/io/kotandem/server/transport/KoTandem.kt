@@ -13,6 +13,7 @@ import io.kotandem.core.context.Principal
 import io.kotandem.core.context.RequestContext
 import io.kotandem.core.context.RequestIds
 import io.kotandem.core.context.TenantId
+import io.kotandem.core.context.runTimedOrNull
 import io.kotandem.core.context.withRequestContext
 import io.kotandem.core.health.HealthRegistry
 import io.kotandem.core.lifecycle.Plugin
@@ -39,6 +40,7 @@ import io.kotandem.rpc.protocol.Traceparent
 import io.kotandem.rpc.protocol.gzipAvailable
 import io.kotandem.rpc.protocol.gzipDecode
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -59,11 +61,14 @@ import io.ktor.utils.io.readBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.Buffer
+import kotlinx.io.UnsafeIoApi
 import kotlinx.io.readByteArray
+import kotlinx.io.unsafe.UnsafeBufferOperations
 import kotlin.text.CharacterCodingException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Clock
@@ -128,6 +133,8 @@ suspend fun kotandem(
     fileResumeDirectory: String? = null,
     compression: HttpCompression = HttpCompression(),
     tenantAccess: suspend (Principal, TenantId) -> Boolean = { _, _ -> true },
+    staticFiles: StaticFilesConfig? = null,
+    devStudioUi: Pair<String, String>? = null,
     configure: Bindings.() -> Unit,
 ) {
     require(port in 0..65535 && host.isNotBlank())
@@ -155,13 +162,20 @@ suspend fun kotandem(
         val accepting = MutableStateFlow(false)
         val admission = RequestAdmission(limits)
         val subscriptionsAdmission = SubscriptionAdmission(limits)
-        suspend fun ApplicationCall.handleProcedure(
+        @OptIn(io.ktor.utils.io.InternalAPI::class)
+        suspend fun handleProcedure(
+            call: ApplicationCall?,
             name: String,
+            direct: DirectReply? = null,
+            authorization: String? = null,
+            directKey: String? = null,
             input: suspend () -> RpcPayload,
         ) {
+            // 直接入口只接收唯一的 Authorization 和可选幂等键。其余业务头由完整 HTTP 管线处理。
+            val headers = call?.request?.headers
             val start = TimeSource.Monotonic.markNow()
-            var requestId = RequestIds.next()
-            var traceId = RequestIds.nextTrace()
+            var requestId: String? = null
+            var traceId: String? = null
             var receivedTraceparent: Traceparent? = null
             var status = 200
             var replayed = false
@@ -169,11 +183,11 @@ suspend fun kotandem(
             val codec = router.responseCodec(name) ?: defaultResponseCodec
             val raw = try {
                 if (!accepting.value) throw RpcFailure(RpcError.UNAVAILABLE)
-                requestId = identifier(RpcHeaders.REQUEST_ID) ?: requestId
-                val requestedTraceId = identifier(RpcHeaders.TRACE_ID)
-                val incoming = inboundTraceparent()
+                requestId = headers?.identifier(RpcHeaders.REQUEST_ID) ?: RequestIds.next()
+                val requestedTraceId = headers?.identifier(RpcHeaders.TRACE_ID)
+                val incoming = headers?.inboundTraceparent()
                 when {
-                    incoming == null -> if (requestedTraceId != null) traceId = requestedTraceId
+                    incoming == null -> traceId = requestedTraceId ?: RequestIds.nextTrace()
                     requestedTraceId != null && requestedTraceId != incoming.traceId ->
                         throw RpcFailure(RpcError.INVALID_REQUEST)
                     else -> {
@@ -181,16 +195,16 @@ suspend fun kotandem(
                         traceId = incoming.traceId
                     }
                 }
-                val tenant = tenantIdentifier()
+                val tenant = headers?.tenantIdentifier()
                 val tenantId = tenant?.value
-                val deadline = deadline(limits.requestTimeout)
+                val deadline = headers?.deadline(limits.requestTimeout) ?: Deadline.after(limits.requestTimeout)
                 val initial = RequestContext(requestId, traceId, null, name, deadline, tenantId)
-                val result = withTimeoutOrNull(deadline.remaining.inWholeMilliseconds) {
+                val result = deadline.runTimedOrNull {
                     admission.execute(deadline, name) {
                         if (!accepting.value) throw RpcFailure(RpcError.UNAVAILABLE)
                         val actor = if (router.isPublic(name)) null else {
                             withRequestContext(initial) {
-                                authenticate(bearer())
+                                authenticate(if (headers == null) bearerToken(authorization) else headers.bearer())
                             } ?: throw RpcFailure(RpcError.UNAUTHENTICATED)
                         }
                         val context = initial.withPrincipal(actor)
@@ -200,7 +214,7 @@ suspend fun kotandem(
                         }
                         router.enforceRateLimits(name)
                         withRequestContext(context) {
-                            val key = idempotencyKey()
+                            val key = if (headers == null) validatedKey(directKey) else headers.idempotencyKey()
                             val keyed = name in effectiveIdempotent
                             if (key != null && !keyed) throw RpcFailure(RpcError.INVALID_REQUEST)
                             if (key == null && keyed) throw RpcFailure(RpcError.INVALID_REQUEST)
@@ -236,6 +250,9 @@ suspend fun kotandem(
                 }
                 null
             }
+            // 入站头解析失败时也要为错误响应和完成事件提供安全标识。
+            if (requestId == null) requestId = RequestIds.next()
+            if (traceId == null) traceId = RequestIds.nextTrace()
             val encoded = if (codec === RawResponseCodec) {
                 raw?.text() ?: responseJson.encodeToString(ErrorBody.serializer(), checkNotNull(errorBody))
             } else {
@@ -251,12 +268,16 @@ suspend fun kotandem(
                     responseJson.encodeToString(ErrorBody.serializer(), ErrorBody(RpcError.INTERNAL.code))
                 }
             }
-            if (status == 401) response.headers.append(HttpHeaders.WWWAuthenticate, "Bearer")
-            response.headers.append(HttpHeaders.CacheControl, "no-store")
-            response.headers.append(RpcHeaders.REQUEST_ID, requestId)
-            response.headers.append(RpcHeaders.TRACE_ID, traceId)
-            if (replayed) response.headers.append(IDEMPOTENT_REPLAYED_HEADER, "true")
-            respondRpcJson(encoded, status, compression)
+            if (direct != null) {
+                direct.send(HttpStatusCode.fromValue(status).toString(), requestId, traceId, replayed, compression.enabled, encoded)
+            } else with(checkNotNull(call)) {
+                if (status == 401) response.headers.append(HttpHeaders.WWWAuthenticate, "Bearer")
+                response.headers.append(HttpHeaders.CacheControl, "no-store")
+                response.headers.append(RpcHeaders.REQUEST_ID, requestId)
+                response.headers.append(RpcHeaders.TRACE_ID, traceId)
+                if (replayed) response.headers.append(IDEMPOTENT_REPLAYED_HEADER, "true")
+                respondRpcJson(encoded, status, compression)
+            }
             val duration = start.elapsedNow().inWholeMilliseconds
             events.record(RpcCompleted(status, duration, requestId, traceId, name))
             onCompleted(status, duration)
@@ -276,7 +297,20 @@ suspend fun kotandem(
                 ),
             )
         }
-        val server = embeddedServer(CIO, port = port, host = host) {
+        @OptIn(io.ktor.utils.io.InternalAPI::class)
+        val engine = currentCoroutineContext()[EngineOverride]?.let { selected ->
+            selected.installRpc?.invoke(DirectRpc { name, authorization, key, input, size, reply ->
+                if (!router.hasProcedure(name) || "/rpc/$name" == RpcBatchProtocol.PATH) return@DirectRpc false
+                handleProcedure(null, name, reply, authorization, key) {
+                    if (size > maxRequestBytes) throw RpcFailure(RpcError.TOO_LARGE)
+                    RpcPayload(input() ?: throw RpcFailure(RpcError.INVALID_REQUEST))
+                }
+                true
+            })
+            selected.factory
+        } ?: CIO
+        @OptIn(io.ktor.utils.io.InternalAPI::class)
+        val server = embeddedServer(engine, port = port, host = host) {
             if (router.hasStreams) install(WebSockets) { maxFrameSize = maxRequestBytes.toLong() }
             routing {
                 if (router.hasStreams) {
@@ -347,7 +381,8 @@ suspend fun kotandem(
                 }
                 post("/rpc/{procedure}") {
                     val name = call.pathParameters["procedure"].orEmpty()
-                    call.handleProcedure(
+                    handleProcedure(
+                        call,
                         name = name,
                         input = { call.readPayload(maxRequestBytes, compression, allowCbor = true) },
                     )
@@ -360,7 +395,8 @@ suspend fun kotandem(
                                 call.request.queryParameters.getAll(it).orEmpty()
                             }
                             val name = endpoint.name
-                            call.handleProcedure(
+                            handleProcedure(
+                                call,
                                 name = name,
                                 input = {
                                     val body = if (endpoint.hasBody) {
@@ -373,6 +409,18 @@ suspend fun kotandem(
                             )
                         }
                     }
+                }
+                if (devStudioUi != null) {
+                    val (uiPath, snapshotPath) = devStudioUi
+                    val html = io.kotandem.server.plugin.renderDevStudioHtml(snapshotPath)
+                    get(uiPath) {
+                        call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+                        call.response.headers.append("X-Content-Type-Options", "nosniff")
+                        call.respondText(html, ContentType.Text.Html)
+                    }
+                }
+                if (staticFiles != null) {
+                    staticFilesRoutes(staticFiles)
                 }
             }
         }
@@ -434,8 +482,13 @@ internal suspend fun RpcRouter.dispatchText(
     return IdempotentResponse(response.body, replayed)
 }
 
-internal fun ApplicationCall.identifier(header: String): String? {
-    val values = request.headers.getAll(header) ?: return null
+// CIO 在 getAll 中即使未命中也会构造序列和列表。命中后仍读取所有值，保留重复头校验。
+internal fun Headers.optionalValues(name: String): List<String>? = if (this[name] == null) null else getAll(name)
+
+internal fun ApplicationCall.identifier(header: String): String? = request.headers.identifier(header)
+
+private fun Headers.identifier(header: String): String? {
+    val values = optionalValues(header) ?: return null
     val value = values.singleOrNull()
     if (value == null || !RequestIds.isValid(value)) throw RpcFailure(RpcError.INVALID_REQUEST)
     return value
@@ -445,35 +498,49 @@ internal fun ApplicationCall.identifier(header: String): String? {
  * 读取唯一的入站租户标识；缺失保持无租户的旧调用，重复或非法值都按 invalid_request 拒绝，
  * 错误响应和完成事件不回显原始值。
  */
-internal fun ApplicationCall.tenantIdentifier(): TenantId? {
-    val values = request.headers.getAll(RpcHeaders.TENANT_ID) ?: return null
+internal fun ApplicationCall.tenantIdentifier(): TenantId? = request.headers.tenantIdentifier()
+
+private fun Headers.tenantIdentifier(): TenantId? {
+    val values = optionalValues(RpcHeaders.TENANT_ID) ?: return null
     val value = values.singleOrNull() ?: throw RpcFailure(RpcError.INVALID_REQUEST)
     if (!TenantId.isValid(value)) throw RpcFailure(RpcError.INVALID_REQUEST)
     return TenantId.parse(value)
 }
 
 /** 读取并校验唯一的入站 traceparent；缺失返回 null，重复或非法格式都按 invalid_request 拒绝。 */
-internal fun ApplicationCall.inboundTraceparent(): Traceparent? {
-    val values = request.headers.getAll(RpcHeaders.TRACEPARENT) ?: return null
+internal fun ApplicationCall.inboundTraceparent(): Traceparent? = request.headers.inboundTraceparent()
+
+private fun Headers.inboundTraceparent(): Traceparent? {
+    val values = optionalValues(RpcHeaders.TRACEPARENT) ?: return null
     val value = values.singleOrNull() ?: throw RpcFailure(RpcError.INVALID_REQUEST)
     return Traceparent.parse(value) ?: throw RpcFailure(RpcError.INVALID_REQUEST)
 }
 
-internal fun ApplicationCall.deadline(default: kotlin.time.Duration): Deadline {
-    val values = request.headers.getAll(RpcHeaders.TIMEOUT_MILLIS) ?: return Deadline.after(default)
+internal fun ApplicationCall.deadline(default: kotlin.time.Duration): Deadline = request.headers.deadline(default)
+
+private fun Headers.deadline(default: kotlin.time.Duration): Deadline {
+    val values = optionalValues(RpcHeaders.TIMEOUT_MILLIS) ?: return Deadline.after(default)
     val raw = values.singleOrNull()?.toLongOrNull()
     if (raw == null || raw !in 1..86_400_000L) throw RpcFailure(RpcError.INVALID_REQUEST)
     return Deadline.after(minOf(default, raw.milliseconds))
 }
 
-private fun ApplicationCall.idempotencyKey(): String? {
-    val values = request.headers.getAll(IDEMPOTENCY_KEY_HEADER) ?: return null
+private fun Headers.idempotencyKey(): String? {
+    val values = optionalValues(IDEMPOTENCY_KEY_HEADER) ?: return null
     val key = values.singleOrNull() ?: throw RpcFailure(RpcError.INVALID_REQUEST)
-    return key.takeIf(::isValidIdempotencyKey) ?: throw RpcFailure(RpcError.INVALID_REQUEST)
+    return validatedKey(key)
 }
 
-internal fun ApplicationCall.bearer(): String {
-    val header = request.headers.getAll(HttpHeaders.Authorization)?.singleOrNull()
+private fun validatedKey(key: String?): String? {
+    if (key != null && !isValidIdempotencyKey(key)) throw RpcFailure(RpcError.INVALID_REQUEST)
+    return key
+}
+
+internal fun ApplicationCall.bearer(): String = request.headers.bearer()
+
+private fun Headers.bearer(): String = bearerToken(getAll(HttpHeaders.Authorization)?.singleOrNull())
+
+private fun bearerToken(header: String?): String {
     if (header == null || !header.startsWith("Bearer ", ignoreCase = true)) {
         throw RpcFailure(RpcError.UNAUTHENTICATED)
     }
@@ -501,7 +568,7 @@ private suspend fun ApplicationCall.readPayload(
     if ((request.headers[HttpHeaders.ContentLength]?.toLongOrNull() ?: 0L) > limit) {
         throw RpcFailure(RpcError.TOO_LARGE)
     }
-    val encoding = when (val values = request.headers.getAll(HttpHeaders.ContentEncoding)) {
+    val encoding = when (val values = request.headers.optionalValues(HttpHeaders.ContentEncoding)) {
         null -> HttpContentCoding.IDENTITY
         else -> {
             val single = values.singleOrNull() ?: throw RpcFailure(RpcError.UNSUPPORTED_MEDIA)
@@ -515,10 +582,9 @@ private suspend fun ApplicationCall.readPayload(
     val bytes = channel.readBuffer(limit.toLong() + 1)
     if (bytes.size > limit) throw RpcFailure(RpcError.TOO_LARGE)
     channel.closedCause?.let { throw it }
-    val raw = bytes.readByteArray()
-    val body = if (!compressed) raw else {
+    val inflated = if (!compressed) null else {
         try {
-            gzipDecode(raw, limit)
+            gzipDecode(bytes.readByteArray(), limit)
         } catch (_: GzipLimitExceeded) {
             throw RpcFailure(RpcError.TOO_LARGE)
         } catch (_: IllegalArgumentException) {
@@ -527,14 +593,28 @@ private suspend fun ApplicationCall.readPayload(
     }
     return when (format) {
         HttpContentFormat.JSON -> try {
-            RpcPayload(body.decodeToString(throwOnInvalidSequence = true))
+            RpcPayload(inflated?.decodeToString(throwOnInvalidSequence = true) ?: bytes.readRpcJson())
         } catch (_: CharacterCodingException) {
             throw RpcFailure(RpcError.INVALID_REQUEST)
         }
         HttpContentFormat.CBOR -> try {
-            RpcPayload(CborJson.decode(body))
+            RpcPayload(CborJson.decode(inflated ?: bytes.readByteArray()))
         } catch (_: IllegalArgumentException) {
             throw RpcFailure(RpcError.INVALID_REQUEST)
         }
     }
+}
+
+/** 单段正文只在回调内读取有效范围。跨段 UTF-8 字符需要合并后统一校验。 */
+@OptIn(UnsafeIoApi::class)
+internal fun Buffer.readRpcJson(): String {
+    if (size == 0L) return ""
+    val length = size
+    var text: String? = null
+    UnsafeBufferOperations.readFromHead(this) { bytes, start, end ->
+        if ((end - start).toLong() != length) return@readFromHead 0
+        text = bytes.decodeToString(start, end, throwOnInvalidSequence = true)
+        end - start
+    }
+    return text ?: readByteArray().decodeToString(throwOnInvalidSequence = true)
 }

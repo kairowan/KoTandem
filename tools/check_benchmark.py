@@ -6,7 +6,15 @@ from pathlib import Path
 from statistics import median
 
 METRICS = ("requests_per_second", "p99_ms", "rss_after_kib", "ready_ms")
+DIAGNOSTICS = ("socket_timing", "gc_timing", "profile_locks", "profile_commit_window", "event_loop_comparison", "rust_probe", "combined_profile_rename")
 CONDITIONS = ("target", "storage", "variant", "workers", "client", "requests", "warmup_per_worker")
+
+
+def measurements(rows):
+    for row in rows:
+        if any(field in row for field in DIAGNOSTICS):
+            raise ValueError("Timing and lock diagnostics cannot be used for performance gates")
+        yield row
 
 
 def assess(rows, baseline):
@@ -14,7 +22,7 @@ def assess(rows, baseline):
         raise ValueError("Select a distinct baseline executable")
     runs = {"native": {}, baseline: {}}
     conditions = set()
-    for row in rows:
+    for row in measurements(rows):
         if row["backend"] not in runs:
             continue
         series = runs[row["backend"]]
@@ -26,7 +34,8 @@ def assess(rows, baseline):
             if type(value) not in (float, int) or not math.isfinite(value) or value <= 0:
                 raise ValueError(f"Missing or invalid measurement: {key}")
         conditions.add(tuple(row[key] for key in CONDITIONS) + (
-            row.get("idle_seconds", 0), row.get("gc_trigger_percent"), row.get("pool_size"), row.get("malloc_arenas"),
+            tuple(row.get("client_cpus") or ()), tuple(row.get("service_cpus") or ()),
+            row.get("idle_seconds", 0), row.get("gc_trigger_percent"), row.get("pool_size"), row.get("malloc_arenas"), row.get("rust_workers"),
         ))
         series[number] = row
     current, reference = runs["native"], runs[baseline]
@@ -52,7 +61,7 @@ def check_targets(rows, backend):
     runs = 0
     worst = {}
     failures = set()
-    for row in rows:
+    for row in measurements(rows):
         if row["backend"] != backend:
             continue
         if row["variant"] != "release" or row["requests"] <= 0:

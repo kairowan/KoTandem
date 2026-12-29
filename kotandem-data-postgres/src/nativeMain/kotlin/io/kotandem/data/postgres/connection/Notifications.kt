@@ -6,15 +6,10 @@ import io.kotandem.data.postgres.connection.readiness.kt_poll_fd
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointerVar
-import kotlinx.cinterop.IntVar
-import kotlinx.cinterop.alloc
 import kotlinx.cinterop.get
 import kotlinx.cinterop.invoke
-import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.toKString
-import kotlinx.cinterop.value
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.ensureActive
@@ -50,32 +45,29 @@ suspend fun listenPostgresPartitions(
         val fd = pq.socket(handle)
         check(fd >= 0) { "PostgreSQL listener socket unavailable" }
         onListening()
-        memScoped {
-            val revents = alloc<IntVar>()
+        while (true) {
+            ensureActive()
+            // LISTEN 返回时 libpq 可能已经缓存通知，先清空再等待套接字可读。
+            var broadcast = false
+            val partitions = mutableSetOf<Int>()
             while (true) {
-                ensureActive()
-                // LISTEN 返回时 libpq 可能已经缓存通知，先清空再等待套接字可读。
-                var broadcast = false
-                val partitions = mutableSetOf<Int>()
-                while (true) {
-                    val notification = pq.notifies(handle) ?: break
-                    try {
-                        if (!broadcast) {
-                            val index = notificationPartition(notification, partitionCount)
-                            if (index == null) broadcast = true else partitions.add(index)
-                        }
-                    } finally {
-                        pq.free(notification)
+                val notification = pq.notifies(handle) ?: break
+                try {
+                    if (!broadcast) {
+                        val index = notificationPartition(notification, partitionCount)
+                        if (index == null) broadcast = true else partitions.add(index)
                     }
+                } finally {
+                    pq.free(notification)
                 }
-                if (broadcast) onNotifications(null)
-                else if (partitions.isNotEmpty()) onNotifications(partitions)
-                val ready = kt_poll_fd(fd, POLLIN, 250, revents.ptr)
-                check(ready >= 0) { "PostgreSQL listener poll failed" }
-                if (ready > 0) {
-                    check(revents.value and POLLIN != 0 && pq.consume(handle) == 1) {
-                        "PostgreSQL listener disconnected"
-                    }
+            }
+            if (broadcast) onNotifications(null)
+            else if (partitions.isNotEmpty()) onNotifications(partitions)
+            val ready = kt_poll_fd(fd, POLLIN, 250)
+            check(ready >= 0) { "PostgreSQL listener poll failed" }
+            if (ready > 0) {
+                check(ready and POLLIN != 0 && pq.consume(handle) == 1) {
+                    "PostgreSQL listener disconnected"
                 }
             }
         }

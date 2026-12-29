@@ -147,7 +147,7 @@ Gradle 插件提供 `compatibility(project(":contract"), baseline = "contract.js
 
 ## 7. CLI 与工程诊断
 
-- `kotandem init` 支持 `--preset minimal|backend|kmp-mobile`、`--client native-cli|kmp-shared`、`--db none|sqlite|postgres|mysql`、`--offline`、`--sdk-mode local|maven`、`--dry-run` 和 `--json`。`minimal` 保留原有单根构建模板；其余组合采用独立子模块 `build.gradle.kts` 与 `kotandem.yaml` 清单，其中 `kmp-shared` 生成 JVM、iOS 与 XCFramework 共享客户端门面（可选接入 `kotandem-offline`），数据库预设生成实体、仓储、初始 `001_init.sql` 迁移与原生连接/迁移引导。
+- `kotandem init` 支持 `--preset minimal|backend|kmp-mobile|fullstack`、`--client native-cli|kmp-shared`、`--db none|sqlite|postgres|mysql`、`--offline`、`--sdk-mode local|maven`、`--dry-run` 和 `--json`。`minimal` 保留原有单根构建模板；其余组合采用独立子模块 `build.gradle.kts` 与 `kotandem.yaml` 清单，其中 `kmp-mobile` 和 `fullstack` 默认生成共享 Compose 页面、Android 应用和 Xcode 工程，`kmp-shared` 生成 JVM、iOS 与 XCFramework 共享客户端门面（可选接入 `kotandem-offline`），数据库预设生成实体、仓储、初始 `001_init.sql` 迁移与原生连接/迁移引导。
 - `kotandem generate feature NAME [--http]` 生成共享 API（默认 `@RpcMethod`，`--http` 生成 `@Group`/`@Get`/`@Path`）、DTO 和服务桩并接线；`kotandem generate repository NAME` 生成实体／仓储并登记持久化包；`kotandem migration create NAME` 生成下一个连续编号的事务 SQL；`kotandem doctor [--database] [--json]` 离线检查 SDK、Java、Gradle、工程结构、配置占位符、生成目录、迁移连续性和契约基线；`kotandem dev` 委托 Gradle 连续或单轮构建。
 - 只读诊断另有 `kotandem migration status [--json] [--connect]`、`kotandem migration preview [VERSION|NAME] [--json] [--sql]`、`kotandem inspect SELECTOR [--json] [--contract FILE]`、`kotandem openapi [--contract FILE] [--out FILE] [--check]` 与 `kotandem sdk --language typescript|swift --out DIR [--contract FILE] [--check] [--force]`。`migration status --connect` 只检查数据源配置是否存在并仍报告 `SKIP`，CLI 不打开数据库连接；完整命令清单见[根 README](../../README.md)。
 - 名称规则：feature 为 `[a-z][a-z0-9]{0,31}`，repository 为 UpperCamelCase，migration 为小写 snake_case。已存在冲突内容不会覆盖。`doctor` 的 YAML 检查是基础子集，完整 Gradle／配置校验和外部数据库／Redis 连接明确标为跳过。
@@ -210,7 +210,7 @@ python3 tools/test_faults.py macosArm64 --variant debug
 [Resource](../../kotandem-core/src/commonMain/kotlin/io/kotandem/core/lifecycle/Resource.kt) 统一挂起生命周期：`start()`（默认无操作）和幂等 `close()`。`resource { … }`、`AutoCloseable.asResource()` 和 `Plugin.asResource()` 提供适配。[ResourceRegistry](../../kotandem-core/src/commonMain/kotlin/io/kotandem/core/lifecycle/ResourceRegistry.kt) 复用 `Modules` 的依赖检查、启动拓扑和释放顺序；`register(key, vararg requires, replace, closeTimeout)`、`registerCloseable` 登记资源，默认单次关闭超时为 10 秒（`DEFAULT_RESOURCE_CLOSE_TIMEOUT`）。某个资源关闭超时抛 `ResourceCloseTimeoutException` 并作为 suppressed 保留，其余资源继续逆序关闭。`resources { … }` 与 `withResources(closeTimeout, configure, run)` 一次完成声明和运行，`order()` 只校验依赖图、不调用工厂。
 
 `KoTandemApplication.server { host = "0.0.0.0"; port = 8080; … }` 可在启动前覆盖监听与额度设置，值仍由 `ServerSettings` 做与配置文件相同的校验，且只能调用一次。
-[KoTandemApplication.resources](../../kotandem-server/src/nativeMain/kotlin/io/kotandem/server/application/KoTandemApplication.kt) 可在模块工厂已经可用、入口运行前追加资源声明；资源工厂可以读取模块服务，但不参与 `--check-config` 的离线预检。样例入口将 PostgreSQL 更新监听器的 scope 登记在该入口。仍然是模块工厂负责主要服务，资源作用域负责需要显式启动／关闭的对象。
+[KoTandemApplication.resources](../../kotandem-server/src/commonMain/kotlin/io/kotandem/server/application/KoTandemApplication.kt) 可在模块工厂已经可用、入口运行前追加资源声明；资源工厂可以读取模块服务，但不参与 `--check-config` 的离线预检。样例入口将 PostgreSQL 更新监听器的 scope 登记在该入口。仍然是模块工厂负责主要服务，资源作用域负责需要显式启动／关闭的对象。
 
 ### 韧性策略
 
@@ -312,11 +312,31 @@ Gradle 插件用 `kotandem { mappers(project(":server"), "demo.mapping", "src/co
 - `JobScheduler(jobLock = …, jobLockLeaseMillis = 60_000)` 可选接入 [JobLock](../../kotandem-scheduler/src/commonMain/kotlin/io/kotandem/scheduler/job/JobLock.kt)：每次触发在 Job 级并发限制之后以 Job ID 获取租约，获取不到则报告 `SKIPPED`；一次触发的全部尝试与退避结束后释放，调度器不自动续租，租约时长应覆盖最长触发耗时。`JobLease` 带 `leaseId`／`version`／`leaseUntilMillis`，续租和释放必须核对三者及过期；[InMemoryJobLock](../../kotandem-scheduler/src/commonMain/kotlin/io/kotandem/scheduler/job/InMemoryJobLock.kt) 只在本进程有效。
 - [JobStore](../../kotandem-scheduler/src/commonMain/kotlin/io/kotandem/scheduler/job/JobStore.kt) 是任务定义的保存端口（`get`／`list`／`put`／`remove`）；`InMemoryJobStore` 不持久化，`FileJobStore` 用 Okio 将可序列化的 `JobDefinition` 原子写入本地 JSON 文件。`JobScheduler.restore(store, resolve)` 可读取定义、绑定 `Job` 并重新调度；跨进程共享同一文件仍无文件锁，错过时刻补偿、重启策略和集群选主仍需应用或外部适配器实现。
 
+### 文件审计存储
+
+`kotandem-audit` 提供 `io.kotandem.audit.file.FileAuditSink`，实现 core 的 `AuditSink`，把已经由 `AuditLog` 白名单构造的 `AuditEvent` 追加到本地 JSON Lines 文件：
+
+```kotlin
+val audit = AuditLog(FileAuditSink("/var/lib/kotandem/audit.jsonl".toPath()))
+audit.record("order.approve", AuditResult.SUCCESS, "order", orderId)
+```
+
+- 每行字段为 `action`、`result` 及非空的 `actor`、`targetType`、`targetId`、`requestId`、`traceId`；不写请求体、凭据或异常。
+- 同一实例的写入由互斥锁串行化，逐行追加后 flush。设置 `maxFileBytes` 后达到阈值会原子移动旧文件到 `.1`（只保留一份备份）；不提供清理、压缩或多份轮转。
+- 审计文件可能包含主体和资源标识，访问权限和保留期限由应用负责。
+
 ### 租户上下文与请求头
 
 [TenantContext](../../kotandem-core/src/commonMain/kotlin/io/kotandem/core/context/TenantContext.kt) 使用已校验的 `TenantId`（1 至 64 位 ASCII 字母、数字、`.`、`_`、`-`，首字符须为字母或数字，区分大小写）。`withTenant(id) { … }` 安装租户，`currentTenant()` 无租户时失败，`currentTenantOrNull()`／`tenantContextOrNull()` 可探测。`RequestContext.tenantId` 与 `TenantContext` 通过 `withRequestContext`／`withTenant` 保持一致，手工拼装冲突元素会失败；子协程继承。
 
 HTTP 服务端从 `X-Tenant-Id` 读取并校验（缺失保持旧的无租户行为，重复或非法返回 `invalid_request` 且不回显值）；客户端从当前租户上下文在 RPC、HTTP、WebSocket 订阅和文件请求上发送该头，`ClientPlugin` 不能覆盖保留头。`kotandem(tenantAccess = { actor, tenant -> ... })` 可以在认证后校验主体是否属于入站租户，默认允许所有主体；单次 RPC、批量调用、旧 WebSocket 订阅、multiplex 订阅、SSE 的 `GET /events/{procedure}` 和文件路由均已接入该钩子。SSE 现在也安装 RequestContext/TenantContext，订阅处理器可以读取请求标识、主体和租户。租户标识**不是数据授权**：SQL、JOIN 条件与唯一约束仍须显式绑定 `tenant_id`，缓存可用 `Cache.tenantScoped(tenantId)`／`tenantKey` 隔离；样例业务尚未按租户过滤，不能把发送头当作多租户隔离的证明。
+
+### 持久化任务队列、数据库锁、S3 存储与静态托管扩展
+
+- **持久化任务队列与分布式锁**：`kotandem-data` 新增跨方言（PostgreSQL / SQLite / MySQL）通用 [SqlOutboxStore](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/outbox/SqlOutboxStore.kt) 与基于发件箱租约围栏的 [OutboxJobQueue](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/outbox/OutboxJobQueue.kt)（支持事务原子入队、延迟任务、并发消费、心跳续期、指数退避与死信重投）；`kotandem-declarative` 提供跨实例数据库锁 [SqlJobLock](../../kotandem-declarative/src/commonMain/kotlin/io/kotandem/declarative/runtime/SqlJobLock.kt) 实现 `JobLock` 端口。
+- **纯原生 S3 / R2 / MinIO 对象存储**：`kotandem-file` 提供纯 Kotlin（无 JVM SDK）的 [AwsSigV4](../../kotandem-file/src/commonMain/kotlin/io/kotandem/file/transfer/AwsSigV4.kt) 签名与预签名 URL 签发器，以及实现 `FileStorage` 端口的 [S3FileStorage](../../kotandem-file/src/commonMain/kotlin/io/kotandem/file/store/S3FileStorage.kt)（单 PUT、Multipart 自动分片与失败中止、Range 局部读取与 FNV-1a 校验）；`kotandem-client` 提供全平台 [KtorS3HttpTransport](../../kotandem-client/src/commonMain/kotlin/io/kotandem/client/transport/KtorS3HttpTransport.kt)。
+- **Local-First 状态机、三路自动合并与 `@SyncedQuery`**：`kotandem-offline` 新增 [SyncHealthMonitor](../../kotandem-offline/src/commonMain/kotlin/io/kotandem/offline/sync/SyncHealth.kt) 统一状态流与 [AutoConflictResolver](../../kotandem-offline/src/commonMain/kotlin/io/kotandem/offline/sync/ConflictResolution.kt) 冲突自动三路合并闭环；`kotandem-contract` / `kotandem-codegen` 支持在流式订阅方法上声明 `@SyncedQuery` 自动生成 `Synced<Name>` 客户端离线观察助手。
+- **单二进制静态资源托管与 `/_dev` 诊断台**：`kotandem-server` 新增 [StaticFiles](../../kotandem-server/src/commonMain/kotlin/io/kotandem/server/transport/StaticFiles.kt) 与 [StaticFilesPlugin](../../kotandem-server/src/commonMain/kotlin/io/kotandem/server/plugin/StaticFilesPlugin.kt)（防路径穿越/符号链接逃逸、ETag 304、SPA 回退、保留路由隔离）；[DevStudioPlugin](../../kotandem-server/src/commonMain/kotlin/io/kotandem/server/plugin/DevStudioPlugin.kt) 除 `/_dev/snapshot` 外默认挂载零外部依赖的 `/_dev` HTML 诊断台，且继续在 `production` 环境预检硬拒绝。
 
 ## 15. 工程工具与发布（第十三阶段）
 

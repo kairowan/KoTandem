@@ -4,6 +4,7 @@ import io.kotandem.core.logging.DatabaseOutcome
 import io.kotandem.core.logging.EventSink
 import io.kotandem.core.logging.PoolChange
 import io.kotandem.core.logging.PoolWait
+import io.kotandem.core.logging.TransactionFinished
 import io.kotandem.data.repository.Column
 import io.kotandem.data.repository.SqlTable
 import io.kotandem.data.error.ConnectionAcquireTimeout
@@ -12,6 +13,10 @@ import io.kotandem.data.statement.SqlResult
 import io.kotandem.data.statement.SqlTelemetry
 import io.kotandem.data.transaction.SqlConnection
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -20,10 +25,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TestTimeSource
 
@@ -62,6 +69,32 @@ class ConnectionPoolTest {
                 events.add("close")
                 if (failCleanup) error("close")
             }
+        }
+    }
+
+    @Test
+    fun recycledSlotDoesNotWaitForCallerToResume() = runTest {
+        val replies = ArrayDeque<Runnable>()
+        val pausedCaller = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                replies.addLast(block)
+            }
+        }
+        val pool = ConnectionPool(1, StandardTestDispatcher(testScheduler)) { open() }
+        val first = launch(pausedCaller, start = CoroutineStart.UNDISPATCHED) {
+            pool.transaction { query("first") }
+        }
+        try {
+            testScheduler.runCurrent()
+            assertEquals(1, replies.size)
+            assertTrue(first.isActive)
+            pool.transaction { query("second") }
+            assertEquals(1, events.count { it == "open" })
+            assertEquals(2, events.count { it == "commit" })
+        } finally {
+            while (replies.isNotEmpty()) replies.removeFirst().run()
+            first.join()
+            pool.close()
         }
     }
 
@@ -165,6 +198,26 @@ class ConnectionPoolTest {
         pool.transaction { Unit }
         pool.close()
         assertEquals(listOf("open", "begin", "rollback", "begin", "commit", "close"), events)
+    }
+
+    @Test
+    fun cancellationAfterCommitStillReturnsTheConnection() = runTest {
+        var owner: Job? = null
+        val telemetry = SqlTelemetry(EventSink { if (it is TransactionFinished) owner?.cancel() })
+        val pool = ConnectionPool(1, StandardTestDispatcher(testScheduler), telemetry = telemetry) { open() }
+        try {
+            val first = launch {
+                owner = coroutineContext[Job]
+                pool.transaction { Unit }
+            }
+            first.join()
+            assertTrue(first.isCancelled)
+            owner = null
+            pool.transaction { Unit }
+        } finally {
+            pool.close()
+        }
+        assertEquals(listOf("open", "begin", "commit", "begin", "commit", "close"), events)
     }
 
     @Test

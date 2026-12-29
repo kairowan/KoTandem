@@ -6,14 +6,14 @@ package = io.kotandem.data.postgres.connection.readiness
 #include <stdint.h>
 #include <unistd.h>
 
-static inline int kt_poll_fd(int fd, int events, int timeout_millis, int *revents_out) {
+// 单描述符直接返回事件位，超时为零。错误在离开 C 前保存为负 errno。
+static inline int kt_poll_fd(int fd, int events, int timeout_millis) {
     struct pollfd pfd;
     pfd.fd = fd;
     pfd.events = (short)events;
     pfd.revents = 0;
     int rc = poll(&pfd, 1, timeout_millis);
-    if (revents_out != NULL) *revents_out = (int)pfd.revents;
-    return rc;
+    return rc < 0 ? -errno : (int)(unsigned short)pfd.revents;
 }
 
 // 只交给内核递增的登记编号。PGconn 和协程引用始终留在调用方。

@@ -1,20 +1,25 @@
 package @pkg@.client.sdk
 
-import @pkg@.contract.dto.@Name@Dto
+import io.kotandem.contract.error.RpcError
+import io.kotandem.contract.error.RpcFailure
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /**
  * Project Name: KoTandem
  * Class Name: @Name@ClientTest
- * Description: 验证 @name@ 共享客户端门面的创建、释放与 DTO 数据结构。
+ * Description: 验证 @name@ 共享客户端在发起网络请求前拒绝非法编号。
  */
 class @Name@ClientTest {
     @Test
-    fun clientConstructsAndClosesCleanly() {
-        val client = @Name@Client("http://127.0.0.1:1") { null }
-        val sample = @Name@Dto(id = "sample-1", name = "Sample")
-        assertEquals("sample-1", sample.id)
-        client.close()
+    fun rejectsInvalidIdsBeforeRequestingCredentials() = runTest {
+        @Name@Client("http://127.0.0.1:1") { error("Unexpected network access") }.use { client ->
+            for (id in listOf(" ", "a\nb", "a".repeat(65))) {
+                val failure = assertFailsWith<RpcFailure> { client.get@Name@(id) }
+                assertEquals(RpcError.INVALID_REQUEST, failure.error)
+            }
+        }
     }
 }

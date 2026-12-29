@@ -17,7 +17,7 @@
 
 ## 创建自己的项目
 
-在 SDK 根目录使用 [KoTandem CLI](../../kotandem-cli/README.md) 创建项目。默认命令会在仓库旁边生成一个独立的最小 Gradle 工程（`minimal` 预设），包含共享接口 `contract`、原生服务端 `server` 和原生客户端 `client`；也可以通过 `--preset`（`minimal` / `backend` / `kmp-mobile` / `fullstack`）、`--client`、`--db`、`--offline`、`--android-app`、`--ios-app`、`--sdk-mode` 一次性生成包含后端、KMP 共享库、Android App（Room + Keystore + WorkManager）和 iOS SwiftUI 壳的全栈工程（完整参数与预设说明见 [kotandem-cli/README.md](../../kotandem-cli/README.md)）：
+在 SDK 根目录使用 [KoTandem CLI](../../kotandem-cli/README.md) 创建项目。默认命令会在仓库旁边生成一个独立的最小 Gradle 工程（`minimal` 预设），包含共享接口 `contract`、原生服务端 `server` 和原生客户端 `client`；也可以通过 `--preset`（`minimal` / `backend` / `kmp-mobile` / `fullstack`）、`--client`、`--db`、`--offline`、`--android-app`、`--ios-app`、`--sdk-mode` 一次性生成包含后端、KMP 共享库、共享 Compose UI、Android App（Room + Keystore + WorkManager）和 iOS Xcode 工程的全栈工程（完整参数与预设说明见 [kotandem-cli/README.md](../../kotandem-cli/README.md)）：
 
 ```sh
 ./kotandem init ../hello-world --package dev.example.hello
@@ -30,7 +30,7 @@ cd ../hello-world
 
 项目目录必须为空或尚未创建，目录名以小写字母开头，可包含小写字母、数字和连字符，最长 63 个字符。省略 `--package` 时，上例使用 `io.kotandem.example.helloworld`。包名至少两段，每段以小写字母开头，只使用小写字母和数字，不能使用 Kotlin 保留字。新项目自带 Gradle Wrapper 和 `checkStandards`，按照应用包名、模块和职责检查手写源码。`--dry-run` 仅预览将生成的文件清单而不落盘，`--json` 输出稳定的 `kotandem-init` v1 JSON 结果，便于自动化脚本或未来的 IDE 插件复用。
 
-本地模式（`--sdk-mode local`，默认）通过 Gradle 复合构建使用本地 SDK 源码，生成工程的 `.kotandem-home` 存放本机路径并已加入忽略列表；换机器或在 CI 构建时，设置 `KOTANDEM_HOME` 指向对应版本的 SDK 根目录。`--sdk-mode maven` 则生成基于 `kotandem-bom` 与 `mavenLocal()`／`--maven-repo` 的分模块工程（若 Gradle 插件尚未发布到目标 Maven 仓库，仍可通过 `KOTANDEM_HOME` 本地加载插件）。插件、CLI 和生成器仅在构建机使用 JVM。
+本地模式（`--sdk-mode local`，默认）通过 Gradle 复合构建使用本地 SDK 源码，生成工程的 `.kotandem-home` 存放本机路径并已加入忽略列表。换机器或在 CI 构建时，设置 `KOTANDEM_HOME` 指向对应版本的 SDK 根目录。`--sdk-mode maven` 默认使用 Maven Central 上的 `io.github.kairowan:kotandem-bom:0.0.1` 与同版本插件。显式指定 `--maven-repo` 时沿用 `io.kotandem` 坐标，可通过 `KOTANDEM_HOME` 本地加载插件。插件、CLI 和生成器仅在构建机使用 JVM。
 
 CLI 的完整命令列表为 `init`、`generate feature|repository|offline|test`、`migration create|status|preview`、`inspect`、`openapi`、`sdk`、`doctor`、`dev`、`--version` 和 `--help`：
 
@@ -114,7 +114,7 @@ fun main(args: Array<String>) = kotandemApplication(args) {
 }
 ```
 
-[原生入口](../../kotandem-server/src/nativeMain/kotlin/io/kotandem/server/application/KoTandemApplication.kt)支持 `install(plugin)` 和 `install { … }`。正式启动时先启动插件，再按依赖顺序运行模块工厂。退出时逆序释放。需要管理数据库监听协程的后端使用 `start { … }` 自定义服务入口。应用通过 `fields` 声明扩展字段，未识别的文件键会导致预检失败。
+[原生入口](../../kotandem-server/src/commonMain/kotlin/io/kotandem/server/application/KoTandemApplication.kt)支持 `install(plugin)` 和 `install { … }`。正式启动时先启动插件，再按依赖顺序运行模块工厂。退出时逆序释放。需要管理数据库监听协程的后端使用 `start { … }` 自定义服务入口。应用通过 `fields` 声明扩展字段，未识别的文件键会导致预检失败。
 
 后端启动时读取一次[配置](../../samples/backend/src/commonMain/kotlin/io/kotandem/app/backend/config/BackendConfig.kt)，按实际选项登记[模块工厂](../../samples/backend/src/nativeMain/kotlin/io/kotandem/app/backend/bootstrap/BackendModules.kt)。默认监听 `127.0.0.1`。演示模式仅接受该地址或 `localhost`。账号模式可指定 IPv4 或 DNS 名，服务端当前提供明文 HTTP，外部流量需要受保护的传输层。
 
@@ -157,6 +157,9 @@ KOTANDEM_ENV=test KOTANDEM_TOKEN="$(python3 -c 'import secrets; print(secrets.to
 | `KOTANDEM_MAX_SUBSCRIPTIONS_PER_USER` | 5 | 1 至 1000000，每个已验证主体已占用的订阅数 |
 | `KOTANDEM_REQUEST_TIMEOUT_MS` | 10000 | 1 至 2147483647，单次 RPC 的总执行期限 |
 | `KOTANDEM_QUEUE_TIMEOUT_MS` | 500 | 0 至 2147483647，取得执行或逐方法名额的排队期限 |
+| `KOTANDEM_PG_COMBINE_PROFILE_RENAME` | false | 仅供 test 环境的合并写入实验，要求同时开启资料事务复用，修改后重启 |
+| `KOTANDEM_PG_REUSE_PROFILE_TRANSACTION` | false | 仅限已审核的 PostgreSQL 直连资料写事务，修改后重启。见[会话复用条件](#资料写事务的会话复用) |
+| `KOTANDEM_PG_PREPARE_PROFILE_TRANSACTION` | false | 对已审核的普通资料写入启用连接级具名计划，须先开启[会话复用](#资料写事务的会话复用)，修改后重启 |
 | `KOTANDEM_PG_POOL_SIZE` | 4 | 1 至 256，不含独立监听连接 |
 | `KOTANDEM_PG_ACQUIRE_TIMEOUT_MS` | 5000 | 1 至 60000 毫秒，仅限制等待连接名额的时间 |
 | `KOTANDEM_PG_IDLE_TIMEOUT_MS` | 600000 | 0 至 2147483647 毫秒，0 关闭空闲回收 |
@@ -167,6 +170,7 @@ KOTANDEM_ENV=test KOTANDEM_TOKEN="$(python3 -c 'import secrets; print(secrets.to
 | `KOTANDEM_PG_LOG_STATEMENTS` | false | 逐条记录执行元数据，始终隐藏 SQL 和参数值 |
 | `KOTANDEM_PG_TRACE_TRANSACTIONS` | false | 额外记录成功提交和保存点释放 |
 | `KOTANDEM_LOG_CAPACITY` | 256 | 1 至 65536 条事件 |
+| `KOTANDEM_RUST_WORKERS` | 2 | Rust 入口的网络线程数，整数 1 至 4，修改后重启。CIO 不使用此值 |
 | `KOTANDEM_GC_TRIGGER_PERCENT` | 60 | 示例 Native 后端启动并发回收的目标堆百分比，整数 51 至 100，修改后重启 |
 
 示例后端启动时将 `kotandem.runtime.gcTriggerPercent` 除以 100 后写入进程级 `GC.heapTriggerCoefficient`。当前 Kotlin/Native 自动调堆的目标利用率为 50%，示例将下限设为 51 以留出余量。保留自动调堆和超出目标堆时的暂停保护。设为 90 并重启可恢复当前运行时的默认触发点。该设置不限制 RSS，提前回收可能增加 CPU 开销，部署前应在目标机器上复测。框架库、迁移和配置预检不会更改运行时参数。
@@ -194,7 +198,7 @@ kotandem:
 ```
 
 - 连接按需创建。每次归还后重新计算空闲时间，物理连接的总寿命从建连成功起计算。任一启用的期限到达后，连接池在后台回收空闲连接，借出前也会检查。正在使用的连接可完成事务，到期后归还即关闭。
-- PostgreSQL 在复用前检查连接状态，默认用 `DISCARD ALL` 清理会话。此时发现断线会更换连接。事务或独立查询一旦开始就不会自动重试。监听通知使用独立连接，迁移命令沿用相同的超时设置并限制为一个连接。
+- PostgreSQL 在复用前检查连接状态，默认用 `DISCARD ALL` 清理会话。示例的独立主键读取及[可选的资料写事务](#资料写事务的会话复用)有额外复用条件。此时发现断线会更换连接。事务或独立查询一旦开始就不会自动重试。监听通知使用独立连接，迁移命令沿用相同的超时设置并限制为一个连接。
 
 **实际装配**　未配置数据库时创建内存仓储。启用 PostgreSQL 后检查版本表和触发器，按数据库能力启用订阅。配置 Redis 后默认由同一个适配器提供缓存和账号限流，可单独关闭资料缓存。账号模式检查账号表后才注册会话路由。工厂只在应用启动时执行一次，用户服务按调用创建。详见[模块装配与生命周期](../engineering/README.md#应用模块装配)。
 
@@ -392,7 +396,7 @@ val db = postgres(connectionInfo, telemetry = SqlTelemetry(monitor, interceptors
 - 发现不兼容时输出 `schema.invalid`、映射字段及原因，退出码为 3。示例仅为 `kotandem.users` 生成实体描述。账号表保留具名列检查，订阅仍按版本表和触发器选择模式。长度限制、索引、外键、触发器实现、权限及任意 SQL 的语义仍需数据库集成测试。
 - `--check-config` 保持离线。查看已记录版本用 `--migration-status`，该命令连接数据库但不建表，也不逐列检查实体。
 
-**新建演示库**　准备一个独立的空数据库，按[本机配置示例](../../config/application-local.example.yaml) 设置数据源和对应环境变量。确认目标库允许创建模式。下面的 `--migrate` 需要 PostgreSQL 15 或以上，会应用 [001 至 013](../../samples/backend/sql)，包含演示用户、账号表、订阅版本、通知触发器、幂等记录表、带租约围栏的事务发件箱、持久化收件记录、归档表和有效会话视图。执行前应确认目标数据库，避免在业务库中写入演示数据。
+**新建演示库**　准备一个独立的空数据库，按[本机配置示例](../../config/application-local.example.yaml) 设置数据源和对应环境变量。确认目标库允许创建模式。下面的 `--migrate` 需要 PostgreSQL 15 或以上，会应用 [001 至 014](../../samples/backend/sql)，包含演示用户、账号表、订阅版本、通知触发器、幂等记录表、带租约围栏的事务发件箱、持久化收件记录、归档表、有效会话视图和幂等查询函数。执行前应确认目标数据库，避免在业务库中写入演示数据。
 
 ```sh
 ./build.sh one backend macosArm64
@@ -402,7 +406,7 @@ server=./samples/backend/build/bin/macosArm64/debugExecutable/backend.kexe
 "$server" --migration-status --config config/application.yaml
 ```
 
-两个命令复用服务器的配置优先级，无需提供演示令牌，不启动 HTTP、Redis 或订阅监听。首次执行成功返回 `{"event":"migration.complete","version":13,"applied":13,"pending":0}`，重复执行时 `applied` 为 0。
+两个命令复用服务器的配置优先级，无需提供演示令牌，不启动 HTTP、Redis 或订阅监听。首次执行成功返回 `{"event":"migration.complete","version":14,"applied":14,"pending":0}`，重复执行时 `applied` 为 0。
 
 **历史和回滚**　[迁移执行器](../../kotandem-data-postgres/src/nativeMain/kotlin/io/kotandem/data/postgres/schema/Migrations.kt) 按数据库和模式取得事务级咨询锁，核对 `kotandem.kotandem_migrations` 中已应用的版本、名称和 SHA-256 摘要。仅当历史与当前清单的前缀一致时才继续。待执行脚本、历史记录和最终实体校验使用同一事务。执行失败时事务回滚，若提交时断线，先查状态再决定如何处理。没有自动降级或重放写入。
 
@@ -424,13 +428,15 @@ server=./samples/backend/build/bin/macosArm64/debugExecutable/backend.kexe
 
 此优化适用于由触发器独占维护的历史表。手工导入时需自行按用户清理窗口外的数据，额外的旧行可能保留到下次全量清理，用户不再写入时不会自动清除。直接审计或复制历史表的下游需能处理主键变化的 `UPDATE`。订阅仍按用户版本号恢复，通知和确认协议不变。
 
-**新增版本**　根工程使用 `kotandem { migrations(project(":backend"), "io.kotandem.app.backend.migration") }`。在后端模块的 `sql/` 目录追加 `014_name.sql` 等新文件，使用三位正整数编号、唯一版本及小写名称。每个文件用 `BEGIN;` 和 `COMMIT;` 包裹，语句以分号结束。仅支持事务内的 CREATE、ALTER、INSERT、UPDATE、DELETE、DROP、COMMENT、GRANT 和 REVOKE，禁止嵌套事务或 psql 命令。脚本属于受信任的应用源码，不应包含凭证。已应用的文件保持不变，摘要包含注释和空白，CRLF 统一为 LF。
+**新增版本**　根工程使用 `kotandem { migrations(project(":backend"), "io.kotandem.app.backend.migration") }`。在后端模块的 `sql/` 目录追加 `015_name.sql` 等新文件，使用三位正整数编号、唯一版本及小写名称。每个文件用 `BEGIN;` 和 `COMMIT;` 包裹，语句以分号结束。仅支持事务内的 CREATE、ALTER、INSERT、UPDATE、DELETE、DROP、COMMENT、GRANT 和 REVOKE，禁止嵌套事务或 psql 命令。脚本属于受信任的应用源码，不应包含凭证。已应用的文件保持不变，摘要包含注释和空白，CRLF 统一为 LF。
 
 执行 `./gradlew -PkoTarget=jvm generateBackendMigrations` 可单独生成清单。修改脚本后要重新构建服务端，运行时不读取磁盘上的 SQL 文件。普通仓储查询仍放在 `src/commonMain/sql`。
 
 ### 手工管理迁移的数据库
 
 已有手工建表的库可继续按原顺序升级和启动。迁移命令不会自动接管已有模式。选择手工管理时请勿和受管迁移混用。
+
+**幂等查询升级**　[014](../../samples/backend/sql/014_idempotency_lookup.sql) 在 009 的租户主键基础上增加 `kotandem.lock_replay`。由幂等表所有者执行一次，函数沿用调用者权限。后端仍需要原来的表权限。固定连接池在启动时[检查函数](../../samples/backend/src/commonMain/sql/idempotency/replayLookupEnabled.sql)，要求所有者与幂等表相同、使用 `VOLATILE` 和调用者权限、当前角色有执行权。检查未通过或启用连接池热重载时保留原有两次往返。变更函数或授权后重启服务。已经启动的进程遇到数据库执行失败会回滚，不在同一请求中切换实现或重试。
 
 **保留本机数据**　准备独立的空演示库和可建表的账户。下面假设本机已有 `kotandem_demo` 库，`psql` 可用且已配置本地认证。只在该演示库执行[初始化脚本](../../samples/backend/sql/001_users.sql)，再运行上文的手动调用命令。脚本不会覆盖已有的同 ID 用户。服务端本身不自动建表或写入种子数据。
 
@@ -447,6 +453,7 @@ psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/009_id
 psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/010_inbox.sql
 psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/011_message_archive.sql
 psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/012_user_update_window.sql
+psql -X -v ON_ERROR_STOP=1 -d "$KOTANDEM_POSTGRES" -f samples/backend/sql/014_idempotency_lookup.sql
 ```
 
 手工管理的旧库按编号顺序补齐所需脚本。`012` 仅替换资料历史触发器函数，需先安装 `003`。`011` 支持[按批归档死信和收件记录](../engineering/offline-operations.md#消息归档)。`010` 添加收件记录与发件箱主题索引，启用资料缓存失效中继前必须先应用。`009` 为幂等表增加租户列并将其纳入主键；启用新版幂等服务端前必须先应用它。`008` 为发件箱表增加 `lease_id` 和 `version` 围栏列，使用新版发件箱适配器前必须先应用。部署新版服务后即可按分区唤醒，未升级数据库时仍支持空载荷广播。`v1.user.update` 的契约现在声明为 `@Idempotent`，升级服务端前必须先应用 `006`，否则写请求因缺少幂等表而失败。
@@ -589,7 +596,7 @@ database.transaction {
 
 [SqlTable.findById](../../kotandem-data/src/commonMain/kotlin/io/kotandem/data/repository/SqlRepository.kt) 按表映射和内置方言分别延迟构造主键查询，重复调用只重新绑定当前主键。自定义方言每次重新生成 SQL。结果列名和顺序完全一致时复用表映射的列索引，列顺序变化时按实际列名重新校验和映射。不会缓存主键值、结果行或登录身份。这项复用独立于 PostgreSQL 的连接级匿名语句。
 
-`postgres` 和 `postgresAsync` 默认关闭 `reusePrimaryKeyReads`。示例后端直连自己的普通表及 013 的只读会话视图，显式开启此选项。首次读取或 SQL 改变时，同步驱动用 `PQexecParams`、异步驱动用 `PQsendQueryParams` 在同一次往返中解析并执行。只有上一条独立读取成功且 SQL 相同时才复用该连接的匿名语句，重新绑定本次参数。匿名语句的生命周期见 [PostgreSQL 扩展查询协议](https://www.postgresql.org/docs/17/protocol-flow.html#PROTOCOL-FLOW-EXT-QUERY)。仅在上次独立读取成功、会话空闲、套接字没有待读数据或错误时省去下一次借用的 `DISCARD ALL`。事务、其他 SQL 或失败会清除复用标记。借用后发生断线仍然不会自动重试。
+`postgres` 和 `postgresAsync` 默认关闭 `reusePrimaryKeyReads`。示例后端直连自己的普通表及 013 的只读会话视图，显式开启此选项。首次读取或 SQL 改变时，同步驱动用 `PQexecParams`、异步驱动用 `PQsendQueryParams` 在同一次往返中解析并执行。只有上一条独立读取成功且 SQL 相同时才复用该连接的匿名语句，重新绑定本次参数。匿名语句的生命周期见 [PostgreSQL 扩展查询协议](https://www.postgresql.org/docs/17/protocol-flow.html#PROTOCOL-FLOW-EXT-QUERY)。主键读取仅在上次独立读取成功、会话空闲、套接字没有待读数据或错误时省去下一次借用的 `DISCARD ALL`。事务、其他 SQL 或失败会清除复用标记。借用后发生断线仍然不会自动重试。
 
 只在可保证主键读取不修改会话的直连环境启用。使用事务级连接代理，或读取涉及可能改变会话的视图、函数或行级安全策略时保持关闭。基于示例接入这些环境时，移除 [BackendStorage.kt](../../samples/backend/src/nativeMain/kotlin/io/kotandem/app/backend/bootstrap/BackendStorage.kt) 中的显式开启。命名 SQL、写入和已有事务内的查询保持原有执行方式。
 
@@ -720,8 +727,20 @@ FROM kotandem.users WHERE id = :id;
 [生成器](../../kotandem-codegen/src/jvmMain/kotlin/io/kotandem/codegen/generator/Sql.kt)检查声明、参数引用和单语句边界。编译不连接数据库。列名通过 libpq 元数据在运行时核对，空值、类型和基数在读取时校验。数据库语法、表结构和并发语义需要用临时 PostgreSQL 验证。
 
 - 默认最多 4 条连接，排队上限 5 秒。每次事务只在当前协程使用会话。不要并发共享、手动提交或在事务中等待外部网络服务。
-- 只使用应用定义的 SQL。外部值使用 [PQexecParams](https://www.postgresql.org/docs/17/libpq-exec.html) 独立绑定，结果按列顺序完整复制为可空文本，适合有界查询。显式事务后的连接在下次复用前执行 `DISCARD ALL`。
+- 只使用应用定义的 SQL。外部值使用 [PQexecParams](https://www.postgresql.org/docs/17/libpq-exec.html) 独立绑定，结果按列顺序完整复制为可空文本，适合有界查询。显式事务后的连接默认在下次复用前执行 `DISCARD ALL`。仅[显式批准的完整事务](#资料写事务的会话复用)可以跳过这一步。
 - 连接和语句分别配置 5 秒超时。当前 libpq 在 IO 调度器上同步执行，取消无法立即中断正在进行的原生调用。提交前观察到取消或异常时尝试回滚并丢弃连接。提交期间断线可能导致结果未知，禁止自动重放写操作。远程数据库的网络故障、TLS 和生产负载尚未验收。
+
+### 资料写事务的会话复用
+
+示例配置 `kotandem.datasource.default.reuseProfileTransaction` 和环境变量 `KOTANDEM_PG_REUSE_PROFILE_TRANSACTION` 只接受 `true` 或 `false`，默认关闭。预检显示 `pg_reuse_profile_transaction`，表示配置意图。启用只适用于受信任的直连 PostgreSQL。逐条审核 [SQL 清单](../../samples/backend/src/nativeMain/kotlin/io/kotandem/app/backend/bootstrap/BackendStorage.kt)、[014 函数](../../samples/backend/sql/014_idempotency_lookup.sql)、触发器及行级安全策略，确认所有参数下都不会留下会话状态。事务代理、临时对象、会话级锁、角色或设置变更均不适用。变更数据库函数或策略前先关闭选项并重启，让原有物理连接退出。
+
+驱动在创建池时复制 `reusableTransaction` 列表。示例默认仅批准 READ COMMITTED 事务中的三条参数化语句，按顺序为合并查重、普通改名和保存响应。仅在完整 SQL 文本及顺序一致、提交已确认、连接空闲且套接字没有待读数据或错误时，才省去下次借用的重置。每次请求仍独立认证、授权、绑定参数和执行事务。旧库、幂等重放、版本更新、额外失效事件、保存点、回滚或不匹配的 SQL 走常规清理，连接不可用时淘汰。清单独立于生成器，SQL 变化后需重新审核。
+
+可选的 `kotandem.datasource.default.prepareProfileTransaction` 对应 `KOTANDEM_PG_PREPARE_PROFILE_TRANSACTION`，仅接受 `true` 或 `false`，预检字段为 `pg_prepare_profile_transaction`。默认关闭。必须同时开启 `reuseProfileTransaction`。仅 test 环境还可以叠加 `combineProfileRename`，按对应的两条语句清单准备计划。压测时同时传入 `--reuse-profile-transaction --prepare-profile-transaction --combine-profile-rename`，结果标记为 `combined_profile_rename`，不参与正式验收。建议先用相同负载比较，开启后重启。回退时关闭预编译即可，保留会话复用，无需迁移。
+
+调用驱动时，`postgres` 和 `postgresAsync` 的 `prepareReusableTransaction = true` 要求非阻塞连接和非空审核清单。仅在 READ COMMITTED 按顺序命中的前缀上，驱动用清单位置命名计划。每条语句在每个物理连接首次命中时多一次准备往返，后续发送本次参数，业务 SQL 仍按实际执行次数记录。参数类型、返回列和访问对象必须稳定。勿在清单或其调用的触发器、函数内修改或释放计划，也不要使用保留的 `kotandem_tx_` 名称。重置连接时同步清空准备状态。准备或执行出错走原事务失败路径，不自动重放写入。频繁重置、短连接或参数分布差异较大的负载可能变慢。
+
+另有独立的[改名并保存幂等响应实验](../../samples/backend/src/commonMain/sql/idempotency/renameAndSave.sql)。仅在 test 环境显式开启事务复用并审核两条语句的清单后，可再设置 `kotandem.datasource.default.combineProfileRename` 或 `KOTANDEM_PG_COMBINE_PROFILE_RENAME` 为 `true`。默认关闭，预检显示 `pg_combine_profile_rename`，切换时需重启。仅固定池、014 可用、无缓存失效回调的本人普通改名尝试合并写入。业务授权和输入校验通过后，仓储用公开 DTO 的序列化器预编码无头像响应。更新行的 ID、用户名符合预期且头像为空时，同一语句才写入幂等记录。若未写入或实际 RPC 响应与预编码不同，事务会在提交前保存实际响应，额外语句会让这次会话复用失效。任一步失败都会回滚。关闭选项并重启可恢复分步写入，无需回退迁移。
 
 ## Redis 缓存与共享限流
 
@@ -790,7 +809,7 @@ python3 tools/benchmark.py macosArm64 --storage all --workers 4 --warmup 10 --re
 
 目标名需与本机产物一致。测发布版时构建命令追加 `release`，脚本追加 `--variant release`。每个工作线程复用一条连接，预热后共同开始计时。每组共执行指定数量的正式请求，逐个验证状态和资料，按行输出 JSON。吞吐量包含客户端校验时间。延迟从发起请求算到读完响应，以毫秒计。P50、P95、P99 和 P99.9（`p99_9_ms`）取排序后向上取整的秩，`at_least_1ms` 统计舍入前耗时至少 1 ms 的正式请求数。Redis 命中和未命中数包含预热。单独测某条路径可选 `--storage memory|postgres|redis`。
 
-示例后端的 Linux ARM64 release 使用 4 KiB 的 Kotlin/Native 固定块分配页，以减少常驻内存。其他目标和 debug 构建沿用编译器默认值。分配页与操作系统页大小、运行时 GC 触发点相互独立。小页可能增加回收成本，部署前请按真实负载对照[第十三轮实测](../engineering/performance-baseline.md#第十三轮监控开销与发布构建)。
+示例后端的 Linux ARM64 release 使用 4 KiB 的 Kotlin/Native 固定块分配页，以减少常驻内存。其他目标和 debug 构建沿用编译器默认值。分配页与操作系统页大小、运行时 GC 触发点相互独立。小页可能增加回收成本，部署前请按真实负载对照[第十三轮实测](../engineering/archive/performance-history.md#第十三轮监控开销与发布构建)。
 
 可用 `-PkoBackendPageKiB=4`、`8` 或 `16` 显式指定大小。`-PkoBackendSmallPages=true` 仍选择 16 KiB，和其他页大小同时使用会报错。未指定 `koBackendPageKiB` 时，传 `-PkoBackendSmallPages=false` 可恢复编译器默认值（当前为 128 KiB）。各配置共享同一产物路径，切换前应先保存对照文件。
 
@@ -800,7 +819,7 @@ python3 tools/benchmark.py macosArm64 --storage all --workers 4 --warmup 10 --re
 ./build.sh one backend linuxArm64 release
 ```
 
-同机对照可选 `--storage postgres` 或 `--storage memory`。每轮重新启动各服务并轮换顺序。默认各线程共享一个 Python 解释器，传入 `--processes` 可为每个并发客户端单独启动一个进程，进程启动和预热不计入吞吐。参见[同机基准记录](../engineering/performance-baseline.md)。可重复传入 `--compare-native` 指向已保存的可信同目标、同变体可执行文件，名称取文件名去掉扩展名。添加 `--fastapi` 才需要额外安装 Python 依赖。以下命令假设已有当前版本的 release 产物和一份旧版副本。
+同机对照可选 `--storage postgres` 或 `--storage memory`。每轮重新启动各服务并轮换顺序。默认各线程共享一个 Python 解释器，传入 `--processes` 可为每个并发客户端单独启动一个进程，进程启动和预热不计入吞吐。参见[同机基准记录](../engineering/archive/performance-history.md)。可重复传入 `--compare-native` 指向已保存的可信同目标、同变体可执行文件，名称取文件名去掉扩展名。添加 `--fastapi` 才需要额外安装 Python 依赖。以下命令假设已有当前版本的 release 产物和一份旧版副本。
 
 ```sh
 python3 -m venv /tmp/kotandem-bench
@@ -809,9 +828,105 @@ python3 -m venv /tmp/kotandem-bench
   --compare-native /tmp/before.kexe --fastapi --rounds 3 --workers 4 --warmup 100 --requests 2000
 ```
 
-`ready_ms` 从启动服务进程前计至测试端读到就绪事件，包含启动准备和约 1 ms 精度的日志检查。未清空操作系统文件缓存。`rss_after_kib` 为请求结束、进程退出前的单次 RSS，无法采样时为 null。该值不含数据库进程，也不代表峰值。可加 `--idle-seconds 2` 在客户端退出两秒后再采集 `rss_idle_kib`，默认跳过第二次采样。Linux 还会在进程退出前读取 `/proc/<pid>/status` 中的 `VmHWM`，写入 `rss_high_water_kib`，覆盖启动、预热、测量和可选的空闲阶段。其他平台或无法读取时为 `null`。回归检查仍使用 `rss_after_kib`。
+`ready_ms` 从启动服务进程前计至测试端读到就绪事件，包含启动准备和约 1 ms 精度的日志检查。未清空操作系统文件缓存。`rss_after_kib` 为请求结束、进程退出前的单次 RSS，无法采样时为 null。Linux 上的 `threads_after` 为同时读取的后端线程数，其他平台或读取失败时为 `null`。该值不含数据库进程，也不代表峰值。可加 `--idle-seconds 2` 在客户端退出两秒后再采集 `rss_idle_kib`，默认跳过第二次采样。Linux 还会在进程退出前读取 `/proc/<pid>/status` 中的 `VmHWM`，写入 `rss_high_water_kib`，覆盖启动、预热、测量和可选的空闲阶段。其他平台或无法读取时为 `null`。回归检查仍使用 `rss_after_kib`。
 
-主键读取与混合读写共用三个可选参数。`--gc-trigger-percent 51..100` 调节 GC 触发点，`--pool-size 1..256` 指定 PostgreSQL 连接池容量（限 `postgres` 和 `redis`），`--malloc-arenas N` 只在 Linux 设置 glibc 分配区上限，N 为正整数。参数只传给本轮被测的 Native 后端及 `--compare-native` 指定的后端。报告记录本次指定的 `gc_trigger_percent`、`pool_size`、`malloc_arenas`，未指定及其他语言参考服务均记为 `null`。回归检查要求三个参数和空闲时长均一致。实测见[第九轮基准](../engineering/performance-baseline.md#第九轮主键读取峰值与混合负载计时)。
+Linux ARM64 和 x86-64 的 64 位 Python 可用以下命令诊断只读 RPC 的耗时分布。
+
+```bash
+python3 tools/benchmark.py linuxArm64 --variant release --storage postgres --processes \
+  --workers 4 --warmup 100 --requests 14000 --socket-timing
+```
+
+`--socket-timing` 让客户端在读取 HTTP 响应前用 `MSG_PEEK` 取得 Linux `SO_TIMESTAMPNS` 接收时间戳，之后照常读取并校验完整响应。报告中的 `socket_timing` 排除预热请求，分两段统计。
+
+- `to_first_byte` 从开始发送请求计至首个响应字节到达客户端内核，包括客户端构造和发送请求、网络、服务端排队与执行。
+- `after_first_byte` 从每次请求的单调时钟总耗时扣除前一段，包含客户端唤醒、探针开销及读取余下数据。两段的 P99 不能直接相加。
+- `slow_count` 统计总耗时至少 1 ms 的请求。`slow_mean_to_first_byte_ms` 和 `slow_mean_after_first_byte_ms` 是这批请求各段的均值，无慢请求时均为 `null`。
+
+`server_scheduler` 在采样结束后汇总后端存活线程的 `/proc/<pid>/task/<tid>/schedstat`。`threads` 是线程数，`cpu_ns` 为累计占用 CPU 时间，`runqueue_ns` 为可运行但尚未获得 CPU 的累计等待时间，`timeslices` 为调度时间片数。数值包含启动和预热，不含已退出线程。多个线程的等待可以重叠，不能按请求数相除作为单次请求耗时。内核未启用相关统计时等待值可能为零。无法读取完整计数或观察到线程集合变化时该项为 `null`。
+
+接收时间戳使用系统实时时钟，运行中应避免校时跳变。读不到时间戳、时间戳超出观测区间或首段超过总耗时会中止诊断。探针会改变客户端时序，不支持同时对照其他后端。[验收工具](../../tools/check_benchmark.py)拒绝含此字段的报告，正式测量时请移除该选项并单独保存结果。
+
+**Native 回环事件循环对照**
+
+在对应架构的宿主分别构建普通 release 和[独立回环探针](../../samples/backend/src/eventLoopProbe/kotlin/io/kotandem/app/backend/bootstrap/EventLoopProbe.kt)。以下示例适用于 Linux ARM64。macOS ARM64 将目标与任务后缀分别换成 `macosArm64` 和 `MacosArm64`。
+
+```sh
+./build.sh one backend linuxArm64 release
+./gradlew -PkoTarget=linuxArm64 -PkoBackendEventLoopProbe=true :backend:linkEventLoopProbeReleaseExecutableLinuxArm64
+probe=samples/backend/build/bin/linuxArm64/eventLoopProbeReleaseExecutable/backend-event-loop.kexe
+baseline=samples/backend/build/bin/linuxArm64/releaseExecutable/backend.kexe
+python3 tools/test_event_loop.py linuxArm64 "$probe" "$baseline" --streams
+python3 tools/benchmark.py linuxArm64 --variant release --storage postgres --event-loop-probe "$probe" \
+  --processes --workers 4 --warmup 100 --requests 14000 --rounds 4
+```
+
+默认对照普通 CIO 和探针。比较两版探针时，先把旧版可执行文件保存在构建目录之外，再在上述 `benchmark.py` 命令中追加 `--event-loop-baseline "$previous_probe"`，其中 `previous_probe` 是旧版路径。两端均须通过探针启动标记检查，输出分别标记为 `event-loop-baseline` 和 `event-loop`，每轮交换启动顺序。两个路径指向同一文件时拒绝运行。
+
+探针使用 Linux epoll 或 macOS kqueue 驱动非阻塞套接字和 Ktor CIO 的 HTTP 解析管线。每条连接登记一次读写事件，每批最多处理 32 个就绪事件。本地和跨线程任务在各自队列中按入队顺序恢复，均有积压时交替处理，每批最多 64 个任务。网络线程准备休眠时复查跨线程队列，工作线程仅在需要时通过管道唤醒。网络线程共享 4 KiB 读取暂存区，挂起前先复制到各连接的输入通道，发送缓冲区按连接独立。请求通过[引擎适配器](../../kotandem-server/src/socketMain/kotlin/io/kotandem/server/transport/NativeCall.kt)交给与 CIO 相同的 Ktor 应用。第三个参数给出普通后端时，[回归脚本](../../tools/test_event_loop.py)会创建临时 PostgreSQL 库，跨两个进程检查真实凭证、越权拒绝、追踪标识、幂等重放和注销。使用 013 视图时需要 PostgreSQL 15 或更新版本。
+
+混合读写可按下面的命令独立运行。注册和登录在另一个探针进程完成，正式计时包含每次业务请求的认证和授权。探针的并发账号请求和普通 PostgreSQL 池操作共用专用工作线程，数量为连接池容量与 4 的较小值。内存模式不创建这组线程。数据库的 `workerDispatcher` 必须能处理同步建连和短轮询，调用方在数据库关闭后释放它。未传入时仍使用 `Dispatchers.IO`。
+
+```sh
+python3 tools/test_soak.py linuxArm64 --variant release --storage postgres --event-loop-probe "$probe" \
+  --processes --accounts 4 --workers 8 --hot-percent 80 --pool-size 4 --hours 0.006 \
+  --refresh-seconds 3 --reuse-profile-transaction
+```
+
+仅在 test 环境绑定 `127.0.0.1` 随机端口，最多 32 条连接，空闲超时 10 秒。支持 `/rpc/` 有限长度响应、健康检查、`/ready` 和 HTTP/1.1 的 `/events/` 分块 SSE、`/sync/` WebSocket。仅对 HTTP/1.1 RPC POST 接受 `Expect: 100-continue`，其他预期返回 417。SSE 在对端关闭写端时取消，普通请求仍可在半关闭后读取响应。`--streams` 需要 Python 的 `websockets` 包（已验证 13.1），覆盖连续重连、订阅鉴权、游标续传、确认和停机。省略该参数可单独运行普通 HTTP 测试。不支持任意协议升级、Redis、OTLP 和池重载。普通入口仍使用 CIO。升级 Ktor 时须在两个平台重新验证内部解析接口，禁止将探针作为部署入口。混合测试限 60 秒，不与其他诊断叠加。只读对照两侧和混合探针均标记 `event_loop_comparison`，[门槛检查](../../tools/check_benchmark.py)会拒绝这些记录。数据见[第二十三轮引擎对照](../engineering/archive/performance-history.md#第二十三轮完整账号链路与原生事件循环)和[第二十四轮探针对照](../engineering/archive/performance-history.md#第二十四轮响应编码与数据库轮询)。
+
+**Linux Native GC 暂停诊断**
+
+单独构建[诊断入口](../../samples/backend/src/gcProbe/kotlin/io/kotandem/app/backend/bootstrap/GcProbe.kt)，在对应架构的 Linux 主机上运行。下面以 ARM64 为例，x64 使用 `linuxX64` 和 `linkGcProbeReleaseExecutableLinuxX64`。默认构建不包含该入口。
+
+```sh
+./gradlew -PkoTarget=linuxArm64 -PkoBackendGcProbe=true :backend:linkGcProbeReleaseExecutableLinuxArm64
+probe=samples/backend/build/bin/linuxArm64/gcProbeReleaseExecutable/backend-gc-probe.kexe
+python3 tools/benchmark.py linuxArm64 --variant release --storage postgres --processes \
+  --workers 4 --warmup 100 --requests 14000 --gc-probe "$probe"
+python3 tools/test_soak.py linuxArm64 --variant release --storage postgres --processes \
+  --accounts 4 --workers 8 --pool-size 4 --hot-percent 80 --hours 0.0013 --gc-probe "$probe"
+```
+
+`--gc-probe` 仅传入自己构建的可信可执行文件。采样协程每次读取最新的 `GC.lastGCInfo` 后等待 1 ms，只向标准错误写入采样标记、序号、两次全线程暂停的起止时间、回收前后 Kotlin 堆字节数和回收对象数。调度延迟可能跳过回收周期。`gc_timing.observed_epochs` 是实际采样的周期数，`missed_epochs` 是首末序号之间漏掉的数量。观察包含预热和退出前的时间，未读到周期时诊断失败。
+
+客户端在同一 Linux 内核下用单调时钟记录正式请求区间。`read` 和 `write` 分别报告总数 `requests`、与暂停有交集的请求数 `overlapping`、耗时至少 1 ms 的请求数 `slow` 以及其中与暂停有交集的数量 `slow_overlapping`。同一请求跨多个暂停只计一次。`slow_overlap_ms` 累加每个慢请求与暂停的交集，可与这批请求总耗时 `slow_total_ms` 比较。同一暂停会影响多个并发请求，交集不表示因果，也不含等待线程进入安全点的时间。
+
+在上面的命令中追加 `--gc-heap-mib 5 8 16` 可以单独指定最小、初始目标和最大目标堆，按非递减顺序传入 1 至 256 的整数，单位 MiB。仅诊断入口接受这些值，保留自动调堆。最大目标堆无法限制进程 RSS。`--gc-trigger-percent` 可独立指定回收触发点。两类实验都需要用普通 release 对照吞吐、P99 和峰值内存。
+
+| `gc_timing` 字段 | 含义 |
+|---|---|
+| `requests_including_warmup`、`epochs_per_10k` | 用业务请求数加只读预热次数作分母，折算每万次请求观测到的回收周期。进程启动、采样器和停机也会产生分配 |
+| `swept_objects_per_request` | 回收对象数除以上述分母，未包含仍存活的对象。发现周期间缺号时为空 |
+| `inter_gc_bytes_per_request` | 下一轮回收前与上一轮回收后的堆差值累计，再除以上述分母。只反映周期之间的堆增长，分页复用和并发回收会影响结果，不能换算为实际分配字节数。缺号、差值为负或不足两轮时为空 |
+| `gc_thread_cpu_ms` | 负载结束时从 Linux `/proc` 读取仍在运行的主 GC、定时和终结线程累计 CPU 时间。无法识别时为空。业务线程协助回收和排队等待未计入 |
+| `read.p99_excluding_pause_ms`、`write.p99_excluding_pause_ms` | 从每次请求中扣除与已观测暂停的交集后重新计算 P99。其他等待也可能与暂停重叠，不能据此预测关闭 GC 的结果 |
+
+切换回收器只用于独立对照。下例用与本项目一致的 Kotlin/Native 2.4.10 构建 PMCS，保存产物后恢复默认 CMS，用相同触发点交替运行两者。切回默认构建时移除额外的 Gradle 属性。Linux ARM64 的 [GC 与分配对照](../engineering/archive/performance-history.md#第二十九轮对象分配与-native-回收器)记录了触发点、并发、回收器和内存之间的取舍。
+
+```sh
+./gradlew -PkoTarget=linuxArm64 -Pkotlin.native.binary.gc=pmcs :backend:linkReleaseExecutableLinuxArm64
+comparison=$(mktemp -d)
+cp samples/backend/build/bin/linuxArm64/releaseExecutable/backend.kexe "$comparison/pmcs"
+./build.sh one backend linuxArm64 release
+python3 tools/benchmark.py linuxArm64 --variant release --storage postgres --processes \
+  --workers 8 --warmup 100 --requests 14000 --rounds 4 --gc-trigger-percent 90 --compare-native "$comparison/pmcs"
+```
+
+**PostgreSQL 热点更新锁采样**
+
+```sh
+python3 tools/test_soak.py linuxArm64 --variant release --storage postgres --processes \
+  --accounts 4 --workers 8 --pool-size 4 --hot-percent 80 --hours 0.0013 --profile-locks
+```
+
+`--profile-locks` 用隔离数据库的独立 psql 连接每隔约 5 ms 查询 `pg_stat_activity`。观察覆盖客户端工作进程启动至退出。`profile_locks` 只记录采样次数 `snapshots`、符合当前示例改名 SQL 前缀的活跃会话累计数 `active_updates` 以及其中等待事务 ID 的 `transactionid` 和等待行锁的 `tuple`。同一等待可能反复出现，短暂等待也可能未被采到。更改示例的更新语句后需复核前缀匹配。
+
+可在上面的命令中加 `--profile-commit-window`，也可单独使用。只在本次临时 PostgreSQL 集群开启提交时间戳，注册账号后安装早于历史触发器的行级 BEFORE UPDATE 触发器。只记录起始时间，按该行的 xmin 读取提交时间。报告 `profile_commit_window` 给出样本数和微秒级 P50、P95、P99。记录数与成功写入数不符、缺失提交时间戳或负间隔都会中止。该区间不含取得行锁前的等待，也未覆盖提交时间戳至真正释放锁之间的时间。触发器有额外开销，需在稳定的系统时钟下对照。
+
+上述选项均用于独立短测。混合负载最长 60 秒，限制客户端保存的时序数据和采样日志。请分开运行 GC、套接字及数据库锁诊断，正式验收时关闭这些选项。[门槛检查](../../tools/check_benchmark.py)拒绝带诊断字段的记录。
+
+主键读取与混合读写共用三个可选参数。`--gc-trigger-percent 51..100` 调节 GC 触发点，`--pool-size 1..256` 指定 PostgreSQL 连接池容量（限 `postgres` 和 `redis`），`--malloc-arenas N` 只在 Linux 设置 glibc 分配区上限，N 为正整数。参数只传给本轮被测的 Native 后端及 `--compare-native` 指定的后端。报告记录本次指定的 `gc_trigger_percent`、`pool_size`、`malloc_arenas`，未指定及其他语言参考服务均记为 `null`。回归检查要求三个参数和空闲时长均一致。实测见[第九轮基准](../engineering/archive/performance-history.md#第九轮主键读取峰值与混合负载计时)。
 
 [主键读取](../../tools/benchmark.py)和[混合负载](../../tools/test_soak.py)均在报告的 `database` 中给出从服务就绪到最后一条 RPC 日志的累计计数差。只读取 Native 后端日志中的数值字段。监控关闭、缺失计数、计数倒退或 RPC 总数与客户端不符时返回 `null`。参考服务不提供此项。
 
@@ -823,19 +938,116 @@ python3 -m venv /tmp/kotandem-bench
 
 [FastAPI 参考服务](../../tools/benchmark_fastapi.py)只实现固定用户读取、演示令牌校验和相同的三列查询，未实现完整的监控、订阅或错误处理。
 
-可分别用 `--pgx` 和 `--ktor` 加入 Go 与 JVM 对照组。两组服务的构建仅在压测时需要，依赖与正式后端隔离。Go 使用独立的 [go.mod](../../tools/reference/go/go.mod)，Ktor 使用[独立 Gradle 工程](../../tools/reference/ktor/build.gradle.kts)并共享仓库的版本目录。通过标准输入传入临时配置，服务只监听回环地址。四进程对照命令如下。
+可分别用 `--pgx`、`--java` 和 `--ktor` 加入 Go、Java HttpServer 和 Kotlin/JVM Ktor 对照组。三组服务的构建仅在压测时需要，依赖与正式后端隔离。Go 使用独立的 [go.mod](../../tools/reference/go/go.mod)，Java 和 Ktor 共用[独立 Gradle 工程](../../tools/reference/ktor/build.gradle.kts)并共享仓库的版本目录。通过标准输入传入临时配置，服务只监听回环地址。四进程对照命令如下。
 
 ```sh
 (cd tools/reference/go && go build -o build/pgx .)
 ./gradlew -p tools/reference/ktor installDist
 ./gradlew -PkoTarget=macosArm64 :backend:linkReleaseExecutableMacosArm64
 /tmp/kotandem-bench/bin/python3 tools/benchmark.py macosArm64 --variant release --storage postgres \
-  --pgx --ktor --fastapi --processes --workers 4 --warmup 1000 --requests 8000 --rounds 5 \
+  --pgx --java --ktor --fastapi --processes --workers 4 --warmup 1000 --requests 8000 --rounds 5 \
   --compare-native /tmp/baseline.kexe > performance.jsonl
 python3 tools/check_benchmark.py performance.jsonl
 ```
 
-在 Linux 上可以单独运行 `python3 tools/check_benchmark.py performance.jsonl --targets-for native`。它按 `backend` 选择 release 记录，逐条检查 P99 < 1 ms 且进程 VmHWM < 30,000,000 字节。混合读写还检查读、写各自的 P99 及请求、就绪和其他错误。使用 `test_soak.py --executable` 时将 `native` 换成对应的文件名去掉扩展名后的名称，并保持进程采样开启。缺少峰值时检查失败。该模式按报告中保留三位小数的延迟判定，1.000 ms 按未达标处理。参见[第十四轮实测](../engineering/performance-baseline.md#第十四轮请求调度与同用户并发写入)。
+在 Linux 上可以单独运行 `python3 tools/check_benchmark.py performance.jsonl --targets-for native`。它按 `backend` 选择 release 记录，逐条检查 P99 < 1 ms 且进程 VmHWM < 30,000,000 字节。混合读写还检查读、写各自的 P99 及请求、就绪和其他错误。使用 `test_soak.py --executable` 时将 `native` 换成对应的文件名去掉扩展名后的名称，并保持进程采样开启。缺少峰值时检查失败。该模式按报告中保留三位小数的延迟判定，1.000 ms 按未达标处理。参见[第十四轮实测](../engineering/archive/performance-history.md#第十四轮请求调度与同用户并发写入)。
+
+### 新工程的原生服务端运行库
+
+本地 SDK 模式生成的项目在构建服务端时读取以下 Gradle 属性。只有选定的 Native 服务端编译会引入对应的静态库。JVM 开发入口、共享契约、客户端、Room 与移动应用无需 Rust。已发布的旧版 Maven 插件不提供此入口。现有项目不会自动改写启动文件。
+
+| `koRuntime` | 服务端实现 | 精简后体积预算 |
+|---|---|---:|
+| `minimal`（默认） | Kotlin/Native + CIO，无需运行库包 | 6 MB |
+| `standard` | Rust 套接字与直接 RPC，按体积优化，通用 HTTP 由 Ktor 处理 | 8 MB，gzip 后 3 MB |
+| `performance` | 同一传输按速度优化，PostgreSQL 工程默认包含读就绪监听 | 12 MB |
+
+上述预算用于生成的问候服务。MB 按百万字节换算。两个 Rust 档位使用两个网络线程，最多接纳 2,048 个连接。PostgreSQL 版只在已有驱动可借用当前事件循环时接管读就绪等待，事务与连接池仍使用 Kotlin 驱动。设置 `koRuntimePostgres=false` 可使用 performance 的 HTTP 包。其他数据库、Redis、文件和订阅继续使用已有实现。Linux ARM64 的 Release 服务端沿用样例的 4 KiB 固定块分配页。
+
+**构建和消费**
+
+在 SDK 根目录由维护者生成目标包。首次构建需要已安装对应 Rust 目标和 Cargo 依赖。使用锁文件和 ThinLTO，HTTP 包关闭 PostgreSQL 特性。使用 `KOTANDEM_VERSION` 时应与生成工程的 SDK 版本相同。
+
+```sh
+python3 tools/native_runtime.py linuxArm64 standard
+python3 tools/native_runtime.py linuxArm64 performance --postgres
+```
+
+产物位于 `build/runtime/`。每个 ZIP 只包含一个目标架构的静态库、C 头与互操作定义、匹配的 Kotlin 适配源文件和版本清单。应用开发者只需取得对应包和可信的 SHA-256，无需运行 Cargo。以下命令在新生成的工程根目录执行，`RUNTIME_SHA256` 由可信的构建记录提供。
+
+```sh
+./gradlew -PkoTarget=linuxArm64 -PkoRuntime=standard \
+  -PkoRuntimeBundle=/opt/kotandem/runtime/ \
+  -PkoRuntimeSha256="$RUNTIME_SHA256" \
+  :server:linkReleaseExecutableLinuxArm64
+```
+
+`koRuntimeBundle` 可以指向本地 ZIP 或 HTTPS 直链，目录以斜杠结尾时自动追加 `kotandem-runtime-<SDK版本>-<目标>-<档位>-<http或postgres>.zip`。相对路径从生成工程根目录解析。可以按目标在 `gradle.properties` 中分别固定 `koRuntimeSha256.linuxArm64.standard.http` 等摘要。精确键优先。下载只接受直接返回 200 的 HTTPS 地址，不跟随重定向，不在 URL 中携带凭据或查询参数。首次离线构建应指定本地文件。校验失败会停止构建。只使用可信来源，包内的 Kotlin 代码参与应用编译。项目没有内置公共下载地址。
+
+去掉运行库属性即可切回默认版。旧构建输出会留在工程的 `build/` 目录，可通过 `:server:clean` 清理。部署只需对应的服务端可执行文件和业务所需的配置、资源、平台依赖。保留未精简文件和调试符号用于排障。
+
+**检查发布体积**
+
+在 SDK 根目录运行下列命令。Linux 需要将 `llvm-strip` 或目标架构匹配的 GNU strip 放入 PATH。macOS 使用本机 strip 和临时签名，正式发布仍应执行发布签名流程。
+
+```sh
+python3 tools/check_native_size.py standard /path/to/server.kexe --output /path/to/server-small.kexe
+python3 tools/test_native_runtime.py linuxArm64 build/runtime/kotandem-runtime-0.1.0-SNAPSHOT-linuxArm64-standard-http.zip
+```
+
+第一个命令在临时副本上移除符号，计算 gzip 级别 6 下的大小。超出预算返回非零状态。仅在通过且指定新输出路径时保存副本。第二个命令在匹配的宿主上从空目录生成工程，验证无 Cargo 构建、错误摘要和错误档位、符号隔离、切回默认档位及精简后的真实 RPC。体积检查与 [P99 和峰值内存验收](../engineering/archive/performance-history.md)分别执行。
+
+**正式服务的可选 Rust 传输**
+
+[服务入口](../../samples/backend/src/rustEngine/kotlin/io/kotandem/app/backend/bootstrap/RustServer.kt)通过 [Rust 套接字驱动](../../kotandem-server/src/rustMain/engine/src/lib.rs)监听配置地址。默认两个工作线程共享一个监听端口，各自持有就绪队列。通过 `kotandem.runtime.rustWorkers` 或 `KOTANDEM_RUST_WORKERS` 指定 1 至 4 个线程，启动时生效。2,048 个连接名额平均分配，余数依次分给前几个线程。默认每线程 1,024 个，设置为 4 可恢复原先每线程 512 个的布局。Kotlin/Native 执行生成路由、编解码、身份与权限检查、幂等事务、限流、监控、订阅和文件访问策略。PostgreSQL 和 Redis 仍使用已有的 Native 驱动。连接令牌只在所属线程上使用，唤醒可以跨线程。达到连接上限时关闭额外连接，容量上限不能当作已验收的服务并发量。
+
+[Rust 解析器](../../kotandem-server/src/rustMain/engine/src/rpc.rs)仅尝试处理头部能一次读全、总长不超过 4096 字节的单条 HTTP/1.1 JSON RPC POST。它要求 Host、Authorization、Content-Length 和 application/json，允许额外携带 Idempotency-Key 或 Accept-Encoding 为 identity。首次读取和帧解析共用一次 Kotlin/Native 到 Rust 的调用。检查通过后，Kotlin 直接读取授权头和可选的幂等键，不再创建通用请求头集合。两条路径共用凭证、幂等键校验和 RPC 分派逻辑。重复头交给 Ktor 处理。分段正文在准入后由原事件线程按声明长度补读，传给业务前校验 UTF-8。提前拒绝时排空剩余正文，避免污染下一条请求。Rust 写入响应头，发送遇到背压时只复制剩余字节。头部不完整、带租户或追踪头、批量、流水线、压缩协商、未知路由、订阅和文件请求都将原始字节交给 Ktor，该连接后续也由 Ktor 处理。
+
+仅当连接池可立即取出未过期、空闲且通过会话检查的异步连接时，独立主键查询才能借用当前 Rust 事件队列等待 PostgreSQL 可读。取消时先撤销登记，再由 IO 线程取消查询并排空结果。建连、事务和需要清理的会话继续走池工作线程。账号模式下，固定多连接池的数据库工作并行度上限为池容量加二。未配置 Redis 时，Rust 入口可在事件线程上等待独立的会话与资料主键查询，仍然逐次查验账号及会话。配置 Redis 或动态池时保留原请求调度方式。默认 GC 参数不变。
+
+事件线程通常连续执行至多 64 个排队任务。有 PostgreSQL 连接等待可读时，执行 8 个任务后就会重新检查就绪事件。连接池工作线程在归还或淘汰连接后立即释放名额，无需等 HTTP 线程恢复。Rust 入口在账号模式下使用固定的 PostgreSQL 多连接池时，同一用户的改名请求在数据库工作线程上等待和归还写入许可。四连接池仍允许同一用户最多两笔改名同时执行，排队期间不占用数据库连接。
+
+默认构建和发布包仍使用 CIO。可选可执行文件沿用同一份配置和迁移命令。使用支持锁文件的 Rust stable、Cargo、目标标准库和项目的 Kotlin/Native 工具链。在 ARM64 Mac 上执行以下命令。集成测试依赖临时 PostgreSQL、Redis、Python websockets 和原生调试测试产物，先执行项目的 smoke、postgres、sync 和 redis 检查。
+
+```sh
+./gradlew -PkoTarget=macosArm64 :backend:linkReleaseExecutableMacosArm64
+./gradlew -PkoTarget=macosArm64 -PkoBackendRustEngine=true :backend:linkRustEngineReleaseExecutableMacosArm64
+engine=samples/backend/build/bin/macosArm64/rustEngineReleaseExecutable/backend-rust.kexe
+python3 tools/test_rust_engine.py macosArm64 "$engine" --full
+python3 tools/benchmark.py macosArm64 --storage postgres --variant release --processes \
+  --workers 8 --warmup 500 --requests 16000 --rounds 3 --compare-native "$engine"
+python3 tools/test_subscription_soak.py macosArm64 --executable "$engine" --seconds 90 --batch 5 --pause 0.2 --ack-delay 0.05
+```
+
+`tools/benchmark.py` 的 `--compare-native` 和 `tools/test_soak.py` 的 `--executable` 可以搭配 `--rust-workers 1` 至 `--rust-workers 4` 显式指定 Rust 入口线程数。输出中的 `rust_workers` 是传入的覆盖值，未指定时为 null。客户端并发由 `--workers` 独立控制。
+
+Linux ARM64 和 x64 分别使用 `linuxArm64`、`linuxX64`，任务后缀为 `LinuxArm64`、`LinuxX64`。Rust 目标分别为 `aarch64-unknown-linux-gnu` 和 `x86_64-unknown-linux-gnu`。在目标机配置应用后先执行 `"$engine" --check-config`，再使用独立端口小流量验证。仅将可信本地可执行文件传给测试工具。切回 CIO 时先停止 Rust 进程，再使用原配置启动常规 `backend.kexe`。监听端口、传输引擎和文件根目录变更需要重启。对外提供 HTTPS 时由受信任的入口终止 TLS。
+
+两个入口均可通过 `kotandem.files.directory` 或 `KOTANDEM_FILE_DIRECTORY` 显式启用文件路由，默认关闭。配置值必须是专用绝对目录，不能是根目录或包含 `.`、`..` 路径段。预检只显示 `files` 布尔值。样例使用全局文件 ID，仅允许无租户上下文的管理员，普通账号和带租户的请求不能访问。文件和续传会话分别使用 `data/`、`sessions/` 子目录。目录只供单实例使用，缺少跨进程锁和静态加密，请限制文件系统权限。需要多租户时，先实现按租户分区的存储和授权，再放开此限制。
+
+**Rust 与 Kotlin/Native 单接口对照**
+
+仅在显式设置 `-PkoBackendRustProbe=true` 时，后端构建才通过 Cargo 和 cinterop 链接[回环引擎](../../samples/backend/src/rustProbe/engine/src/lib.rs)。需要支持 Cargo.lock 的 Rust stable 及对应目标的标准库。下面命令在 ARM64 Mac 上运行。Linux ARM64 使用 `linuxArm64`、`LinuxArm64` 和 Rust 目标 `aarch64-unknown-linux-gnu`。先按上面的步骤构建同机的普通 release 和各组参考服务。
+
+```sh
+./gradlew -PkoTarget=macosArm64 -PkoBackendRustProbe=true :backend:linkRustProbeReleaseExecutableMacosArm64
+probe=samples/backend/build/bin/macosArm64/rustProbeReleaseExecutable/backend-rust-read.kexe
+python3 tools/test_rust_probe.py "$probe"
+for storage in memory postgres; do
+  /tmp/kotandem-bench/bin/python3 tools/benchmark.py macosArm64 --variant release \
+    --storage "$storage" --workers 8 --processes --warmup 500 --requests 16000 --rounds 3 \
+    --rust-probe "$probe" --rust-stages --pgx --java --ktor --fastapi > "read-$storage.jsonl"
+done
+```
+
+`--rust-probe` 只接受可信本地可执行文件。临时令牌、隔离库连接和模式由父进程通过标准输入提供。只测回环 HTTP/1.1 的固定身份 `POST /rpc/v1.user.get`，客户端上限 32。四个工作线程按连接轮转，每个线程持有至多一条普通查询连接。只读探针没有接管生产入口、账号、幂等写入、拦截器或订阅。不要对外部署。
+
+- `rust-router` 使用生成绑定、RpcRouter 和 Kotlin 序列化，PostgreSQL 在 IO 调度器上运行。
+- `rust-codec` 使用 Serde 派生的单接口编解码、生成的请求校验器和同一个 UserService。此组只在数据库场景单列。
+- `rust-io` 在编解码组基础上，将 libpq 读就绪等待交给当前 Tokio 循环。连接建立仍同步，写就绪和其他调用保留原有处理。
+- `rust-rpc` 保留生成路由、Kotlin 序列化和正式仓储，只将读就绪等待交给当前 Tokio 循环。
+
+默认只追加 `rust-rpc`，使用 `--rust-stages` 追加其余阶段。内存场景没有数据库调度差异，只比较 `rust-rpc` 和 `rust-io` 的编解码路径。每条探针记录均标为 `variant=probe` 和 `rust_probe=true`。包含诊断数据的报告不能直接用于正式验收。各平台实测见[第三十轮](../engineering/archive/performance-history.md#第三十轮-rust-回环查询与语言对照)。
 
 [回归检查](../../tools/check_benchmark.py)要求同一目标、负载、预热和客户端模式下至少四轮完整的 release 样本。默认比较 `baseline` 与 `native`，可用 `--baseline` 指定旧版文件名去掉扩展名后的名称。没有旧版时去掉 `--compare-native`，只执行压测。Linux x64 每周和手动 CI 会对比当前代码与 Git 第一父提交，保存原始 JSONL。初始阈值用于发现明显相对退化，绝对验收目标另行统计。
 
@@ -1119,7 +1331,8 @@ Idempotency-Key: update-2026-12-22-001
 
 - 首次调用成功后，相同键和相同请求体返回同一响应体及状态码，并附带 `Idempotent-Replayed: true`。相同键但请求体不同返回 `409` 和 `{"code":"conflict"}`。请求体按原始 JSON 文本比较，键不跨过程和身份共享。
 - PostgreSQL 模式下，幂等记录与业务写入在同一个事务中提交或回滚，并用事务级咨询锁串行化并发的同键调用。业务失败或取消不会留下记录，可以用同一键重试。该保证要求业务写入加入同一事务；外部网络副作用不在保证范围内。
-- PostgreSQL 示例在开启事务时指定 `READ COMMITTED`。[过期清理和加锁](../../samples/backend/src/commonMain/sql/idempotency/purgeAndLockIdempotency.sql)共用一次往返。取得锁后单独查询幂等记录，让等待同一键的事务读到最新提交的响应。应用该路径需要 [009_idempotency_tenant.sql](../../samples/backend/sql/009_idempotency_tenant.sql) 的租户列和联合主键。
+- PostgreSQL 示例在开启事务时指定 `READ COMMITTED`，要求 [009](../../samples/backend/sql/009_idempotency_tenant.sql) 的租户列和联合主键。旧库先[清理和加锁](../../samples/backend/src/commonMain/sql/idempotency/purgeAndLockIdempotency.sql)，再查询幂等记录。可用时通过 [014](../../samples/backend/sql/014_idempotency_lookup.sql) 一次往返完成这两步。函数在加锁后用独立语句取得新快照，可读到等待期间提交的响应。两条路径使用相同的锁键。
+- 在借用写事务连接前，普通和带版本的改名共享同一用户的并发额度。固定池容量为 2 时允许 1 笔，3 或 4 时允许 2 笔，5 及以上允许 3 笔。固定单连接由池串行执行，可重载池上限仍为 3。额度只在本进程内生效，跨进程依赖数据库锁。
 - 失败和取消不入库，成功响应才保存。幂等调用会顺手清理最多 32 条过期记录。记录包含请求与响应文本，部署时按普通业务数据处理访问和备份权限，不进入运行日志。
 - 只有共享接口标注 `@Idempotent` 的过程接受并必须提供该请求头。当前样例的 `v1.user.update` 已标注，其他过程携带该头会得到 `invalid_request`。演示内存模式由单进程互斥锁实现；只有 PostgreSQL 实现支持多实例。手工管理 PostgreSQL 旧库时，需按顺序应用 [006_idempotency.sql](../../samples/backend/sql/006_idempotency.sql) 和后续迁移，至少包含 009。
 - 使用 `ClientSession` 时，带幂等键的 `@Idempotent` 调用在明确收到 401／`unauthenticated` 后会最多刷新一次会话，并用同一自动键或显式键及同一请求体重放；服务端仍按刷新后的身份复核方法权限。`@ReadOnly` 与显式 `session(retryableReads = …)` 的刷新规则不变。
@@ -1232,7 +1445,7 @@ val client = KoTandemClient.create(endpoint) {
 | [kotandem-config](../../kotandem-config) | 配置文件、环境覆盖、数据库与缓存配置校验，以及配置快照重载与可选轮询 |
 | [kotandem-monitoring](../../kotandem-monitoring/README.md) | 服务端可选插件，负责结构化日志、有界队列、运行计数、OTLP JSON 与 Prometheus 导出 |
 | [kotandem-monitoring-otlp](../../kotandem-monitoring-otlp) | 可选的 Ktor OTLP/HTTP JSON 传输、增量批导出器（有界队列、重试、关闭排空）与快照导出助手 |
-| [kotandem-audit](../../kotandem-audit) | 审计事件端口；按白名单 JSON Lines 追加到本地文件（见 [audit-storage.md](../engineering/audit-storage.md)） |
+| [kotandem-audit](../../kotandem-audit) | 审计事件端口；按白名单 JSON Lines 追加到本地文件（见 [框架通用能力 · 文件审计存储](../engineering/framework-capabilities.md#文件审计存储)） |
 | [kotandem-contract](../../kotandem-contract/README.md) | 类型化调用定义、JSON 兼容策略、公开错误、HTTP 路由、响应编解码、映射与声明式注解 |
 | [kotandem-rpc](../../kotandem-rpc) | 通用客户端接口、路由绑定、请求分派、拦截器 `RpcResponse`、`traceparent` 与协议辅助类型 |
 | [kotandem-sync](../../kotandem-sync) | 共享订阅协议、游标恢复、增量去重和重试 |
@@ -1254,7 +1467,7 @@ val client = KoTandemClient.create(endpoint) {
 | [kotandem-bom](../../kotandem-bom) | Java Platform 约束 BOM，统一根构建实际包含的框架模块版本（见 [release/README.md](../release/README.md)） |
 | [kotandem-codegen](../../kotandem-codegen/README.md) | 生成 RPC/HTTP、实体映射、仓储实现、迁移清单、类型化 SQL、声明式／调度注册器及静态模块装配代码 |
 | [kotandem-gradle-plugin](../../kotandem-gradle-plugin/README.md) | 注册生成任务，连接 KMP 源集与生成文件 |
-| [kotandem-cli](../../kotandem-cli/README.md) | 项目初始化（`minimal` / `backend` / `kmp-mobile`、SQLite/PG/MySQL、Maven/BOM）、业务/仓储/迁移生成、OpenAPI、TS/Swift SDK 与离线诊断 |
+| [kotandem-cli](../../kotandem-cli/README.md) | 项目初始化（`minimal` / `backend` / `kmp-mobile` / `fullstack`、SQLite/PG/MySQL、Maven/BOM）、业务/仓储/迁移生成、OpenAPI、TS/Swift SDK 与离线诊断 |
 | [samples](../../samples/README.md) | `user-contract`、`user-service`、`backend`、`user-client` 与可选 `android-client` 五个接入模块 |
 
 应用依赖框架，框架不反向依赖用户业务。旧的 [examples/engineering](../../examples/engineering/README.md) 仍作为独立工程演示构建期生成与插件机制。
@@ -1336,11 +1549,19 @@ python3 tools/test_soak.py macosArm64 --storage postgres --accounts 4 --hot-perc
   - 默认使用演示令牌和固定用户。传入 `--accounts N` 可在临时 PostgreSQL 库注册并登录 1 至 30 个普通账号，支持 `postgres` 和 `redis`。每个账号需要两次认证操作，受每分钟 60 次的总额度限制。初始注册、登录使用独立后端，计时与 RSS 采样从正式后端开始。运行中每个账号默认在 720 秒后首次请求前调用 `v1.auth.refresh`，会话有效期遵循服务端设置。示例库刷新凭证最长有效期为 168 小时，轮换不会延长这个期限。
   - `--refresh-seconds N` 只适用于账号模式，可指定 1 至 720 秒。到期后，该账号等待在途读写对完成，再由一个线程刷新。其他账号照常执行。刷新失败或响应身份不匹配时测试失败，不重放可能已消费的令牌。刷新耗时计入总耗时，读写分位数只统计资料 RPC。结果中的 `refreshes_per_account` 与每个账号的已消费令牌数逐一核对，并校验每个账号只有一个会话。
   - `--malloc-arenas N` 在 Linux 目标上仅给被测后端设置 `MALLOC_ARENA_MAX`。需要使用 glibc 分配器，实际行为依赖运行环境。它不调整 Kotlin/Native 固定块页大小。JSON 的 `malloc_arenas` 记录请求的正整数，未指定时为 `null`。
-  - `--accounts 1` 用于测量有会话校验的单用户争用。多账号按各线程的序号轮换，账号数等于线程数时一线程对应一账号。`--hot-percent 80` 将每对读写选中首个账号的概率设为 80%，其余账号等概率分配剩余流量，需至少两个账号。此比例是合成负载，实际分配见 `pairs_per_account`。`account_latency_ms` 按 `hot` 与 `others` 分别汇总读写延迟。账号模式结束后检查每个账号至少完成一对读写、版本与成功写入次数一致、历史窗口连续且至多 128 条。任一不满足都会失败。
+  - `--accounts 1` 用于测量有会话校验的单用户争用。多账号按客户端序号轮换，账号数等于客户端数时每个客户端对应一个账号。`--hot-percent 80` 将每对读写选中首个账号的概率设为 80%，其余账号等概率分配剩余流量，需至少两个账号。此比例是合成负载，实际分配见 `pairs_per_account`。`account_latency_ms` 按 `hot` 与 `others` 分别汇总读写延迟。账号模式结束后检查每个账号至少完成一对读写、版本与成功写入次数一致、历史窗口连续且至多 128 条。任一不满足都会失败。
+  - 对照[第二十五轮](../engineering/archive/performance-history.md#第二十五轮资料写事务的预编译与连接池竞争)时，在 `tools/test_soak.py` 的普通资料写入命令上同时传入 `--reuse-profile-transaction --prepare-profile-transaction`，结果记录 `prepare_profile_transaction`。关闭后一个参数即可对照仅复用会话的路径。
+  - `--combine-profile-rename` 须与 `--reuse-profile-transaction` 一起使用。此选项会在报告中写入 `combined_profile_rename` 并排除该轮验收。见[第二十二轮对照](../engineering/archive/performance-history.md#第二十二轮回环事件循环与更新提交间隔)。
+  - `tools/test_soak.py` 的 `--reuse-profile-transaction` 仅适用于 `--storage postgres` 与 014。报告的 `reuse_profile_transaction` 标明是否请求开启，实际命中须另查 PostgreSQL 统计。
   - `--gc-trigger-percent 51` 和 `--pool-size 3` 分别覆盖被测进程的 `KOTANDEM_GC_TRIGGER_PERCENT` 和 `KOTANDEM_PG_POOL_SIZE`，范围为 51 至 100 和 1 至 256。内存模式不接受连接池参数。JSON 中 `gc_trigger_percent` 和 `pool_size` 为 `null` 表示未覆盖。
+  - `threads` 为 Linux 后端线程数，取自与 RSS 相同的 `/proc/<pid>/status` 快照。`max` 是采样期间的最大值，可能漏掉短时变化。关闭采样、读不到数据或平台不支持时 `available` 为 `false`。
   - `rss_high_water_kib` 从 Linux 后端停机前的 `/proc/<pid>/status` 读取 `VmHWM`，可捕捉两次采样之间的峰值。关闭采样、读取失败或平台不支持时为 `null`。判断内存预算时分别核对它与 `rss_kib.end`。
   - `--pairs-per-second N` 设置所有线程合计每秒计划发起的读写对数，每对先读后写。各线程错开发起，落后时跳过错过的周期。它与 `--pause` 互斥。JSON 的 `pairs_per_second` 是目标值，未指定时为 `null`。所有线程就绪后才开始计算 `--hours`，按同一起点调度。RPC 延迟不含发起前的等待。
-  - `load_seconds` 从所有线程就绪计至线程退出，定速模式正常结束时还包括最后一对读写至计划窗口结束的等待。包含期间的令牌刷新和健康探测。`load_requests_per_second` 用成功资料 RPC 数除以这段时间。未启动或时长为零时速率为 `null`。没有发起任何资料请求会报错。`requests / elapsed_seconds` 仍可用来计算包含被测后端启停与最终就绪检查的速率。
+  - `load_seconds` 从所有客户端就绪计至最后一个客户端完成负载，定速模式正常结束时还包括最后一对读写至计划窗口结束的等待。包含期间的令牌刷新和健康探测。`load_requests_per_second` 用成功资料 RPC 数除以这段时间。未启动或时长为零时速率为 `null`。没有发起任何资料请求会报错。`requests / elapsed_seconds` 仍可用来计算包含被测后端启停与最终就绪检查的速率。
+  - 混合读写默认使用线程。加 `--processes` 后每个工作进程使用独立 HTTP 连接，同一账号仍共享一次登录和刷新状态。每种延迟按请求共享一个有界蓄水池，进程启动和退出不计入负载窗口。输出 `client`、`service_cpus` 和 `client_cpus`。
+  - 默认将被测后端的日志写入临时文件，结束后扫描。长测可加 `--stream-logs`，由独立线程持续读取标准输出，逐行检查敏感信息，只保留就绪和最后一条 RPC 完成日志供统计。标准错误仍写入临时文件并校验。输出 `stream_logs` 标记采集方式。管道和实时扫描会影响调度，对照时应保持设置一致。还需为 PostgreSQL 数据、索引、预写日志和标准错误预留磁盘空间。
+  - 在 Linux 上，读写和只读工具都接受 `--processes --service-cpus 0,1 --client-cpus 2,3`。前一组 CPU 运行后端、数据库与采样，后一组用于客户端。两组均需在当前允许列表内且无交集。CPU 亲和性不保证宿主机独占。只读回归对照要求两组设置匹配。
+  - `--idempotency-schema 009` 只安装原有租户幂等表，`014` 追加查询函数，适用于 `postgres` 和 `redis`，默认 `014`。JSON 的 `idempotency_schema` 记录安装版本。旧后端在新库中仍用旧路径，可通过每对读写的 SQL 计数复核。
   - `--auth-schema 002` 使用账号表和原联表查询。`--auth-schema 013` 额外安装会话视图，要求 PostgreSQL 15 或以上。两者仅适用于 `--accounts`。未指定时按数据库版本选择可用的最新结构。JSON 的 `auth_schema` 记录实际安装版本，非账号模式为 `null`。旧后端可在新结构上继续使用原联表查询，应结合 `database.transactions_total` 核对执行路径。
   - `--history-trigger 003` 和 `--history-trigger 012` 可切换临时 PostgreSQL 的资料历史触发器，适用于 `postgres` 和 `redis`，默认 `012`。JSON 的 `history_trigger` 记录实际版本。内存模式不接受该参数，输出 `null`。指定旧后端文件不会自动选用旧触发器。
   - `backend` 默认为 `native`。用 `--executable /tmp/baseline.kexe` 选择自己保存的可信同目标、同变体后端时，记录文件名去掉扩展名后的值。脚本会启动该程序，请自行核实产物来源和构建参数。

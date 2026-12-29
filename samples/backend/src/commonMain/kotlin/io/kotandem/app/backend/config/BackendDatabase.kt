@@ -53,5 +53,32 @@ internal class BackendDatabase(source: Configuration) {
         password = if (driver == BackendDriver.MYSQL && source["PG_PASSWORD"] != null) required("PG_PASSWORD") else ""
     }
 
+    val reuseProfileTransaction = when (source["PG_REUSE_PROFILE_TRANSACTION"]) {
+        null, "false" -> false
+        "true" -> {
+            if (driver != BackendDriver.POSTGRESQL) throw InvalidSetting("PG_REUSE_PROFILE_TRANSACTION")
+            true
+        }
+        else -> throw InvalidSetting("PG_REUSE_PROFILE_TRANSACTION")
+    }
+
+    val combineProfileRename = when (source["PG_COMBINE_PROFILE_RENAME"]) {
+        null, "false" -> false
+        "true" -> {
+            if (source.environment != "test" || !reuseProfileTransaction) throw InvalidSetting("PG_COMBINE_PROFILE_RENAME")
+            true
+        }
+        else -> throw InvalidSetting("PG_COMBINE_PROFILE_RENAME")
+    }
+
+    val prepareProfileTransaction = when (source["PG_PREPARE_PROFILE_TRANSACTION"]) {
+        null, "false" -> false
+        "true" -> {
+            if (!reuseProfileTransaction) throw InvalidSetting("PG_PREPARE_PROFILE_TRANSACTION")
+            true
+        }
+        else -> throw InvalidSetting("PG_PREPARE_PROFILE_TRANSACTION")
+    }
+
     val namespace: String get() = if (driver == BackendDriver.SQLITE) "main" else database
 }

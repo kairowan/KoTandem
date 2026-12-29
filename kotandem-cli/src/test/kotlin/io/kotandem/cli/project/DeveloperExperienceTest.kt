@@ -346,7 +346,9 @@ class DeveloperExperienceTest {
             val serviceTestSource = Files.readString(
                 projectDir.resolve("server/src/commonTest/kotlin/dev/example/shop/server/service/ProductServiceTest.kt"),
             )
-            assertTrue("supportsRepositoryCrudAndRejectsInvalidInput" in serviceTestSource)
+            assertTrue("service.saveProduct" in serviceTestSource)
+            assertTrue("service.deleteProduct" in serviceTestSource)
+            assertTrue("RpcError.INVALID_REQUEST" in serviceTestSource)
             val dtoSource = Files.readString(
                 projectDir.resolve("contract/src/commonMain/kotlin/dev/example/shop/contract/dto/ProductDto.kt"),
             )

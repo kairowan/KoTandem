@@ -6,8 +6,11 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.Buffer
+import kotlin.text.CharacterCodingException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -17,6 +20,26 @@ import kotlin.test.assertTrue
  * Description: 使用真实回环端口确认服务就绪后取消协程会关闭应用插件。
  */
 class ServerTest {
+    @Test
+    fun jsonBodyConsumesExactlyTheReadableRangeAndRejectsMalformedUtf8() {
+        val buffer = Buffer()
+        assertEquals("", buffer.readRpcJson())
+        buffer.write("skip{\"name\":\"林音\"}".encodeToByteArray())
+        buffer.skip(4)
+        assertEquals("{\"name\":\"林音\"}", buffer.readRpcJson())
+        assertEquals(0L, buffer.size)
+        val large = "x".repeat(8191) + "林音" + "y".repeat(16384)
+        buffer.write(large.encodeToByteArray())
+        assertEquals(large, buffer.readRpcJson())
+        assertEquals(0L, buffer.size)
+        for (padding in listOf(0, 32768)) {
+            val malformed = Buffer()
+            malformed.write(ByteArray(padding))
+            malformed.write(byteArrayOf(0xe4.toByte(), 0xb8.toByte()))
+            assertFailsWith<CharacterCodingException> { malformed.readRpcJson() }
+        }
+    }
+
     @Test
     fun broadcastBetweenQueryAndWaitReleasesAllCurrentReaders() {
         val changes = ChangeSignal()

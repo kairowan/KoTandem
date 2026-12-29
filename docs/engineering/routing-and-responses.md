@@ -151,3 +151,43 @@ group("/admin") {
 ## 6. 其他 HTTP 扩展
 
 `POST /rpc/batch` 按数组顺序执行 `RpcBatchItem`，每项沿用其 `Procedure` 的方法授权、幂等、响应编解码器和拦截器，并以 `RpcBatchResponse` 保留各位置结果；`GET /events/{procedure}` 是 `Flow` 订阅的 SSE 出口；`Content-Type`／`Accept` 的 CBOR 选择与 `Content-Encoding` 的 gzip 协商也作用于 RPC 响应。这些扩展不改变旧 `/rpc/{name}`、`/sync/{procedure}` 和默认 JSON 响应。协议细节、客户端 API 与限制见[框架通用能力](framework-capabilities.md)。
+
+## 7. 业务错误（BusinessError）
+
+框架错误仍由 `RpcError` 枚举定义。应用可以声明自己的稳定业务错误：
+
+```kotlin
+enum class OrderError(override val code: String, override val status: Int) : BusinessError {
+    ORDER_NOT_FOUND("order_not_found", 404),
+    STOCK_INSUFFICIENT("stock_insufficient", 409),
+}
+
+throw BusinessException(OrderError.ORDER_NOT_FOUND, listOf(FieldViolation("id", "missing")))
+```
+
+- `BusinessError.code` 必须是 1 至 64 个字符的小写稳定编码（`[a-z][a-z0-9_]{0,63}`），`status` 默认 400，可覆盖为 4xx/5xx。服务端在单元、批量、WS 和 SSE 路径把业务错误写为 `ErrorBody.code`，HTTP 状态使用业务错误声明的 `status`；字段违规随 `fields` 返回。业务错误优先于 `mapFailure` 的通用异常分类。
+- 客户端收到已知的 `RpcError` 编码时仍抛 `RpcFailure`；收到其他合法编码时抛 `BusinessFailure`，其 `code` 保留服务端稳定编码，`fields` 保留字段违规，HTTP 路径的 `status` 为实际状态。订阅帧没有 HTTP 状态，`status` 为 null。
+- 文件传输客户端的 HTTP 错误也按同一规则恢复：未知但合法且与 HTTP 状态匹配的业务码返回 `BusinessFailure` 并保留 `fields`；已知 `RpcError` 仍沿用按状态兜底的兼容映射。
+- `StandardResponseCodec` 用信封 `message` 保存稳定错误码，因此自定义业务错误在标准响应格式下也能被客户端恢复为 `BusinessFailure`。`BusinessErrorRegistry` 可在启动时登记错误枚举，校验编码合法、状态范围、应用内部重复以及和 `RpcError` 的冲突。
+- **未实现**：国际化错误文案、OpenAPI 自动错误文档、生成器从 `BusinessError` 枚举生成类型化客户端错误。
+
+## 8. API 版本与废弃元数据
+
+`io.kotandem.contract.route` 提供两个只进入编译期契约的注解：
+
+```kotlin
+@ApiVersion("v1")
+@Group("/users")
+interface UserApi {
+    @DeprecatedApi(since = "1.2.0", replacement = "getUserV2")
+    @Get("/{id}")
+    suspend fun getUser(@Path id: Long): UserDto
+}
+```
+
+- `@ApiVersion` 可以写在接口（所有方法继承）或方法（覆盖接口值）上。版本标签只允许 `[A-Za-z0-9][A-Za-z0-9._-]{0,31}`。
+- `@DeprecatedApi` 必须显式导入，`since` 必填，`replacement` 可选；两者的变化会被契约清单保存并作为不兼容变更报告。
+- 契约清单保存 `apiVersion`、`deprecatedSince`、`deprecatedReplacement`；OpenAPI 输出 `x-kotandem-api-version`、`deprecated: true` 和 `x-kotandem-deprecated`。
+- 生成器把这些字段写入 `RpcMethodPolicy`；服务端 `RpcTrace` 在完成回调中包含相同字段，应用可在 `onTrace` 中统计废弃接口调用。
+- 不兼容检查会把版本或废弃信息变化视为契约变化，即使路由路径不变。生成的 TypeScript 接口方法带 `@deprecated ...` JSDoc，Swift 协议方法带 `@available(*, deprecated, message: ...)`。
+- **未实现**：按版本自动路由、内置废弃接口调用计数，以及版本移除前的调用情况检查。

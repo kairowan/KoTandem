@@ -64,7 +64,6 @@ internal fun planRepository(
     var build = buildOriginal
     val moduleBuildPath = "$module/build.gradle.kts"
     val moduleBuildOriginal = moduleBuildOverride ?: readExisting(project.root, moduleBuildPath)
-    var moduleBuild = moduleBuildOriginal
     val usesAutoDiscovery = Regex("\\bapplication\\s*\\(").containsMatchIn(build)
     if (!usesAutoDiscovery && registrations.none { it.second == persistencePackage }) {
         val serverLet = findServerLetBlock(build, module)
@@ -75,26 +74,11 @@ internal fun planRepository(
             appendToBlock(build, close, "repositories(project(\":$module\"), \"$persistencePackage\")")
         }
     }
-    if (!hasDataDependency(project.root, module, build, moduleBuild)) {
-        val version = Regex("\\bsdkVersion\\s*=\\s*\"([A-Za-z0-9_.+-]+)\"").find(build)?.groupValues?.get(1)
-            ?: throw CliRuntimeException(
-                "Add io.kotandem:kotandem-data to the :$module commonMain dependencies and rerun " +
-                    "(sdkVersion was not found in build.gradle.kts)"
-            )
-        if (moduleBuild != null) {
-            moduleBuild = insertModuleDataDependency(moduleBuild, version)
-        } else {
-            build = insertDataDependency(build, module, version)
-        }
-    }
     val files = mutableListOf(
         PlannedFile(entityPath, entity),
         PlannedFile(repositoryPath, repository),
     )
-    if (build != buildOriginal) files.add(PlannedFile("build.gradle.kts", build, buildOriginal))
-    if (moduleBuild != null && moduleBuildOriginal != null && moduleBuild != moduleBuildOriginal) {
-        files.add(PlannedFile(moduleBuildPath, moduleBuild, moduleBuildOriginal))
-    }
+    files.addAll(planDataBuildEdits(module, buildOriginal, build, moduleBuildOriginal))
     val suffix = module.replaceFirstChar { it.uppercaseChar() }
     val next = mutableListOf("./build.sh")
     hostTargetOrNull()?.let { next.add("./gradlew -PkoTarget=$it generate${suffix}Repositories") }
@@ -117,17 +101,6 @@ internal fun tableName(typeName: String): String {
             base.dropLast(1) + "ies"
         else -> base + "s"
     }
-}
-
-private fun hasDataDependency(root: Path, module: String, buildText: String, moduleBuildText: String?): Boolean {
-    val dependency = Regex("\\b(?:implementation|api|compileOnly)\\s*\\([^\\n)]*kotandem-data")
-    if (dependency.containsMatchIn(buildText)) return true
-    val moduleBuild = moduleBuildText ?: try {
-        readExisting(root, "$module/build.gradle.kts")
-    } catch (_: CliFailure) {
-        null
-    } ?: return false
-    return dependency.containsMatchIn(moduleBuild)
 }
 
 internal fun detectSchema(directory: Path): String {

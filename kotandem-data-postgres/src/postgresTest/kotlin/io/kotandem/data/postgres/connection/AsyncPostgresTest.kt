@@ -7,6 +7,7 @@ import io.kotandem.data.error.DeadlockDetected
 import io.kotandem.data.error.SerializationFailure
 import io.kotandem.data.error.TransactionTimeout
 import io.kotandem.data.pool.ConnectionPool
+import io.kotandem.data.postgres.connection.readiness.kt_poll_fd
 import io.kotandem.data.statement.SqlParameter
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ByteVar
@@ -27,14 +28,18 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.newFixedThreadPoolContext
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import platform.posix.POLLIN
+import platform.posix.POLLOUT
 import platform.posix.close
 import platform.posix.pipe
 import platform.posix.write
 import platform.posix.getenv
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -51,6 +56,36 @@ import kotlin.time.TimeSource
 @OptIn(ExperimentalForeignApi::class, ExperimentalCoroutinesApi::class)
 class AsyncPostgresTest {
     private val info = checkNotNull(getenv("KOTANDEM_TEST_POSTGRES")?.toKString())
+
+    @Test
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+    fun dedicatedWorkerYieldsOnLongWaitAndStaysOwnedByCaller(): Unit = runBlocking {
+        val worker = newFixedThreadPoolContext(1, "postgres-test")
+        try {
+            val db = postgres(info, capacity = 2, workerDispatcher = worker)
+            try {
+                withTimeout(5.seconds) {
+                    val started = CompletableDeferred<Unit>()
+                    val waiting = launch {
+                        db.transaction {
+                            check(kotlin.coroutines.coroutineContext[ContinuationInterceptor] === worker)
+                            started.complete(Unit)
+                            query("SELECT pg_sleep(10)")
+                        }
+                    }
+                    started.await()
+                    db.transaction { assertEquals("1", query("SELECT 1").single().single()) }
+                    waiting.cancelAndJoin()
+                    db.transaction { assertEquals("2", query("SELECT 2").single().single()) }
+                }
+            } finally {
+                db.close()
+            }
+            withContext(worker) { assertTrue(kotlin.coroutines.coroutineContext[ContinuationInterceptor] === worker) }
+        } finally {
+            worker.close()
+        }
+    }
 
     @Test
     fun asyncQueriesYieldTheDispatcherAndReturnDetachedRows(): Unit = runBlocking {
@@ -97,9 +132,12 @@ class AsyncPostgresTest {
                     val next = launch(start = CoroutineStart.UNDISPATCHED) { selector.await(fds[0], POLLIN) }
                     delay(40)
                     assertTrue(next.isActive)
+                    assertEquals(0, kt_poll_fd(fds[0], POLLIN, 0))
+                    assertEquals(POLLOUT, kt_poll_fd(fds[1], POLLOUT, 0))
                     val byte = alloc<ByteVar>().apply { value = 1 }
                     assertEquals(1L, write(fds[1], byte.ptr, 1.convert()))
                     next.join()
+                    assertEquals(POLLIN, kt_poll_fd(fds[0], POLLIN, 0))
                 } finally {
                     selector.shutdown()
                     close(fds[0])

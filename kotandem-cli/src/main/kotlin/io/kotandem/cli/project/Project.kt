@@ -93,7 +93,9 @@ internal fun findProjectRoot(start: Path): Path {
             } catch (_: IOException) {
                 ""
             }
-            if ("io.kotandem" in source || Files.isRegularFile(directory.resolve(".kotandem-home"))) {
+            if ("io.kotandem" in source || "io.github.kairowan.kotandem" in source ||
+                Files.isRegularFile(directory.resolve(".kotandem-home"))
+            ) {
                 return try {
                     directory.toRealPath()
                 } catch (error: IOException) {

@@ -90,6 +90,36 @@ internal fun dataRegistrations(text: String, kind: String): List<Pair<String?, S
     return result
 }
 
+/** 合并仓储或迁移注册与数据依赖变更，兼容根构建和独立模块两种布局。 */
+internal fun planDataBuildEdits(
+    module: String,
+    original: String,
+    registered: String,
+    originalModule: String?,
+): List<PlannedFile> {
+    var build = registered
+    var moduleBuild = originalModule
+    val dependency = Regex("\\b(?:implementation|api|compileOnly)\\s*\\([^\\n)]*kotandem-data")
+    if (!dependency.containsMatchIn(build) && !dependency.containsMatchIn(moduleBuild.orEmpty())) {
+        val version = Regex("\\bsdkVersion\\s*=\\s*\"([A-Za-z0-9_.+-]+)\"").find(build)?.groupValues?.get(1)
+            ?: throw CliRuntimeException(
+                "Add io.kotandem:kotandem-data to the :$module commonMain dependencies and rerun " +
+                    "(sdkVersion was not found in build.gradle.kts)"
+            )
+        if (moduleBuild != null) {
+            moduleBuild = insertModuleDataDependency(moduleBuild, version)
+        } else {
+            build = insertDataDependency(build, module, version)
+        }
+    }
+    return buildList {
+        if (build != original) add(PlannedFile("build.gradle.kts", build, original))
+        if (moduleBuild != null && moduleBuild != originalModule) {
+            add(PlannedFile("$module/build.gradle.kts", moduleBuild, originalModule))
+        }
+    }
+}
+
 /** 在脚手架根构建的 commonMain 依赖块中加入 kotandem-data，已有依赖时由调用方跳过。 */
 internal fun insertDataDependency(text: String, module: String, version: String): String {
     val anchors = Regex("(?m)^([ \\t]*)implementation\\(coroutineLibrary\\)[ \\t]*$").findAll(text).toList()
@@ -119,7 +149,11 @@ internal fun insertModuleDataDependency(text: String, version: String): String {
     }
     val anchor = anchors.single()
     val indent = anchor.groupValues[1]
-    val notation = if ("kotandem-bom" in text) "\"io.kotandem:kotandem-data\"" else "\"io.kotandem:kotandem-data:$version\""
+    val notation = when {
+        "io.github.kairowan:kotandem-bom" in text -> "\"io.github.kairowan:kotandem-data\""
+        "kotandem-bom" in text -> "\"io.kotandem:kotandem-data\""
+        else -> "\"io.kotandem:kotandem-data:$version\""
+    }
     val line = "${indent}implementation($notation)\n"
     return text.substring(0, anchor.range.first) + line + text.substring(anchor.range.first)
 }

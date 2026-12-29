@@ -3,7 +3,12 @@ package io.kotandem.cli.project
 import java.nio.file.Files
 
 /** 规划最小纵向功能切片，并在写入前检查模块结构、冲突和全部接线锚点。 */
-internal fun planFeature(project: KoTandemProject, name: String, http: Boolean = false): GenerationPlan {
+internal fun planFeature(
+    project: KoTandemProject,
+    name: String,
+    http: Boolean = false,
+    repositoryBacked: Boolean = false,
+): GenerationPlan {
     val contractModule = project.contractModule
     val clientModule = project.clientModule
     if (contractModule != "contract" || clientModule != "client") {
@@ -19,18 +24,16 @@ internal fun planFeature(project: KoTandemProject, name: String, http: Boolean =
     val dtoPath = "$contractModule/src/commonMain/kotlin/$base/contract/dto/${type}Dto.kt"
     val servicePath = "$serverModule/src/commonMain/kotlin/$base/$serverModule/service/${type}Service.kt"
     val apiTemplate = if (http) "FeatureHttpApi.kt" else "FeatureApi.kt"
-    val api = template(apiTemplate, mapOf("pkg" to project.appPackage, "Name" to type, "name" to name))
-    val dto = template("FeatureDto.kt", mapOf("pkg" to project.appPackage, "Name" to type, "name" to name))
-    val service = template(
-        "FeatureService.kt",
-        mapOf("pkg" to project.appPackage, "Name" to type, "name" to name),
+    val serviceTemplate = if (repositoryBacked) "FeatureRepositoryService.kt" else "FeatureService.kt"
+    val values = mapOf("pkg" to project.appPackage, "Name" to type, "name" to name)
+    val files = mutableListOf(
+        project.planTemplate(apiPath, apiTemplate, values),
+        project.planTemplate(dtoPath, "FeatureDto.kt", values),
+        project.planTemplate(
+            servicePath, serviceTemplate, values,
+            replaceTemplate = if (repositoryBacked) "FeatureService.kt" else null,
+        ),
     )
-    for ((path, content) in listOf(apiPath to api, dtoPath to dto, servicePath to service)) {
-        val existing = readExisting(project.root, path)
-        if (existing != null && existing != content) {
-            throw CliRuntimeException("Refusing to overwrite existing file: $path")
-        }
-    }
     val buildRelative = "build.gradle.kts"
     val buildOriginal = readExisting(project.root, buildRelative)
         ?: throw CliRuntimeException("Missing build.gradle.kts")
@@ -96,11 +99,6 @@ internal fun planFeature(project: KoTandemProject, name: String, http: Boolean =
         val end = anchor.range.last + 1
         main = main.substring(0, end) + "\n" + indent + "bind${type}Api { services[${name}Key] }" + main.substring(end)
     }
-    val files = mutableListOf(
-        PlannedFile(apiPath, api),
-        PlannedFile(dtoPath, dto),
-        PlannedFile(servicePath, service),
-    )
     if (build != buildOriginal) files.add(PlannedFile(buildRelative, build, buildOriginal))
     if (main != mainOriginal) files.add(PlannedFile(mainPath, main, mainOriginal))
     val suffix = serverModule.replaceFirstChar { it.uppercaseChar() }

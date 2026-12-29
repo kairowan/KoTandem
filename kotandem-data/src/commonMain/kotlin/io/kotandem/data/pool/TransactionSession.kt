@@ -44,7 +44,10 @@ internal class TransactionSession(
     private val depth: Int = 0,
 ) : SqlSession {
     private var rollbackOnly = false
-    private val afterCommitActions = mutableListOf<suspend () -> Unit>()
+    private var afterCommitActions: MutableList<suspend () -> Unit>? = null
+
+    private fun actions(): MutableList<suspend () -> Unit> =
+        afterCommitActions ?: mutableListOf<suspend () -> Unit>().also { afterCommitActions = it }
 
     suspend fun checkOwner() {
         check(currentCoroutineContext().job === owner && binding.session === this) {
@@ -124,8 +127,10 @@ internal class TransactionSession(
         }
         try {
             driver.awaitRelease(level)
-            afterCommitActions.addAll(child.afterCommitActions)
-            child.afterCommitActions.clear()
+            child.afterCommitActions?.let { nested ->
+                if (afterCommitActions == null) afterCommitActions = nested else actions().addAll(nested)
+                child.afterCommitActions = null
+            }
             completed(TransactionStatus.SAVEPOINT_RELEASED)
         } catch (error: Throwable) {
             rollbackOnly = true
@@ -178,10 +183,10 @@ internal class TransactionSession(
 
     override suspend fun afterCommit(action: suspend () -> Unit) {
         checkOwner()
-        afterCommitActions.add(action)
+        actions().add(action)
     }
 
     /** 提交成功后一次性取得所有登记动作，并阻止后续重复执行。 */
     internal fun takeAfterCommitActions(): List<suspend () -> Unit> =
-        afterCommitActions.toList().also { afterCommitActions.clear() }
+        afterCommitActions.orEmpty().also { afterCommitActions = null }
 }

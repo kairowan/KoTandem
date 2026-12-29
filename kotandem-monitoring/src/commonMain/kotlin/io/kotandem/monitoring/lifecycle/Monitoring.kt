@@ -5,11 +5,14 @@ import io.kotandem.core.lifecycle.Plugin
 import io.kotandem.core.logging.CacheEvent
 import io.kotandem.core.logging.DatabaseEvent
 import io.kotandem.core.logging.EventSink
+import io.kotandem.core.logging.PoolChange
 import io.kotandem.core.logging.RpcCompleted
+import io.kotandem.core.logging.SqlFinished
 import io.kotandem.core.logging.RuntimeEvent
 import io.kotandem.core.logging.ServerReady
 import io.kotandem.core.logging.SubscriptionClosed
 import io.kotandem.core.logging.SyncEvent
+import io.kotandem.core.logging.TransactionFinished
 import io.kotandem.monitoring.export.OtlpJsonExporter
 import io.kotandem.monitoring.metrics.LatencyHistogram
 import io.kotandem.monitoring.metrics.PrometheusMetrics
@@ -19,17 +22,19 @@ import io.kotandem.monitoring.tracing.SpanContext
 import io.kotandem.monitoring.tracing.TraceSnapshot
 import io.kotandem.monitoring.tracing.TraceSpan
 import io.kotandem.monitoring.tracing.TraceSpanKind
+import io.kotandem.monitoring.tracing.TraceWindow
 import io.kotandem.monitoring.tracing.Traceparent
-import io.kotandem.monitoring.tracing.appendSpan
 import io.kotandem.monitoring.tracing.toEpochNanosecondsOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.update
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -59,6 +64,7 @@ data class Metrics(
 private class Entry(val event: RuntimeEvent, val at: Instant)
 
 /** 在应用的协程作用域内串行输出单行 JSON，业务线程只更新计数并尝试入队。每个实例启动一次。 */
+@OptIn(ExperimentalAtomicApi::class)
 class Monitoring(
     private val scope: CoroutineScope,
     capacity: Int = 256,
@@ -66,21 +72,43 @@ class Monitoring(
 ) : EventSink, Plugin {
     override val id: String = "monitoring"
     private val queue = Channel<Entry>(capacity.also { require(it in 1..65536) })
-    private val counters = MutableStateFlow(Metrics())
-    private val traceRing = MutableStateFlow(TraceSnapshot())
-    private val started = MutableStateFlow(false)
+    // 只发布不可变快照，没有流订阅者。按引用比较，避免热点更新反复比较路由表和追踪列表。
+    private val counters = AtomicReference(Metrics())
+    // 借用和归还只更新池计数，避免在持有池锁时复制整份数据库统计。
+    private val pool = AtomicReference<PoolMetrics?>(null)
+    private val database = AtomicReference<DatabaseMetrics?>(null)
+    private val traceRing = AtomicReference(TraceWindow(TRACE_CAPACITY))
+    private val started = AtomicBoolean(false)
 
     /** 读取一致的计数快照，包含尚未输出和因队列满而丢弃的事件。 */
-    fun snapshot(): Metrics = counters.value
+    fun snapshot(): Metrics = readCounters { current, db ->
+        if (db == null) current else current.copy(database = db)
+    }
+
+    private inline fun <T> readCounters(read: (Metrics, DatabaseMetrics?) -> T): T {
+        while (true) {
+            val current = counters.load()
+            val db = database.load()
+            val borrowed = pool.load()
+            // 不可变快照不会复用旧引用。两侧计数均未替换时，三份数据在读取池计数时一致。
+            if (db !== database.load() || current !== counters.load()) continue
+            val combined = when {
+                borrowed == null -> db
+                db == null -> DatabaseMetrics(pool = borrowed)
+                else -> db.copy(pool = borrowed)
+            }
+            return read(current, combined)
+        }
+    }
 
     /** 读取最近完成调用的有界追踪快照，只包含通过安全标识校验的条目。 */
-    fun traceSnapshot(): TraceSnapshot = traceRing.value
+    fun traceSnapshot(): TraceSnapshot = traceRing.load().snapshot()
 
     /** 以 Prometheus 文本格式导出当前快照，指标名稳定且时间单位为秒。 */
     fun exportPrometheus(): String = PrometheusMetrics.render(snapshot())
 
     /** 把当前追踪快照编码为 OTLP JSON；空快照返回合法的空 resourceSpans，非 W3C 标识的 span 不导出。 */
-    fun exportOtlpJson(): String = OtlpJsonExporter.encode(traceRing.value)
+    fun exportOtlpJson(): String = OtlpJsonExporter.encode(traceSnapshot())
 
     override fun record(event: RuntimeEvent) = record(event, null)
 
@@ -93,7 +121,11 @@ class Monitoring(
      */
     fun record(event: RuntimeEvent, spanContext: SpanContext?) {
         if (event is DatabaseEvent) {
-            counters.update { it.copy(database = (it.database ?: DatabaseMetrics()).record(event)) }
+            when (event) {
+                is SqlFinished, is TransactionFinished, PoolChange.INTERCEPTOR_FAILED ->
+                    database.update { (it ?: DatabaseMetrics()).record(event) }
+                else -> pool.update { (it ?: PoolMetrics()).record(event) }
+            }
             if (event.shouldLog()) enqueue(event)
             return
         }
@@ -112,21 +144,13 @@ class Monitoring(
             enqueue(event)
             return
         }
-        counters.update { m ->
-            when (event) {
-                is SubscriptionClosed -> m.copy(
-                    subscriptionsClosed = m.subscriptionsClosed + 1,
-                    acknowledged = m.acknowledged + event.acknowledged,
-                )
-                CacheEvent.HIT -> m.copy(cacheHits = m.cacheHits + 1)
-                CacheEvent.MISS -> m.copy(cacheMisses = m.cacheMisses + 1)
-                CacheEvent.FAILURE -> m.copy(cacheFailures = m.cacheFailures + 1)
-                SyncEvent.NOTIFIED -> m.copy(notifications = m.notifications + 1)
-                SyncEvent.DISCONNECTED -> m.copy(disconnects = m.disconnects + 1)
-                else -> m
-            }
-        }
         if (event is SubscriptionClosed) {
+            counters.update {
+                it.copy(
+                    subscriptionsClosed = it.subscriptionsClosed + 1,
+                    acknowledged = it.acknowledged + event.acknowledged,
+                )
+            }
             recordSpan(
                 traceId = event.traceId,
                 requestId = event.requestId,
@@ -136,6 +160,18 @@ class Monitoring(
                 procedure = null,
                 spanContext = spanContext,
             )
+            enqueue(event)
+            return
+        }
+        counters.update { m ->
+            when (event) {
+                CacheEvent.HIT -> m.copy(cacheHits = m.cacheHits + 1)
+                CacheEvent.MISS -> m.copy(cacheMisses = m.cacheMisses + 1)
+                CacheEvent.FAILURE -> m.copy(cacheFailures = m.cacheFailures + 1)
+                SyncEvent.NOTIFIED -> m.copy(notifications = m.notifications + 1)
+                SyncEvent.DISCONNECTED -> m.copy(disconnects = m.disconnects + 1)
+                else -> m
+            }
         }
         if (event !is CacheEvent && event != SyncEvent.NOTIFIED) enqueue(event)
     }
@@ -173,7 +209,7 @@ class Monitoring(
             parentSpanId = context?.parentSpanId,
             isError = status >= 500,
         )
-        traceRing.update { it.appendSpan(span, TRACE_CAPACITY) }
+        traceRing.update { it.append(span) }
     }
 
     private fun enqueue(event: RuntimeEvent) {
@@ -198,7 +234,7 @@ class Monitoring(
 
     private fun output(entry: Entry, line: LogLine) {
         try {
-            write(line.encode(entry, snapshot()))
+            write(readCounters { current, db -> line.encode(entry, current, db) })
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -215,19 +251,23 @@ class Monitoring(
 private fun Metrics.recordRpc(event: RpcCompleted, key: RpcRouteKey): Metrics {
     val existing = rpcRoutes[key]
     val overflow = existing == null && rpcRoutes.size >= RpcRouteKey.MAX_KEYS
-    val routes = if (overflow) rpcRoutes else {
-        rpcRoutes + (key to (existing ?: LatencyHistogram()).record(event.durationMillis))
+    val latency = rpcLatency.record(event.durationMillis)
+    val routes = when {
+        overflow -> rpcRoutes
+        // 只有同一个路由和状态类别时，两份不可变快照始终相同。出现第二个键后分别累计。
+        calls == 0L || existing === rpcLatency -> mapOf(key to latency)
+        else -> rpcRoutes + (key to (existing ?: LatencyHistogram()).record(event.durationMillis))
     }
     return copy(
         calls = calls + 1,
         failures = failures + if (event.status >= 500) 1 else 0,
-        rpcLatency = rpcLatency.record(event.durationMillis),
+        rpcLatency = latency,
         rpcRoutes = routes,
         rpcRouteOverflow = rpcRouteOverflow + if (overflow) 1 else 0,
     )
 }
 
-private fun LogLine.encode(entry: Entry, metrics: Metrics): String = encode {
+private fun LogLine.encode(entry: Entry, metrics: Metrics, db: DatabaseMetrics?): String = encode {
     val event = entry.event
     put("timestamp", entry.at.toString())
     val status = when (event) {
@@ -267,7 +307,7 @@ private fun LogLine.encode(entry: Entry, metrics: Metrics): String = encode {
         is CacheEvent -> error("Counters are not queued")
     }
     if (status != null) put("status", status)
-    metrics.database?.let { database(it) }
+    db?.let { database(it) }
     put("rpc_total", metrics.calls)
     put("rpc_5xx_total", metrics.failures)
     put("subscriptions_closed_total", metrics.subscriptionsClosed)

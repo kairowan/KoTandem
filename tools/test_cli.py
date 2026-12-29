@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -810,6 +811,8 @@ def check_soak_help():
         (["--hours", "inf"], "Require positive hours"),
         (["--sample-interval", "nan"], "Require positive hours"),
         (["--gc-trigger-percent", "50"], "--gc-trigger-percent requires 51..100"),
+        (["--rust-workers", "0"], "--rust-workers"),
+        (["--rust-workers", "2"], "--rust-workers requires --executable or --compare-native"),
         (["--pool-size", "0"], "--pool-size requires 1..256"),
         (["--malloc-arenas", "2"], "--malloc-arenas requires a Linux target"),
     ):
@@ -817,6 +820,39 @@ def check_soak_help():
             [*command, "macosArm64", *args], cwd=ROOT, env=clean_env(), capture_output=True, text=True, timeout=30,
         )
         assert invalid.returncode == 2 and message in invalid.stderr
+
+
+def check_full_feature(project):
+    command = ["generate", "feature", "product", "--full"]
+    assert "Created:" in run(command, project).stdout
+    service = project / "server/src/commonMain/kotlin/dev/example/mobile/server/service/ProductService.kt"
+    migration = project / "server/sql/003_create_products.sql"
+    before = digests(project)
+    repeat = run(command, project)
+    assert "Unchanged:" in repeat.stdout and digests(project) == before
+    for path, marker in ((service, "//"), (migration, "--")):
+        original = path.read_text()
+        path.write_text(original + f"\n{marker} local edit\n")
+        edited = digests(project)
+        rejected = run(command, project, expected=1)
+        assert path.name in rejected.stderr and digests(project) == edited
+        path.write_text(original)
+
+    database = sqlite3.connect(":memory:")
+    try:
+        sql = migration.read_text()
+        database.executescript(sql)
+        database.execute("INSERT INTO products VALUES (?, ?)", ("item-1", "First"))
+        database.executescript(sql)
+        assert database.execute("SELECT name FROM products WHERE id = 'item-1'").fetchone() == ("First",)
+        for values in ((None, "missing"), ("item-1", "duplicate"), ("item-2", None)):
+            try:
+                database.execute("INSERT INTO products VALUES (?, ?)", values)
+            except sqlite3.IntegrityError:
+                continue
+            raise AssertionError(f"Migration allowed invalid record {values}")
+    finally:
+        database.close()
 
 
 def check_presets_and_json(parent):
@@ -848,6 +884,9 @@ def check_presets_and_json(parent):
     assert created_payload["dryRun"] is False
     assert (mobile / "kotandem.yaml").is_file()
     assert (mobile / "client/build.gradle.kts").is_file()
+    assert (mobile / "mobile/src/commonMain/kotlin/dev/example/mobile/mobile/ui/GreetingApp.kt").is_file()
+    assert (mobile / "android/src/main/AndroidManifest.xml").is_file()
+    assert (mobile / "ios/MobileApp.xcodeproj/project.pbxproj").is_file()
     assert (mobile / "server/sql/001_init.sql").is_file()
     assert not (mobile / "config/client.yaml").exists()
 
@@ -860,6 +899,7 @@ def check_presets_and_json(parent):
     run(["generate", "repository", "Order"], mobile)
     run(["migration", "create", "add_order_note"], mobile)
     assert (mobile / "server/sql/002_add_order_note.sql").is_file()
+    check_full_feature(mobile)
 
     doctor_json = json.loads(
         run(["doctor", "--database", "--json"], mobile, env=clean_env(KOTANDEM_TOKEN="secret-token-value-0123456789")).stdout
@@ -883,6 +923,13 @@ def check_presets_and_json(parent):
     assert "kotandem-bom" in (maven_dir / "server/build.gradle.kts").read_text()
     maven_doctor = json.loads(run(["doctor", "--json"], maven_dir).stdout)
     assert maven_doctor["ok"] is True
+
+    central = parent / "published-app"
+    sdk_env = clean_env(KOTANDEM_HOME=str(ROOT))
+    run(["init", str(central), "--preset", "fullstack", "--sdk-mode", "maven"], parent, env=sdk_env)
+    report = json.loads(run(["doctor", "--json"], central, env=sdk_env).stdout)
+    assert report["ok"] is True
+    assert not any("local plugin fallback" in check["detail"] for check in report["checks"])
 
     run(["init", str(parent / "bad-offline"), "--offline"], parent, expected=2, env=clean_env(KOTANDEM_HOME=str(ROOT)))
     run(["init", str(parent / "bad-repo"), "--maven-repo", "https://example.com"], parent, expected=2, env=clean_env(KOTANDEM_HOME=str(ROOT)))
@@ -909,30 +956,27 @@ def check_mobile_gradle(project):
     xcode = Path("/Applications/Xcode.app/Contents/Developer")
     if target == "macosArm64" and "DEVELOPER_DIR" not in env and xcode.is_dir():
         env["DEVELOPER_DIR"] = str(xcode)
-    native_cmd = [
-        str(project / "gradlew"), "--console=plain", "-PkoTarget=" + target,
-        "checkStandards", "checkContractCompatibility",
-        ":server:linkDebugExecutable" + suffix,
-        ":client:compileKotlin" + suffix,
-    ]
-    native_result = subprocess.run(native_cmd, cwd=project, env=env, capture_output=True, text=True, timeout=900)
-    if native_result.returncode:
-        raise AssertionError(native_result.stdout + native_result.stderr)
-    jvm_cmd = [
-        str(project / "gradlew"), "--console=plain", "-PkoTarget=jvm",
-        "checkStandards", ":client:jvmTest",
-    ]
-    jvm_result = subprocess.run(jvm_cmd, cwd=project, env=env, capture_output=True, text=True, timeout=900)
-    if jvm_result.returncode:
-        raise AssertionError(jvm_result.stdout + jvm_result.stderr)
+
+    def gradle(*args):
+        command = [str(project / "gradlew"), "--console=plain", *args]
+        result = subprocess.run(command, cwd=project, env=env, capture_output=True, text=True, timeout=900)
+        if result.returncode:
+            raise AssertionError(result.stdout + result.stderr)
+
+    gradle(
+        "-PkoTarget=" + target, "checkStandards", "checkContractCompatibility",
+        ":server:linkDebugExecutable" + suffix, ":client:compileKotlin" + suffix,
+    )
+    gradle("-PkoTarget=jvm", "checkStandards", ":client:jvmTest", ":server:jvmTest")
+    if env.get("ANDROID_HOME") or env.get("ANDROID_SDK_ROOT"):
+        # Match an IDE import without any KoTandem-specific Gradle flags.
+        gradle(":android:assembleDebug", ":mobile:testAndroidHostTest")
+        assert (project / "android/build/outputs/apk/debug/android-debug.apk").is_file()
     if target == "macosArm64":
-        ios_cmd = [
-            str(project / "gradlew"), "--console=plain", "-PkoTarget=iosSimulatorArm64",
-            ":client:compileKotlinIosSimulatorArm64",
-        ]
-        ios_result = subprocess.run(ios_cmd, cwd=project, env=env, capture_output=True, text=True, timeout=900)
-        if ios_result.returncode:
-            raise AssertionError(ios_result.stdout + ios_result.stderr)
+        gradle(
+            "-PkoTarget=iosSimulatorArm64", ":client:compileTestKotlinIosSimulatorArm64",
+            ":mobile:compileKotlinIosSimulatorArm64", ":mobile:compileTestKotlinIosSimulatorArm64",
+        )
 
 
 def host_target():

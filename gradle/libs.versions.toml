@@ -3,6 +3,11 @@ kotlin = "2.4.10"
 ktor = "3.6.3"
 coroutines = "1.11.0"
 serialization = "1.11.0"
+compose = "1.12.2"
+android-compileSdk = "37"
+android-minSdk = "23"
+android-targetSdk = "36"
+room = "2.8.4"
 
 [libraries]
 kotlinx-io = { module = "org.jetbrains.kotlinx:kotlinx-io-core", version = "0.9.3" }
@@ -20,8 +25,19 @@ ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "kto
 ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "ktor" }
 ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
+compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose" }
+compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose" }
+compose-material3 = { module = "org.jetbrains.compose.material3:material3", version = "1.9.0" }
+android-activity-compose = { module = "androidx.activity:activity-compose", version = "1.13.0" }
+android-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
+android-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+android-work = { module = "androidx.work:work-runtime", version = "2.11.2" }
+android-gradle = { module = "com.android.tools.build:gradle", version = "9.2.1" }
+ksp-gradle = { module = "com.google.devtools.ksp:symbol-processing-gradle-plugin", version = "2.3.11" }
 
 [plugins]
 jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "compose" }

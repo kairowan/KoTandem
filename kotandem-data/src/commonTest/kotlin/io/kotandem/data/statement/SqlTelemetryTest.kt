@@ -14,6 +14,9 @@ import io.kotandem.data.transaction.Isolation
 import io.kotandem.data.transaction.Propagation
 import io.kotandem.data.transaction.SavepointConnection
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -39,6 +42,17 @@ class SqlTelemetryTest {
     ) = SqlTelemetry({ events.add(it) }, slowQueryMillis, logStatements, traceTransactions, interceptors)
 
     @Test
+    fun concurrentTransactionsReceiveDistinctIds() = runTest {
+        val monitor = telemetry()
+        val ids = List(4) {
+            async(Dispatchers.Default) {
+                List(250) { TransactionTrace(monitor, kotlin.time.TimeSource.Monotonic, null).id }
+            }
+        }.awaitAll().flatten()
+        assertEquals(1_000, ids.toSet().size)
+    }
+
+    @Test
     fun classificationUsesOnlyTheFirstKeywordAndNeverKeepsSql() {
         val telemetry = telemetry()
         val trace = TransactionTrace(telemetry, kotlin.time.TimeSource.Monotonic, null)
@@ -49,6 +63,10 @@ class SqlTelemetryTest {
         assertEquals(SqlOperation.WITH, telemetry.describe("with chosen as (select 1) select * from chosen", 0, null, 0).operation)
         assertEquals(SqlOperation.OTHER, telemetry.describe("-- comment\nselect 1", 0, null, 0).operation)
         assertEquals(SqlOperation.OTHER, telemetry.describe("   ", 0, null, 0).operation)
+        for (keyword in listOf("SELECT", "INSERT", "UPDATE")) {
+            assertEquals(SqlOperation.valueOf(keyword), telemetry.describe("$keyword x", 0, null, 0).operation)
+            assertEquals(SqlOperation.OTHER, telemetry.describe("${keyword}X x", 0, null, 0).operation)
+        }
         val call = telemetry.describe("SELECT secret FROM users WHERE value = $1", 3, trace, 1)
         assertEquals(3, call.parameterCount)
         assertEquals(trace.id, call.transactionId)

@@ -16,6 +16,8 @@ kotandem:
   # 示例 Native 服务的回收触发点占目标堆的百分比，仅在启动时应用。
   runtime:
     gcTriggerPercent: 60
+    # 仅 Rust 传输入口使用，范围 1 至 4，修改后重启。
+    rustWorkers: 2
   logging:
     capacity: 256
   # 启用 OTLP/HTTP 增量追踪导出；未配置 endpoint 时不启动网络发送。

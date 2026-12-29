@@ -88,27 +88,19 @@ profiles.enqueueAndSchedule("NewName") // @tip: Rolls back the job descriptor au
 // 3. Cleanly wipe local data on logout or account switch
 profiles.clearLocalAccountData() // @tip: Atomically clears cache, cursors, queue, and credentials for this account without touching other accounts on the device
 ```
-=== iOS (SwiftUI + XCFramework)
-```swift title="ios/Sources/GreetingViewModel.swift"
-import MyShopClient // @tip: Directly imports the static XCFramework exported by `./build.sh xcframework`
-
-@MainActor
-final class GreetingViewModel: ObservableObject {
-    @Published var status: String = "Ready"
-    private let client = GreetingClient(baseUrl: "http://127.0.0.1:8080", tokenProvider: { nil })
-
-    func load() async {
-        status = (try? await client.hello(name: "iOS")) ?? "Offline" // @tip: Kotlin suspend functions bridge directly to native Swift async/await
-    }
+=== iOS (Compose Multiplatform)
+```kotlin title="mobile/src/iosMain/.../MainViewController.kt"
+fun mainViewController(): UIViewController = ComposeUIViewController {
+    GreetingApp("http://127.0.0.1:18080", "iOS")
 }
 ```
 :::
 
 When the foreground UI holds an active subscription lock for an extended time, the background Worker waits briefly and yields cleanly **without consuming its retry budget**, resuming automatically once the foreground releases ownership.
 
-## 5. Integrating with iOS SwiftUI
+## 5. Run the iOS app
 
-Export the static `<App>Client.xcframework` with `./build.sh xcframework`, drag it into Xcode, and call the shared KMP client via native Swift `async/await` (see the generated `ios/README.md` for step-by-step Xcode setup).
+Open `ios/MyShop.xcodeproj` or run `./build.sh run-ios`. Xcode builds the Compose framework automatically. The demo uses an in-memory cache on iOS. Use `./build.sh xcframework` to distribute the client SDK separately.
 
 ---
 

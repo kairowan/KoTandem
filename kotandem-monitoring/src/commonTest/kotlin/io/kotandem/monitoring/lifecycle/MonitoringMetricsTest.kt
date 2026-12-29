@@ -1,7 +1,12 @@
 package io.kotandem.monitoring.lifecycle
 
 import io.kotandem.core.context.RequestContext
+import io.kotandem.core.logging.DatabaseOutcome
+import io.kotandem.core.logging.PoolChange
 import io.kotandem.core.logging.RpcCompleted
+import io.kotandem.core.logging.SqlCall
+import io.kotandem.core.logging.SqlFinished
+import io.kotandem.core.logging.SqlOperation
 import io.kotandem.core.logging.SubscriptionClosed
 import io.kotandem.monitoring.metrics.PrometheusMetrics
 import io.kotandem.monitoring.metrics.RpcRouteKey
@@ -42,6 +47,22 @@ class MonitoringMetricsTest {
             assertEquals(label, RpcRouteKey.of(name, 200).procedure)
             assertEquals(if (name == null) null else label, monitor.traceSnapshot().spans.last().procedure)
         }
+    }
+
+    @Test
+    fun sharedHistogramSplitsOnTheFirstDifferentStatusWithoutChangingEarlierSnapshots() = runBlocking {
+        val monitor = Monitoring(this) {}
+        val ok = RpcRouteKey("user.get", "2xx")
+        repeat(2) { monitor.record(RpcCompleted(200, 7, "req", "trace", "user.get")) }
+        val before = monitor.snapshot()
+        assertTrue(before.rpcLatency === before.rpcRoutes.getValue(ok))
+        monitor.record(RpcCompleted(401, 13, "req", "trace", "user.get"))
+        monitor.record(RpcCompleted(200, 3, "req", "trace", "user.get"))
+        val after = monitor.snapshot()
+        assertEquals(14L, before.rpcLatency.sumMillis)
+        assertEquals(17L, after.rpcRoutes.getValue(ok).sumMillis)
+        assertEquals(13L, after.rpcRoutes.getValue(RpcRouteKey("user.get", "4xx")).sumMillis)
+        assertEquals(30L, after.rpcLatency.sumMillis)
     }
 
     @Test
@@ -166,12 +187,20 @@ class MonitoringMetricsTest {
     fun concurrentRpcRecordsAreCountedWithoutLoss() = runBlocking {
         val workers = 8
         val perWorker = 250
+        val query = SqlFinished(SqlCall(SqlOperation.SELECT, 1, null, 0), 20, DatabaseOutcome.SUCCESS, false, false)
         val monitor = Monitoring(this, capacity = 65_536) {}
         withContext(Dispatchers.Default) {
             coroutineScope {
                 repeat(workers) { worker ->
                     launch {
                         repeat(perWorker) { index ->
+                            monitor.record(PoolChange.OPENED)
+                            monitor.record(query)
+                            val current = monitor.snapshot()
+                            // 每个写入者依次记录建连、SQL、RPC，快照不能把未来的计数拼到旧值上。
+                            val db = assertNotNull(current.database)
+                            assertTrue(db.pool.opened - current.calls in 1L..workers.toLong())
+                            assertTrue(db.statements in (current.calls + 1)..db.pool.opened)
                             monitor.record(
                                 RpcCompleted(
                                     status = if (worker < workers / 2) 500 else 200,
@@ -189,6 +218,8 @@ class MonitoringMetricsTest {
 
         val snapshot = monitor.snapshot()
         assertEquals((workers * perWorker).toLong(), snapshot.calls)
+        assertEquals(snapshot.calls, snapshot.database?.pool?.opened)
+        assertEquals(snapshot.calls, snapshot.database?.statements)
         assertEquals(((workers / 2) * perWorker).toLong(), snapshot.failures)
         assertEquals(snapshot.calls, snapshot.rpcLatency.count)
         assertEquals(snapshot.calls * 3, snapshot.rpcLatency.sumMillis)
@@ -199,6 +230,8 @@ class MonitoringMetricsTest {
         val trace = monitor.traceSnapshot()
         assertEquals(Monitoring.TRACE_CAPACITY, trace.spans.size)
         assertEquals(snapshot.calls - Monitoring.TRACE_CAPACITY, trace.dropped)
+        assertEquals(snapshot.calls, trace.sequence)
+        assertEquals(Monitoring.TRACE_CAPACITY, trace.spans.map { it.traceId }.toSet().size)
     }
 
     @Test

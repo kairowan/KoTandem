@@ -1,0 +1,25 @@
+[package]
+name = "kotandem-transport"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+default = ["postgres"]
+postgres = ["mio/os-ext"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.compact]
+inherits = "release"
+opt-level = "s"
+
+[dependencies]
+mio = { version = "1.2", features = ["os-poll", "net"] }
+socket2 = "0.6"
+httparse = "1.10"

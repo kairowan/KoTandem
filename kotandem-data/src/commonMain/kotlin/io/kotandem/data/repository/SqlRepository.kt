@@ -108,6 +108,22 @@ internal class TableSql(table: SqlTable<*, *>, val dialect: SqlDialect) {
     }
     val initial by lazy { table.managed.initial(dialect) }
     val changes by lazy { table.managed.changes(dialect, source.fields) }
+
+    // 只有一个可写列时，每个非空赋值都对应同一条语句。只缓存内置方言的 SQL，不保留会话和参数。
+    val singleUpdate by lazy {
+        if (table.allowed.size == 1 && table.managed.version == null &&
+            (dialect === PostgresDialect || dialect === SqliteDialect)
+        ) update(table.allowed, "") else null
+    }
+
+    fun update(columns: Set<Column<*>>, guard: String): String {
+        val assignments = columns.mapIndexed { index, field ->
+            "${source.fields.getValue(field)} = ${dialect.placeholder(index + 1)}"
+        } + changes.map { (column, value) -> "$column = $value" }
+        val where = "$id = ${dialect.placeholder(columns.size + 1)}$active"
+        val sql = "UPDATE ${source.from} SET ${assignments.joinToString()} WHERE $where$guard"
+        return if (dialect.capabilities.supportsReturning) "$sql RETURNING ${source.projection}" else sql
+    }
 }
 
 /** 收集写入白名单内的赋值，同一字段只能赋值一次。 */
@@ -320,14 +336,14 @@ class SqlRepository<T : Any, K : Any> internal constructor(
     suspend fun updateById(id: K, expectedVersion: Long?, values: Assignments.() -> Unit): T? {
         val entries = Assignments(table.allowed).apply(values).entries
         require(entries.isNotEmpty()) { "Empty update" }
-        val changes = entries.keys.mapIndexed { index, field ->
-            "${columnSql.getValue(field)} = ${dialect.placeholder(index + 1)}"
-        } + statements.changes.map { (column, value) -> "$column = $value" }
-        val where = "${statements.id} = ${dialect.placeholder(entries.size + 1)}$active"
         val guard = table.managed.guard(dialect, expectedVersion, entries.size + 2)
+        val single = statements.singleUpdate
+        if (single != null) {
+            return table.decodeSingle(session.fetch(single, entries.values.single(), table.id.encode(id)))
+        }
+        val sql = statements.update(entries.keys, guard)
         val params = entries.values + keyParameters(id, expectedVersion)
-        val sql = "UPDATE $tableSql SET ${changes.joinToString()} WHERE $where$guard"
-        if (canReturn) return table.decodeSingle(session.fetch("$sql RETURNING $projection", *params.toTypedArray()))
+        if (canReturn) return table.decodeSingle(session.fetch(sql, *params.toTypedArray()))
         val affected = session.execute(sql, *params.toTypedArray())
         return if (affected == 0) null else selectById(id, includeDeleted = false)
     }

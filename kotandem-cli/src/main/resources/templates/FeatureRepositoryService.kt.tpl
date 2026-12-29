@@ -6,6 +6,9 @@ import @pkg@.server.persistence.@Name@Entity
 import @pkg@.server.persistence.@Name@Repository
 import io.kotandem.contract.error.RpcError
 import io.kotandem.contract.error.RpcFailure
+import io.kotandem.contract.validation.validate
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** 面向 @name@ 功能的服务端实现，通过仓储接口执行读取与写入，默认使用内存仓储以便开箱运行。 */
 internal class @Name@Service(
@@ -19,10 +22,8 @@ internal class @Name@Service(
 
     /** 新增或更新一条 @name@ 记录并返回公开 DTO。 */
     suspend fun save@Name@(id: String, name: String): @Name@Dto {
-        validateId(id)
-        if (name.isBlank() || name.length > 128 || name.any(Char::isISOControl)) {
-            throw RpcFailure(RpcError.INVALID_REQUEST)
-        }
+        val violations = @Name@Dto(id, name).validate()
+        if (violations.isNotEmpty()) throw RpcFailure(RpcError.INVALID_REQUEST, violations)
         val saved = repository.updateById(id, name) ?: repository.insert(id, name)
         return @Name@Dto(id = saved.id, name = saved.name)
     }
@@ -43,22 +44,19 @@ internal class @Name@Service(
 
 /** 供快速原型和单测使用的默认内存仓储；接入真实数据库时替换为 Generated@Name@Repository(database)。 */
 private class InMemory@Name@Repository : @Name@Repository {
-    private val records = linkedMapOf<String, @Name@Entity>()
+    private val mutex = Mutex()
+    private val records = mutableMapOf<String, @Name@Entity>()
 
-    override suspend fun findById(id: String): @Name@Entity? = records[id]
+    override suspend fun findById(id: String): @Name@Entity? = mutex.withLock { records[id] }
 
-    override suspend fun insert(id: String, name: String): @Name@Entity {
-        val entity = @Name@Entity(id = id, name = name)
-        records[id] = entity
-        return entity
+    override suspend fun insert(id: String, name: String): @Name@Entity = mutex.withLock {
+        @Name@Entity(id, name).also { records[id] = it }
     }
 
-    override suspend fun updateById(id: String, name: String): @Name@Entity? {
-        if (id !in records) return null
-        val updated = @Name@Entity(id = id, name = name)
-        records[id] = updated
-        return updated
+    override suspend fun updateById(id: String, name: String): @Name@Entity? = mutex.withLock {
+        if (id !in records) return@withLock null
+        @Name@Entity(id, name).also { records[id] = it }
     }
 
-    override suspend fun deleteById(id: String): @Name@Entity? = records.remove(id)
+    override suspend fun deleteById(id: String): @Name@Entity? = mutex.withLock { records.remove(id) }
 }

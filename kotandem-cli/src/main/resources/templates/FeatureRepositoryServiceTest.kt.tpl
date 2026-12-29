@@ -15,7 +15,7 @@ import kotlin.test.assertFailsWith
  */
 class @Name@ServiceTest {
     @Test
-    fun supportsRepositoryCrudAndRejectsInvalidInput() = runTest {
+    fun savesUpdatesAndDeletesRecords() = runTest {
         val service = @Name@Service()
         assertEquals(RpcError.NOT_FOUND, assertFailsWith<RpcFailure> { service.get@Name@("item-1") }.error)
         assertEquals(@Name@Dto(id = "item-1", name = "First"), service.save@Name@("item-1", "First"))
@@ -23,6 +23,18 @@ class @Name@ServiceTest {
         assertEquals(@Name@Dto(id = "item-1", name = "Updated"), service.save@Name@("item-1", "Updated"))
         assertEquals(@Name@Dto(id = "item-1", name = "Updated"), service.delete@Name@("item-1"))
         assertEquals(RpcError.NOT_FOUND, assertFailsWith<RpcFailure> { service.get@Name@("item-1") }.error)
+    }
+
+    @Test
+    fun invalidWritesDoNotReplaceExistingRecords() = runTest {
+        val service = @Name@Service()
+        val original = service.save@Name@("item-1", "First")
+        for (name in listOf(" ", "a\nb", "a".repeat(129))) {
+            val failure = assertFailsWith<RpcFailure> { service.save@Name@(original.id, name) }
+            assertEquals(RpcError.INVALID_REQUEST, failure.error)
+            assertEquals(listOf("name"), failure.fields.map { it.field })
+        }
+        assertEquals(original, service.get@Name@(original.id))
         assertEquals(RpcError.INVALID_REQUEST, assertFailsWith<RpcFailure> { service.get@Name@(" ") }.error)
     }
 }

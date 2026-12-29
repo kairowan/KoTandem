@@ -22,7 +22,27 @@ data class PoolMetrics(
     val opened: Long = 0,
     val retired: Long = 0,
     val openFailures: Long = 0,
-)
+) {
+    internal fun record(event: DatabaseEvent): PoolMetrics = when (event) {
+        is PoolCapacity -> copy(capacity = capacity + event.delta)
+        is PoolWait -> copy(
+            waiting = waiting - 1,
+            waitMicros = waitMicros + event.durationMicros,
+            active = active + if (event.outcome == DatabaseOutcome.SUCCESS) 1 else 0,
+            acquired = acquired + if (event.outcome == DatabaseOutcome.SUCCESS) 1 else 0,
+            timeouts = timeouts + if (event.outcome == DatabaseOutcome.TIMEOUT) 1 else 0,
+            cancelled = cancelled + if (event.outcome == DatabaseOutcome.CANCELLED) 1 else 0,
+        )
+        PoolChange.WAITING -> copy(waiting = waiting + 1)
+        PoolChange.RELEASED -> copy(active = active - 1)
+        PoolChange.IDLE_ADDED -> copy(idle = idle + 1)
+        PoolChange.IDLE_REMOVED -> copy(idle = idle - 1)
+        PoolChange.OPENED -> copy(opened = opened + 1)
+        PoolChange.RETIRED -> copy(retired = retired + 1)
+        PoolChange.OPEN_FAILED -> copy(openFailures = openFailures + 1)
+        else -> error("Expected connection pool metrics")
+    }
+}
 
 /** 一个监控出口的数据库累计值。保存点单独统计，避免把局部成功当作事务提交。 */
 data class DatabaseMetrics(
@@ -69,23 +89,8 @@ data class DatabaseMetrics(
                 transactionTimeouts = transactionTimeouts + if (event.outcome == DatabaseOutcome.TIMEOUT) 1 else 0,
             )
         }
-        is PoolCapacity -> copy(pool = pool.copy(capacity = pool.capacity + event.delta))
-        is PoolWait -> copy(pool = pool.copy(
-            waiting = pool.waiting - 1,
-            waitMicros = pool.waitMicros + event.durationMicros,
-            active = pool.active + if (event.outcome == DatabaseOutcome.SUCCESS) 1 else 0,
-            acquired = pool.acquired + if (event.outcome == DatabaseOutcome.SUCCESS) 1 else 0,
-            timeouts = pool.timeouts + if (event.outcome == DatabaseOutcome.TIMEOUT) 1 else 0,
-            cancelled = pool.cancelled + if (event.outcome == DatabaseOutcome.CANCELLED) 1 else 0,
-        ))
-        PoolChange.WAITING -> copy(pool = pool.copy(waiting = pool.waiting + 1))
-        PoolChange.RELEASED -> copy(pool = pool.copy(active = pool.active - 1))
-        PoolChange.IDLE_ADDED -> copy(pool = pool.copy(idle = pool.idle + 1))
-        PoolChange.IDLE_REMOVED -> copy(pool = pool.copy(idle = pool.idle - 1))
-        PoolChange.OPENED -> copy(pool = pool.copy(opened = pool.opened + 1))
-        PoolChange.RETIRED -> copy(pool = pool.copy(retired = pool.retired + 1))
-        PoolChange.OPEN_FAILED -> copy(pool = pool.copy(openFailures = pool.openFailures + 1))
         PoolChange.INTERCEPTOR_FAILED -> copy(interceptorFailures = interceptorFailures + 1)
+        else -> copy(pool = pool.record(event))
     }
 
     internal fun writeFields(line: LogLine) = with(line) {

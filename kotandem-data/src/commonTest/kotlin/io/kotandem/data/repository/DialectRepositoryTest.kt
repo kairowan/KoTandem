@@ -49,6 +49,29 @@ class DialectRepositoryTest {
     }
 
     @Test
+    fun singleColumnUpdateReusesSqlWithoutRetainingParametersOrBypassingGuards() = runTest {
+        val table = SqlTable(
+            "items", id, listOf(id, name, deleted, updatedAt), setOf(name),
+            ManagedColumns(deleted = deleted, updatedAt = updatedAt),
+        ) { long("id") to text("name") }
+        for (dialect in listOf(PostgresDialect, SqliteDialect)) {
+            val session = RecordingSession(dialect)
+            session.onFetch = { _, args -> SqlResult(table.names, listOf(listOf(args[1], args[0], "0", "1000"))) }
+            val repository = session.repository(table)
+            assertEquals(1L to "Ada", repository.updateById(1L) { set(name, "Ada") })
+            assertEquals(7L to "Lin", session.repository(table).updateById(7L) { set(name, "Lin") })
+            val sql = session.calls.first().first
+            assertSame(sql, session.calls.last().first)
+            assertContains(sql, "\"updated_at\" = ${dialect.currentTimestampMillis()}")
+            assertContains(sql, "WHERE \"id\" = ${dialect.placeholder(2)} AND \"deleted\" = FALSE RETURNING")
+            assertFailsWith<IllegalArgumentException> { repository.updateById(2L, 1L) { set(name, "x") } }
+            assertFailsWith<IllegalArgumentException> { repository.updateById(2L) { set(deleted, true) } }
+            assertFailsWith<IllegalArgumentException> { repository.updateById(2L) {} }
+            assertEquals(2, session.calls.size)
+        }
+    }
+
+    @Test
     fun updatesShareOnlyUnboundTableMetadataAcrossSessions() = runTest {
         val table = SqlTable(
             "items", id, listOf(id, name, deleted, version), setOf(name),

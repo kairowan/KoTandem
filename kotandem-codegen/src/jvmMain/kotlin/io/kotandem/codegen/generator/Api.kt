@@ -45,9 +45,16 @@ internal data class Method(
     val deprecatedSince: String? = null,
     val deprecatedReplacement: String? = null,
     val errorCodes: List<String> = emptyList(),
+    val syncedQuery: SyncedQuerySpec? = null,
 ) {
     val request = name.replaceFirstChar { it.uppercaseChar() }
 }
+
+/** 编译期 `@SyncedQuery` 声明，描述离线同步实体名和缓存键参数。 */
+internal data class SyncedQuerySpec(
+    val entity: String,
+    val keyParam: String?,
+)
 
 /** HTTP 动词与最终路径模板，路径已包含接口 Group 前缀。 */
 internal data class HttpSpec(val verb: String, val path: String)
@@ -66,6 +73,7 @@ internal data class Param(
 )
 
 private const val ANNOTATION = "io.kotandem.contract.codec.RpcMethod"
+private const val SYNCED_QUERY_ANNOTATION = "io.kotandem.contract.codec.SyncedQuery"
 private const val ERROR_CODES_ANNOTATION = "io.kotandem.contract.error.ErrorCodes"
 private const val ROUTE_PACKAGE = "io.kotandem.contract.route"
 private const val RESPONSE_PACKAGE = "io.kotandem.contract.response"
@@ -473,6 +481,7 @@ private fun parseMethod(
     val apiVersion = parseApiVersion(fn.annotationEntries, imports, name) ?: settings.apiVersion
     val deprecated = parseDeprecatedApi(fn.annotationEntries, imports, name)
     val errorCodes = (settings.errorCodes + parseErrorCodes(fn.annotationEntries, imports, name)).distinct().sorted()
+    val syncedQuery = parseSyncedQuery(fn.annotationEntries, imports, name, streaming, params)
     require(!streaming || responseCodec == null) { "$name: response format applies to unary calls only" }
     require(
         !(policy.anonymous && (
@@ -498,6 +507,7 @@ private fun parseMethod(
         deprecatedSince = deprecated?.first,
         deprecatedReplacement = deprecated?.second,
         errorCodes = errorCodes,
+        syncedQuery = syncedQuery,
     )
 }
 
@@ -703,7 +713,7 @@ private fun parsePolicy(fn: KtNamedFunction, imports: Map<String, String>): Sema
     for (entry in fn.annotationEntries) {
         val name = entry.shortName?.asString() ?: continue
         if (name == "RpcMethod" || name in httpAnnotations || name in responseAnnotations ||
-            name == "ApiVersion" || name == "DeprecatedApi" || name == "ErrorCodes"
+            name == "ApiVersion" || name == "DeprecatedApi" || name == "ErrorCodes" || name == "SyncedQuery"
         ) continue
         val expected = semanticAnnotations[name] ?: throw IllegalArgumentException("Unsupported RPC annotation: $name")
         require(imports[name] == expected && entry.typeReference?.text == name) {
@@ -749,6 +759,54 @@ private fun KtAnnotationEntry.stringArguments(): List<String> {
         }
         value
     }
+}
+
+private val syncedEntityPattern = Regex("[a-z][a-z0-9._-]{0,63}")
+
+private fun parseSyncedQuery(
+    entries: List<KtAnnotationEntry>,
+    imports: Map<String, String>,
+    context: String,
+    streaming: Boolean,
+    params: List<Param>,
+): SyncedQuerySpec? {
+    val matched = entries.filter { it.shortName?.asString() == "SyncedQuery" }
+    if (matched.isEmpty()) return null
+    require(matched.size == 1) { "$context: duplicate @SyncedQuery" }
+    require(streaming) { "$context: @SyncedQuery requires a streaming Flow<T> method" }
+    val entry = matched.single()
+    requireAnnotationImport(entry, "SyncedQuery", SYNCED_QUERY_ANNOTATION, imports, context)
+    var entity: String? = null
+    var keyParam: String? = null
+    for ((index, argument) in entry.valueArguments.withIndex()) {
+        val argName = argument.getArgumentName()?.asName?.asString()
+        val value = argumentString(argument, context)
+        when {
+            argName == "entity" || (argName == null && index == 0) -> {
+                require(entity == null) { "$context: duplicate @SyncedQuery entity" }
+                entity = value
+            }
+            argName == "keyParam" || (argName == null && index == 1) -> {
+                require(keyParam == null) { "$context: duplicate @SyncedQuery keyParam" }
+                keyParam = value
+            }
+            else -> throw IllegalArgumentException("$context: unsupported @SyncedQuery argument: $argName")
+        }
+    }
+    val resolvedEntity = requireNotNull(entity) { "$context: @SyncedQuery requires an entity literal" }
+    require(syncedEntityPattern.matches(resolvedEntity)) { "$context: invalid @SyncedQuery entity '$resolvedEntity'" }
+    val resolvedKeyParam = when {
+        !keyParam.isNullOrEmpty() -> {
+            require(params.any { it.name == keyParam }) {
+                "$context: @SyncedQuery keyParam '$keyParam' does not match any method parameter"
+            }
+            keyParam
+        }
+        params.size == 1 -> params.single().name
+        params.isEmpty() -> null
+        else -> throw IllegalArgumentException("$context: @SyncedQuery with multiple parameters requires explicit keyParam")
+    }
+    return SyncedQuerySpec(entity = resolvedEntity, keyParam = resolvedKeyParam)
 }
 
 internal fun renderType(

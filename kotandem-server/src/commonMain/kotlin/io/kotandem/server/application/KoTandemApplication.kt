@@ -20,6 +20,7 @@ import io.kotandem.core.lifecycle.pluginOrder
 import io.kotandem.core.lifecycle.withModules
 import io.kotandem.core.lifecycle.withPlugins
 import io.kotandem.rpc.call.Bindings
+import io.kotandem.server.transport.EngineOverride
 import io.kotandem.server.transport.kotandem
 import io.kotandem.server.transport.toServerLimits
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +29,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -150,6 +152,16 @@ class KoTandemApplication internal constructor(
         summary = render
     }
 
+    @OptIn(io.ktor.utils.io.InternalAPI::class)
+    private var selectedEngine: EngineOverride? = null
+
+    /** 由可选 Native 传输在启动前登记。预检不会绑定套接字。 */
+    @io.ktor.utils.io.InternalAPI
+    fun engine(transport: EngineOverride) {
+        check(!launched && selectedEngine == null) { "Duplicate or late engine registration" }
+        selectedEngine = transport
+    }
+
     /** 自定义运行入口，用于需要协同管理监听器或后台任务的应用。 */
     fun start(run: suspend Services.() -> Unit) {
         check(action == null) { "Duplicate application entry point" }
@@ -203,10 +215,13 @@ class KoTandemApplication internal constructor(
         reloadable = source
     }
 
-    /** 启动标准 RPC 服务，自动装配插件中间件、插件路由与业务路由。 */
+    /** 启动标准 RPC 服务，自动装配插件中间件、插件路由、静态资源托管与开发控制台 UI。 */
     fun routes(authenticate: suspend (String) -> Principal?, bind: Bindings.(Services) -> Unit) {
         start {
             val services = this
+            val staticConfig = runCatching { services[io.kotandem.server.plugin.StaticFilesConfigKey] }.getOrNull()
+            val devStudio = runCatching { services[io.kotandem.server.plugin.DevStudioConfigKey] }.getOrNull()
+            val devUi = if (devStudio != null && devStudio.enableUi) devStudio.uiPath to devStudio.path else null
             kotandem(
                 port = server.port,
                 host = server.host,
@@ -214,6 +229,8 @@ class KoTandemApplication internal constructor(
                 authenticate = authenticate,
                 limits = server.toServerLimits(),
                 defaultResponseCodec = defaultResponseCodec,
+                staticFiles = staticConfig,
+                devStudioUi = devUi,
                 onReady = { writeEvent("""{"event":"server.ready","port":$it}""") },
             ) {
                 applyPluginMiddleware(this, services)
@@ -223,6 +240,7 @@ class KoTandemApplication internal constructor(
         }
     }
 
+    @OptIn(io.ktor.utils.io.InternalAPI::class)
     internal suspend fun launch(checkOnly: Boolean) {
         launched = true
         val entry = checkNotNull(action) { "Missing application entry point" }
@@ -251,7 +269,8 @@ class KoTandemApplication internal constructor(
                     coroutineScope {
                         val watcher = startWatcher(this)
                         try {
-                            entry(services)
+                            val engine = selectedEngine
+                            if (engine == null) entry(services) else withContext(engine) { entry(services) }
                         } finally {
                             watcher?.cancel()
                         }
@@ -287,7 +306,8 @@ class KoTandemApplication internal constructor(
 }
 
 private fun writeEvent(line: String) {
-    println(line)
+    // 和监控共用标准输出，Native 端将换行与正文合并为一次写入。
+    print("$line\n")
     flushApplicationOutput()
 }
 

@@ -7,6 +7,7 @@ import io.kotandem.offline.store.InMemoryLocalStore
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /**
  * Project Name: KoTandem
@@ -19,12 +20,15 @@ class GreetingClientTest {
         val store = InMemoryLocalStore()
         val repository = OfflineRepository(store, StringOfflineCodec)
         repository.writeThrough("demo", "greeting:KoTandem", "Hello, KoTandem!", version = 1L)
-        val client = GreetingClient("http://127.0.0.1:8080", tokenProvider = { null }, store = store)
-        try {
-            val result = client.cachedHello("demo", "KoTandem", FetchPolicy.CACHE_ONLY)
-            assertEquals("Hello, KoTandem!", result)
-        } finally {
-            client.close()
+        GreetingClient(
+            baseUrl = "http://127.0.0.1:@port@",
+            tokenProvider = { error("Unexpected network access") },
+            store = store,
+        ).use { client ->
+            assertNull(client.lastGreeting("other", "KoTandem"))
+            assertNull(client.lastGreeting("demo", "missing"))
+            assertEquals("Hello, KoTandem!", client.lastGreeting("demo", "KoTandem"))
+            assertEquals("Hello, KoTandem!", client.cachedHello("demo", "KoTandem", FetchPolicy.CACHE_ONLY))
         }
     }
 }

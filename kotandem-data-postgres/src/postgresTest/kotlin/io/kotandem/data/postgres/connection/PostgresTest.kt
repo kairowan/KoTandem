@@ -199,6 +199,90 @@ class PostgresTest {
     }
 
     @Test
+    fun preparedTransactionRebindsAndForgetsPlansAfterSessionReset(): Unit = runBlocking {
+        val first = "SELECT $1::text, prepare_time FROM pg_prepared_statements WHERE name = 'kotandem_tx_0'"
+        val second = "SELECT $1::int, $2::text"
+        val db = postgresAsync(info, capacity = 1, reusableTransaction = listOf(first, second),
+            prepareReusableTransaction = true)
+        try {
+            suspend fun execute(value: String) = db.transaction(isolation = Isolation.READ_COMMITTED) {
+                val row = query(first, value).single()
+                assertEquals(value, row[0])
+                assertEquals(listOf("42", value), query(second, "42", value).single())
+                checkNotNull(row[1])
+            }
+            val preparedAt = execute("first")
+            assertEquals(preparedAt, execute("中文 ' ?"))
+            // 读出两条已准备的语句，额外查询使下次借用必须重置。
+            val count = "SELECT count(*) FROM pg_prepared_statements WHERE name IN ('kotandem_tx_0','kotandem_tx_1')"
+            assertEquals("2", db.transaction { query(count).single().single() })
+            assertEquals("0", db.transaction { query(count).single().single() })
+            assertNotEquals(preparedAt, execute("after reset"))
+            assertFailsWith<IllegalStateException> {
+                db.transaction(isolation = Isolation.READ_COMMITTED) {
+                    query(first, "rollback")
+                    error("abort")
+                }
+            }
+            assertEquals("0", db.transaction { query(count).single().single() })
+            execute("after rollback")
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun transactionReuseRequiresExactSequenceAndConfirmedCommit(): Unit = runBlocking {
+        // 仅在隔离测试里故意留下标记，用它观察 DISCARD ALL。真实复用清单禁止修改会话设置。
+        val marker = "SELECT set_config('application_name', $1, false)"
+        val read = "SELECT $1::text"
+        for (async in listOf(true, false)) {
+            val approved = mutableListOf(marker, read)
+            val db = postgres(info, capacity = 1, nonBlocking = async, reusableTransaction = approved)
+            approved.clear()
+            try {
+                suspend fun observed() = db.transaction {
+                    query("SELECT current_setting('application_name')").single().single()
+                }
+                val original = observed()
+                db.transaction(isolation = Isolation.READ_COMMITTED) {
+                    query(marker, "matched")
+                    assertEquals("bound", query(read, "bound").single().single())
+                }
+                assertEquals("matched", observed())
+                assertEquals(original, observed())
+                for (steps in listOf(listOf(marker), listOf(read, marker), listOf(marker, read, read),
+                    listOf(marker, "$read "), listOf(read, marker, read))) {
+                    db.transaction(isolation = Isolation.READ_COMMITTED) {
+                        for (sql in steps) query(sql, "unexpected")
+                    }
+                    assertEquals(original, observed())
+                }
+                db.transaction {
+                    query(marker, "wrong_isolation")
+                    query(read, "ok")
+                }
+                assertEquals(original, observed())
+                assertFailsWith<IllegalStateException> {
+                    db.transaction(isolation = Isolation.READ_COMMITTED) {
+                        query(marker, "rolled_back")
+                        query(read, "ok")
+                        error("rollback")
+                    }
+                }
+                assertEquals(original, observed())
+                db.transaction(isolation = Isolation.READ_COMMITTED) {
+                    query(marker, "nested")
+                    db.transaction(propagation = Propagation.NESTED) { query(read, "ok") }
+                }
+                assertEquals(original, observed())
+            } finally {
+                db.close()
+            }
+        }
+    }
+
+    @Test
     fun primaryKeyReuseRebindsValuesChangesProjectionAndResetsDirtySessions(): Unit = runBlocking {
         val id = Column<String>("id", SqlParameter::text)
         val name = Column<String>("username", SqlParameter::text)

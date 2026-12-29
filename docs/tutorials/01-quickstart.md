@@ -1,35 +1,36 @@
 # 教程 01：5 分钟跑通全栈应用
 
-在本章里，你会从零创建一个完整的 KoTandem 全栈项目：一边是**不依赖 JVM 的 Kotlin/Native 原生后端**，另一边是**共享契约与离线逻辑的 KMP 客户端（附带 Android App 与 iOS SwiftUI 壳）**。整个过程只需要两条 CLI 命令。
+生成一个 Kotlin/Native 后端和两个共用 Compose Multiplatform 页面的应用。开发机需要 JDK 17 或更高版本。联调命令使用 JVM 启动后端，生产构建仍可生成 Native 可执行文件。
 
-> [!TIP]
-> **前置环境**：JDK 17+（仅在开发机运行 Gradle 与代码生成器，生产服务端不需要 JVM）、Python 3；在 macOS 上构建 Native/iOS 需要 Xcode；构建 Android APK 需要已配置 Android SDK。
-
-## 第一步：用一条命令初始化全栈工程
-
-在 KoTandem 仓库根目录运行 `kotandem init`，使用 `--preset fullstack` 预设一次性拉起全部 5 个模块：
+## 第一步　生成并启动工程
 
 ```sh
-./kotandem init ../my-shop --package dev.example.shop --preset fullstack
+./kotandem init ../my-shop --package dev.example.shop --preset fullstack --sdk-mode maven
 cd ../my-shop
+export KOTANDEM_TOKEN="$(openssl rand -hex 16)"
+printf '%s' "$KOTANDEM_TOKEN" | pbcopy  # macOS
+./build.sh run
 ```
 
-初始化完成后，目录结构非常清晰，每一层职责都直接映射为独立模块：
+保留第一终端。在第二终端进入同一个 `my-shop` 目录，选择平台运行。两端共用 `mobile/src/commonMain` 下的 Compose 页面。
+
+- **Android** 在 Android Studio 用 **File → Open** 打开含 `settings.gradle.kts` 的工程根目录。安装 SDK Platform 37 和 Platform-Tools，等待同步并用 Device Manager 启动模拟器。执行 `./build.sh run-android` 自动转发、安装和启动。使用 IDE 的 Run 按钮时，先执行 `adb reverse tcp:18080 tcp:18080`，然后选择 `android` 模块。
+- **iOS** 在 Apple Silicon Mac 上安装完整 Xcode 并创建 iPhone 模拟器。执行 `./build.sh run-ios`，或直接打开 `ios/MyShop.xcodeproj`，选择 iPhone 模拟器后按 **⌘R**。
+
+把同一个临时令牌粘贴到应用，点击 **Call backend**。可用 `curl http://127.0.0.1:18080/healthz` 检查本地后端。Linux 上可用 `wl-copy` 代替 `pbcopy`。
 
 ```text
 my-shop/
-├── contract/   # 共享契约：@RpcMethod / @Get 接口、DTO、校验约束与 contract.json 基线
-├── server/     # Kotlin/Native 原生服务端：业务 Service、数据库仓储、SQL 迁移与入口 Main.kt
-├── client/     # KMP 共享库：JVM / Native / iOS / XCFramework + 离线缓存与写队列
-├── android/    # Android Application 宿主：RoomLocalStore + Keystore + WorkManager + MainActivity
-├── ios/        # iOS SwiftUI 壳：直接对接导出的 MyShopClient.xcframework
-├── config/     # application.yaml 服务端配置
+├── contract/   # GreetingApi, contract.json
+├── server/     # GreetingService, SQL, JVM + Kotlin/Native
+├── client/     # GreetingClient, offline cache, XCFramework
+├── mobile/     # commonMain → GreetingApp, GreetingScreen, GreetingState
+├── android/    # MainActivity, Room, Keystore, WorkManager
+├── ios/        # MyShop.xcodeproj
+├── config/
 ├── kotandem.yaml
 └── build.sh
 ```
-
-> [!NOTE]
-> 如果你只需要纯后端或不需要移动端宿主壳，可以把 `--preset fullstack` 换成 `--preset kmp-mobile`（仅共享库）、`--preset backend --db postgres` 或默认的最简 `minimal`。也可以在 [在线初始化向导](../../initializer/) 里可视化勾选组合。
 
 ## 第二步：看懂最小的一条调用链路
 
@@ -38,12 +39,10 @@ my-shop/
 ```kotlin title="contract/src/commonMain/kotlin/dev/example/shop/contract/api/GreetingApi.kt"
 package dev.example.shop.contract.api
 
-import io.kotandem.contract.codec.ReadOnly
 import io.kotandem.contract.codec.RpcMethod
 
 interface GreetingApi {
     @RpcMethod("v1.greeting.hello") // @tip: 稳定路由名同时写入 `contract.json`，客户端与服务端共享此路径 `POST /rpc/v1.greeting.hello`
-    @ReadOnly // @tip: 声明该接口无业务副作用，供契约清单、OpenAPI 与调用策略读取
     suspend fun hello(name: String): String // @tip: 编译期零反射生成 `RemoteGreetingApi` 客户端挂起函数与 `bindGreetingApi` 服务端绑定
 }
 ```
@@ -54,9 +53,9 @@ interface GreetingApi {
 2. **服务端路由绑定 `bindGreetingApi`**：放入 `:server`，把 HTTP/RPC 请求反序列化、做边界校验后转发给你的 `GreetingService`。
 3. **契约清单 `contract.json`**：用于兼容性门禁、OpenAPI 3.1 导出，以及 TypeScript / Swift 客户端生成。
 
-再看服务端入口 `server/src/nativeMain/kotlin/dev/example/shop/server/bootstrap/Main.kt`，同样没有繁琐的框架样板：
+再看服务端入口 `server/src/commonMain/kotlin/dev/example/shop/server/bootstrap/Main.kt`，同样没有繁琐的框架样板：
 
-```kotlin title="server/src/nativeMain/kotlin/dev/example/shop/server/bootstrap/Main.kt"
+```kotlin title="server/src/commonMain/kotlin/dev/example/shop/server/bootstrap/Main.kt"
 fun main(args: Array<String>) = kotandemApplication(args) { // @tip: 原生应用入口：自动加载 `config/application.yaml`、执行启动预检并管理优雅停机
     val token = configuration.demoToken(server) // @tip: 从环境变量 `KOTANDEM_TOKEN` 读取演示令牌，不会出现在日志中
     install { installGeneratedModules() } // @tip: 编译期静态生成的 DI 模块装配，无运行时反射扫描
@@ -74,59 +73,33 @@ fun main(args: Array<String>) = kotandemApplication(args) { // @tip: 原生应�
 ../KoTandem/kotandem generate feature product --full
 ```
 
-你会看到它一口气创建并接好了 9 个核心文件：
+生成的 9 个文件分别负责契约、服务端、存储和客户端。
 
 - `contract/.../ProductApi.kt` & `ProductDto.kt`：共享接口与传输对象
 - `server/.../ProductService.kt`：服务端实现与边界校验
 - `server/.../ProductEntity.kt` & `ProductRepository.kt`：声明式实体与仓储
 - `server/sql/002_create_products.sql`：带 `BEGIN; ... COMMIT;` 事务包络的建表脚本
 - `client/.../ProductClient.kt`：已接入 `OfflineRepository` 与 `OfflineWriteQueue` 的多端门面
-- `client/.../ProductClientTest.kt` & `server/.../ProductServiceTest.kt`：双端单测骨架
+- `client/.../ProductClientTest.kt` & `server/.../ProductServiceTest.kt`，分别验证离线行为和服务端增删改查
 
-## 第四步：编译原生后端与移动端产物
+重复运行相同命令会复用文件和迁移编号。若先前生成过基础版，追加 `--full` 可以升级未修改的示例服务和测试。遇到内容冲突时，CLI 会在写入前停止。
 
-在 `my-shop/` 目录直接运行内置的 `./build.sh`：
+默认只对外提供 `getProduct`。新建的内存仓储没有记录，查询会返回 `NOT_FOUND`。可以从 `ProductServiceTest.kt` 查看保存和删除的示例。使用真实数据库前，审核并执行 SQL，再向服务注入 `GeneratedProductRepository(database)`。
 
-:::tabs
-=== 构建原生后端 + 测试
-```sh title="macOS / Linux 开发机"
-./build.sh # @tip: 链接无 JVM 原生二进制 `server.kexe`、运行契约兼容检查并执行 KMP 客户端单测
-```
-=== 打包 Android APK
-```sh title="需要已配置 Android SDK"
-./build.sh android # @tip: 仅在传入 `-PkoAndroid=true` 时加载 AGP，产出 `android/build/outputs/apk/debug/android-debug.apk`
-```
-=== 导出 iOS XCFramework
-```sh title="macOS + Xcode"
-./build.sh xcframework # @tip: 编译 `iosArm64` + `iosSimulatorArm64` 并打包静态 `MyShopClient.xcframework`
-```
-:::
+`cachedProduct` 默认优先请求网络，只有超时、断网或服务暂时不可用时才回退到同一账户的有效缓存。鉴权失败和记录不存在会直接返回错误。
 
-## 第五步：启动原生后端并测试调用
+## 第四步　构建和测试
 
-给演示环境设置一个临时令牌后，直接运行刚链接好的原生二进制（macOS ARM64 为例；Linux 将 `macosArm64` 改为 `linuxX64`）：
+在生成的工程根目录执行。下列命令只构建和测试，安装启动见第一步。
 
 ```sh
-export KOTANDEM_TOKEN="$(openssl rand -hex 32)"
-./server/build/bin/macosArm64/debugExecutable/server.kexe 8080 &
+./build.sh fast          # JVM tests
+./build.sh               # Native server + client tests
+./build.sh android       # Android debug APK
+./gradlew :mobile:testAndroidHostTest  # shared UI state tests
+./build.sh ios           # iOS Simulator .app
+./build.sh xcframework   # standalone client SDK
 ```
-
-看到 JSON 日志打印 `server.ready` 后，就可以用 `curl`（或打开 [在线调试台](../../debugger/)）直接调用刚生成的 `product` 接口：
-
-```sh
-curl -sS -X POST "http://127.0.0.1:8080/rpc/v1.product.get" \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $KOTANDEM_TOKEN" \
-  -d '{"id":"sku-001"}'
-```
-
-返回：
-
-```json
-{"id":"sku-001","name":"sku-001"}
-```
-
-同时，你也可以直接把 `android-debug.apk` 安装到 Android 模拟器，默认已指向 `http://10.0.2.2:8080`，点击按钮即可演示 Room 离线优先读取与 WorkManager 后台同步。
 
 ---
 

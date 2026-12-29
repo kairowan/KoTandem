@@ -15,7 +15,6 @@ import io.kotandem.data.transaction.PrimaryKeyRead
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointerVar
-import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
@@ -29,6 +28,7 @@ import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
@@ -40,7 +40,6 @@ import kotlinx.coroutines.yield
 import platform.posix.EINTR
 import platform.posix.POLLIN
 import platform.posix.POLLOUT
-import platform.posix.errno
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.time.TimeSource
 
@@ -53,30 +52,44 @@ private const val POLLING_WRITING = 2
 private const val POLLING_OK = 3
 private const val POLLING_ACTIVE = 4
 
-private fun pollSocket(handle: COpaquePointer, events: Int, timeoutMillis: Int): Int = memScoped {
-    val fd = pq.socket(handle)
-    if (fd < 0) throw DatabaseUnavailable()
-    val revents = alloc<IntVar>()
-    val count = kt_poll_fd(fd, events, timeoutMillis, revents.ptr)
-    if (count < 0 && errno != EINTR) throw DatabaseUnavailable()
-    // 断线和挂起事件交还 libpq 处理，保留其建连切换及 SQLSTATE 分类。
-    if (count > 0) revents.value else 0
+/** 事件循环调度器可在自身的就绪队列中等待 libpq 读取。仅在挂起期间借用描述符，不读取或关闭它。 */
+interface PostgresReadWaiter {
+    suspend fun awaitReadable(fd: Int)
 }
 
-/** 普通池已经在 IO 上运行，其他调度器和流式调用仍需切换到 IO 等待。 */
+private fun pollSocket(handle: COpaquePointer, events: Int, timeoutMillis: Int): Int {
+    val fd = pq.socket(handle)
+    if (fd < 0) throw DatabaseUnavailable()
+    val ready = kt_poll_fd(fd, events, timeoutMillis)
+    if (ready == -EINTR) return 0
+    if (ready < 0) throw DatabaseUnavailable()
+    // 断线和挂起事件交还 libpq 处理，保留其建连切换及 SQLSTATE 分类。
+    return ready
+}
+
+/** 普通池专用线程可就地短轮询，其他调度器和流式调用仍需切换到 IO 等待。 */
 private suspend fun awaitSocket(handle: COpaquePointer, events: Int, selector: SocketSelector? = null): Int {
     // 短查询就绪时立即返回，超过 1 ms 的读等待交给池内共享的事件队列。
     val timeout = if (selector == null) SOCKET_WAIT_MILLIS else 1
     val context = currentCoroutineContext()
-    val ready = if (context[ContinuationInterceptor] === Dispatchers.IO) {
+    val dispatcher = context[ContinuationInterceptor]
+    if (events == POLLIN && dispatcher is PostgresReadWaiter) {
+        context.ensureActive()
+        val fd = pq.socket(handle)
+        if (fd < 0) throw DatabaseUnavailable()
+        dispatcher.awaitReadable(fd)
+        context.ensureActive()
+        return POLLIN
+    }
+    val ready = if (dispatcher === Dispatchers.IO || selector != null && dispatcher === selector.workerDispatcher) {
         context.ensureActive()
         pollSocket(handle, events, timeout)
     } else {
         withContext(Dispatchers.IO) { pollSocket(handle, events, timeout) }
     }
     if (ready == 0) {
-        if (selector != null) selector.await(pq.socket(handle), events)
-        yield()
+        // 就绪通知已经恢复等待协程，避免持有行锁时再排一次调度队列。
+        if (selector != null) selector.await(pq.socket(handle), events) else yield()
     }
     return ready
 }
@@ -92,11 +105,13 @@ internal fun openAsyncConnection(
     info: String,
     reusePrimaryKeyReads: Boolean = false,
     selector: SocketSelector? = null,
+    approved: List<String> = emptyList(),
+    plans: List<String> = emptyList(),
 ): AsyncPostgresConnection {
     val handle = openConnection(info)
     try {
         if (pq.setNonBlocking(handle, 1) != 0) throw DatabaseUnavailable()
-        return AsyncPostgresConnection(handle, reusePrimaryKeyReads, selector)
+        return AsyncPostgresConnection(handle, reusePrimaryKeyReads, selector, approved, plans)
     } catch (error: Throwable) {
         pq.finish(handle)
         throw error
@@ -148,17 +163,25 @@ internal class AsyncPostgresConnection(
     handle: COpaquePointer,
     reusePrimaryKeyReads: Boolean = false,
     private val selector: SocketSelector? = null,
-) : PostgresConnection(handle, reusePrimaryKeyReads), AsyncSqlConnection {
+    approved: List<String> = emptyList(),
+    private val plans: List<String> = emptyList(),
+) : PostgresConnection(handle, reusePrimaryKeyReads, approved), AsyncSqlConnection {
     private var pending = false
     private var unusable = false
+    // 匹配只会顺序前进。准备状态属于当前 PGconn，DISCARD ALL 会删除全部具名计划。
+    private var prepared = 0
 
     /** 仅供专用连接池在归还时检查是否仍处于可复用的空闲状态；下一次借用还会执行 DISCARD ALL。 */
     internal fun isReusableSession(): Boolean =
         !unusable && pq.status(handle) == CONNECTION_OK && pq.transactionStatus(handle) == IDLE
 
+    override fun readyForReadOn(dispatcher: CoroutineDispatcher): Boolean =
+        dispatcher is PostgresReadWaiter && reusePrimaryKeyReads && isReusableSession() && cleanSession()
+
     override suspend fun prepareForReuseAsync(): Boolean {
         if (unusable || pq.status(handle) != CONNECTION_OK || pq.transactionStatus(handle) != IDLE) return false
-        if (cleanReadSession()) return true
+        if (cleanSession()) return true
+        prepared = 0
         try {
             executeAsync("DISCARD ALL")
         } catch (failure: DatabaseException) {
@@ -175,6 +198,7 @@ internal class AsyncPostgresConnection(
 
     override suspend fun beginAsync(isolation: Isolation) {
         executeAsync(beginStatement(isolation))
+        started(isolation)
     }
 
     override suspend fun savepointAsync(depth: Int) {
@@ -266,7 +290,7 @@ internal class AsyncPostgresConnection(
         } catch (error: Throwable) {
             if (pending) {
                 val recovery = try {
-                    withContext(NonCancellable) { recoverCancelledQuery() }
+                    withContext(NonCancellable + Dispatchers.IO) { recoverCancelledQuery() }
                     null
                 } catch (failure: Throwable) {
                     failure
@@ -367,17 +391,18 @@ internal class AsyncPostgresConnection(
     }
 
     private suspend fun awaitResultOrNull(): COpaquePointer? {
+        // 已缓存的结果直接取走。等待套接字就绪后须先消费输入，重复检查 busy 不会读取网络。
+        if (pq.busy(handle) == 0) return pq.getResult(handle)
         var reads = 0
-        while (pq.busy(handle) != 0) {
+        while (true) {
             currentCoroutineContext().ensureActive()
             if (pq.consume(handle) != 1) {
                 unusable = true
                 throw DatabaseUnavailable()
             }
-            if (pq.busy(handle) != 0) {
-                awaitSocket(handle, POLLIN, selector)
-                if (++reads % 16 == 0) yield()
-            }
+            if (pq.busy(handle) == 0) break
+            awaitSocket(handle, POLLIN, selector)
+            if (++reads % 16 == 0) yield()
         }
         return pq.getResult(handle)
     }
@@ -631,22 +656,39 @@ internal class AsyncPostgresConnection(
         parameters: List<String?> = emptyList(),
         expectedCommand: String? = null,
         primaryKey: Boolean = false,
+    ): SqlResult = trackCommand(sql, expectedCommand) { index ->
+        executeCommandAsync(sql, parameters, expectedCommand, primaryKey, index)
+    }
+
+    private suspend fun executeCommandAsync(
+        sql: String,
+        parameters: List<String?>,
+        expectedCommand: String?,
+        primaryKey: Boolean,
+        index: Int,
     ): SqlResult {
         val previous = primaryKeyPlan
         primaryKeyPlan = null
         if (unusable) throw DatabaseUnavailable()
         currentCoroutineContext().ensureActive()
         try {
-            // 首次执行由 PQsendQueryParams 一并创建匿名语句，复用时重新绑定本次参数。
+            val plan = if (index < 0) null else plans.getOrNull(index)
+            if (plan != null && index >= prepared) {
+                val sent = memScoped { pq.sendPrepare(handle, plan.cstr.ptr, sql.cstr.ptr, parameters.size, null) }
+                readSentQuery(sent, null)
+                prepared = index + 1
+                currentCoroutineContext().ensureActive()
+            }
             val sent = memScoped {
                 val values = if (parameters.isEmpty()) null else strings(parameters)
-                if (primaryKey && previous == sql) pq.sendQueryPrepared(handle, "".cstr.ptr, 1, values, null, null, 0)
+                val name = plan ?: if (primaryKey && previous == sql) "" else null
+                if (name != null) pq.sendQueryPrepared(handle, parameterText(name), parameters.size, values, null, null, 0)
                 else pq.sendQueryParams(handle, sql.cstr.ptr, parameters.size, null, values, null, null, 0)
             }
             return readSentQuery(sent, expectedCommand)
         } catch (cancelled: CancellationException) {
             val recovery = try {
-                withContext(NonCancellable) { recoverCancelledQuery() }
+                withContext(NonCancellable + Dispatchers.IO) { recoverCancelledQuery() }
                 null
             } catch (failure: Throwable) {
                 failure

@@ -88,27 +88,19 @@ profiles.enqueueAndSchedule("NewName") // @tip: 若 WorkManager 调度抛错，�
 // 3. 多账号退出 / 切换时彻底隔离清理
 profiles.clearLocalAccountData() // @tip: 事务性清除当前账号的缓存、游标、队列与凭证，不影响同设备其他账号
 ```
-=== iOS (SwiftUI + XCFramework)
-```swift title="ios/Sources/GreetingViewModel.swift"
-import MyShopClient // @tip: 直接导入 `./build.sh xcframework` 产出的静态 XCFramework
-
-@MainActor
-final class GreetingViewModel: ObservableObject {
-    @Published var status: String = "Ready"
-    private let client = GreetingClient(baseUrl: "http://127.0.0.1:8080", tokenProvider: { nil })
-
-    func load() async {
-        status = (try? await client.hello(name: "iOS")) ?? "Offline" // @tip: Kotlin suspend 函数直接映射为原生 Swift async/await
-    }
+=== iOS (Compose Multiplatform)
+```kotlin title="mobile/src/iosMain/.../MainViewController.kt"
+fun mainViewController(): UIViewController = ComposeUIViewController {
+    GreetingApp("http://127.0.0.1:18080", "iOS")
 }
 ```
 :::
 
 当用户停留在前台持续订阅（长期持有账号仓储锁）时，后台 Worker 等待短暂窗口后以 `foreground_active` 礼让退出而**不会消耗重试次数**，待前台释放后自动补调。
 
-## 5. iOS SwiftUI 接入
+## 5. 启动 iOS 应用
 
-通过 `./build.sh xcframework` 导出静态 `<App>Client.xcframework` 后，SwiftUI 侧直接以 `async/await` 调用同一个 KMP 共享客户端（完整接入步骤见生成工程中的 `ios/README.md`）。
+打开 `ios/MyShop.xcodeproj` 或执行 `./build.sh run-ios`，Xcode 会自动构建共享 Compose 框架。iOS 示例默认使用内存缓存。若需单独交付客户端 SDK，可执行 `./build.sh xcframework`。
 
 ---
 

@@ -10,12 +10,12 @@ import io.kotandem.core.logging.SqlOperation
 import io.kotandem.core.logging.TransactionFinished
 import io.kotandem.core.logging.TransactionStatus
 import io.kotandem.data.error.TransactionTimeout
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.updateAndGet
 
 /** 只读 SQL 拦截器。回调必须线程安全且不阻塞，不持有驱动或继续执行 SQL 的权限。 */
 interface SqlInterceptor {
@@ -61,11 +61,22 @@ class SqlTelemetry(
     }
 
     internal fun describe(sql: String, parameters: Int, trace: TransactionTrace?, depth: Int): SqlCall {
+        // 生成语句直接匹配带分隔符的关键字，其他写法仍按原有首词规则分类。
+        val operation = when {
+            sql.startsWith("SELECT ") -> SqlOperation.SELECT
+            sql.startsWith("UPDATE ") -> SqlOperation.UPDATE
+            sql.startsWith("INSERT ") -> SqlOperation.INSERT
+            else -> classify(sql)
+        }
+        return SqlCall(operation, parameters, trace?.id, depth)
+    }
+
+    private fun classify(sql: String): SqlOperation {
         val start = sql.indexOfFirst { !it.isWhitespace() }
         var end = start
         if (start >= 0) while (end < sql.length && end - start < 7 && sql[end].isLetter()) end++
         val operation = if (end > start) operations[sql.substring(start, end).uppercase()] else null
-        return SqlCall(operation ?: SqlOperation.OTHER, parameters, trace?.id, depth)
+        return operation ?: SqlOperation.OTHER
     }
 
     internal fun before(call: SqlCall) = notify(hooks) { it.before(call) }
@@ -84,7 +95,8 @@ internal class TransactionTrace(
     val clock: TimeSource,
     private val parent: Long?,
 ) {
-    val id = transactionSequence.updateAndGet { it + 1 }
+    @OptIn(ExperimentalAtomicApi::class)
+    val id = transactionSequence.addAndFetch(1L)
 
     fun finish(start: TimeMark, depth: Int, status: TransactionStatus, outcome: DatabaseOutcome) {
         telemetry.record(TransactionFinished(
@@ -94,7 +106,8 @@ internal class TransactionTrace(
     }
 }
 
-private val transactionSequence = MutableStateFlow(0L)
+@OptIn(ExperimentalAtomicApi::class)
+private val transactionSequence = AtomicLong(0L)
 
 internal fun Throwable.databaseOutcome(): DatabaseOutcome = when (this) {
     is TransactionTimeout, is TimeoutCancellationException -> DatabaseOutcome.TIMEOUT

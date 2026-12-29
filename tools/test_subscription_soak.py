@@ -3,6 +3,8 @@ import argparse
 import http.client
 import json
 import math
+import os
+from pathlib import Path
 import secrets
 import sys
 import time
@@ -97,6 +99,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=["macosArm64", "linuxX64", "linuxArm64"])
     parser.add_argument("--variant", choices=["debug", "release"], default="release")
+    parser.add_argument("--executable", type=Path, help="Use a trusted local Native backend executable")
     parser.add_argument("--seconds", type=float, default=60)
     parser.add_argument("--pause", type=float, default=1)
     parser.add_argument("--ack-delay", type=float, default=0.1)
@@ -105,12 +108,18 @@ def main():
     if not __debug__ or not (math.isfinite(options.seconds) and options.seconds > 0 and
                              0 <= options.pause <= 60 and 0 <= options.ack_delay <= 1 and 1 <= options.batch <= 100):
         parser.error("Enable assertions and use positive seconds, pause 0..60, ACK delay 0..1 and batch 1..100")
+    if options.executable:
+        options.executable = options.executable.resolve()
+        if not options.executable.is_file() or not os.access(options.executable, os.X_OK):
+            parser.error("Expected an executable backend file")
     with isolated_postgres() as (_, info, sql, _):
         for migration in sorted((ROOT / "samples/backend/sql").glob("*.sql")):
             sql("-f", migration)
         token = secrets.token_hex(32)
-        with running_backend(options.target, token, options.variant, postgres=info) as port:
+        with running_backend(options.target, token, options.variant, postgres=info, executable=options.executable) as port:
             result = run(options, port, token)
+    if options.executable:
+        result["backend"] = options.executable.stem
     print(json.dumps(result))
 
 

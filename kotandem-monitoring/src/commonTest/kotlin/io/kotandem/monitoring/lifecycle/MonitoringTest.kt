@@ -34,6 +34,14 @@ class MonitoringTest {
     }
 
     @Test
+    fun decimalFieldsPreserveLimitsAndDoNotRetainDigits() {
+        val line = LogLine()
+        for (value in listOf(Long.MAX_VALUE, 0L, 10L, 9L, -1L, Long.MIN_VALUE)) {
+            assertEquals("{\"n\":$value,\"status\":200}", line.encode { put("n", value); put("status", 200) })
+        }
+    }
+
+    @Test
     fun preservesCountersWhenQueueIsFullOrWriterFails() = runBlocking {
         val lines = mutableListOf<String>()
         var attempts = 0

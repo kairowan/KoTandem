@@ -42,14 +42,39 @@ data class TraceSnapshot(
     fun byTraceId(): Map<String, List<TraceSpan>> = spans.groupBy(TraceSpan::traceId)
 }
 
-internal fun TraceSnapshot.appendSpan(span: TraceSpan, capacity: Int): TraceSnapshot {
-    require(capacity > 0) { "Trace snapshot capacity must be positive" }
-    val removed = (spans.size + 1 - capacity).coerceAtLeast(0)
-    val retained = buildList(spans.size + 1 - removed) {
-        for (index in removed until spans.size) add(spans[index])
-        add(span)
+private const val BLOCK_SIZE = 8
+
+/** 不可变追踪窗口。写入只复制块索引和命中的一块，读取快照时才按完成顺序展开。 */
+internal class TraceWindow private constructor(
+    private val capacity: Int,
+    private val sequence: Long,
+    private val blocks: Array<Array<TraceSpan?>>,
+) {
+    constructor(capacity: Int) : this(
+        capacity.also { require(it > 0) { "Trace snapshot capacity must be positive" } },
+        0L,
+        Array((capacity - 1) / BLOCK_SIZE + 1) { arrayOfNulls(BLOCK_SIZE) },
+    )
+
+    fun append(span: TraceSpan): TraceWindow {
+        val slot = (sequence % capacity).toInt()
+        val index = slot / BLOCK_SIZE
+        val next = blocks.copyOf()
+        next[index] = blocks[index].copyOf().also { it[slot % BLOCK_SIZE] = span }
+        return TraceWindow(capacity, sequence + 1, next)
     }
-    return TraceSnapshot(retained, dropped + removed, sequence + 1)
+
+    fun snapshot(): TraceSnapshot {
+        val size = minOf(sequence, capacity.toLong()).toInt()
+        val dropped = sequence - size
+        val spans = buildList(size) {
+            for (position in dropped until sequence) {
+                val slot = (position % capacity).toInt()
+                add(checkNotNull(blocks[slot / BLOCK_SIZE][slot % BLOCK_SIZE]))
+            }
+        }
+        return TraceSnapshot(spans, dropped, sequence)
+    }
 }
 
 internal const val NANOS_PER_MILLISECOND: Long = 1_000_000L

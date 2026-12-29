@@ -1,19 +1,10 @@
-# @name@ iOS Shell
+# @name@ iOS
 
-本目录提供与 `:client` KMP 共享模块对接的最小 SwiftUI 应用骨架。
+在 Apple Silicon Mac 上安装完整 Xcode、iOS 模拟器运行时和 JDK 17 或更高版本。首次使用请先打开 Xcode 完成组件安装，并在 **Window → Devices and Simulators** 中创建一台 iPhone。
 
-## 1. 导出 XCFramework
+1. 按[根目录说明](../README.md)在第一终端启动后端。
+2. 在工程根目录执行 `./build.sh run-ios`。脚本优先选择已启动的 iPhone，也可用 `IOS_SIMULATOR_UDID` 指定设备。只编译应用用 `./build.sh ios`。
+3. 也可直接打开 [@AppPrefix@.xcodeproj](@AppPrefix@.xcodeproj)，选中 **@AppPrefix@** 和 iPhone 模拟器，按 **⌘R**。Xcode 构建阶段会调用 Gradle 编译共享 UI。
+4. 输入同一演示令牌，点击 **Call backend**。模拟器通过 `http://127.0.0.1:@port@` 访问 Mac 上的后端。
 
-在工程根目录执行：
-
-```sh
-./build.sh xcframework
-```
-
-产物位于：`../client/build/XCFrameworks/release/@Framework@.xcframework`。
-
-## 2. 在 Xcode 中接入
-
-1. 在 Xcode 中新建 iOS App（SwiftUI 生命周期），将 `Sources/` 下的三个 `.swift` 文件加入目标。
-2. 将 `@Framework@.xcframework` 拖入目标的 **Frameworks, Libraries, and Embedded Content**（静态库选 **Do Not Embed**）。
-3. 启动本地原生后端（默认监听 `http://127.0.0.1:8080`），在 iOS Simulator 中运行即可直接联调。
+共享界面位于 `mobile/src/commonMain`，`mobile/src/iosMain` 将它挂载到 UIKit。真机需要配置签名和可访问的 HTTPS 服务地址。单独导出客户端 SDK 才需使用 `./build.sh xcframework`。

@@ -7,7 +7,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runTest
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -38,6 +40,22 @@ class RequestContextTest {
     }
 
     @Test
+    fun timerCoversOnlyDescendantsWithTheSameDeadline() = runTest {
+        val deadline = Deadline.after(50.milliseconds, testScheduler.timeSource)
+        assertFalse(deadline.hasActiveTimer())
+        val result = deadline.runTimedOrNull {
+            assertTrue(deadline.hasActiveTimer())
+            assertTrue(async { deadline.hasActiveTimer() }.await())
+            assertFalse(this@runTest.async { deadline.hasActiveTimer() }.await())
+            assertFalse(deadline.cappedBy(10.milliseconds).hasActiveTimer())
+            withContext(NonCancellable) { assertFalse(deadline.hasActiveTimer()) }
+            "ok"
+        }
+        assertEquals("ok", result)
+        assertFalse(deadline.hasActiveTimer())
+    }
+
+    @Test
     fun identifiersAndProcedureAreValidatedBeforeUse() {
         assertFailsWith<IllegalArgumentException> {
             RequestContext("bad id", "trace", null, "v1.test.read")
@@ -52,8 +70,10 @@ class RequestContextTest {
         assertFalse(RequestIds.isValid("abc\n"))
         assertFalse(RequestIds.isValid("请求"))
         assertFalse(RequestIds.isValid("id/1"))
-        assertTrue(RequestIds.next().matches(Regex("[0-9a-f]{32}")))
-        assertTrue(RequestIds.nextTrace().matches(Regex("[0-9a-f]{32}")))
+        val generated = List(64) { listOf(RequestIds.next(), RequestIds.nextTrace()) }.flatten()
+        val uuid = Regex("[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
+        assertTrue(generated.all(uuid::matches))
+        assertEquals(generated.size, generated.toSet().size)
     }
 
     @Test

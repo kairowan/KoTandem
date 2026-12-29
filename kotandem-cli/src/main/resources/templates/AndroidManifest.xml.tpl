@@ -6,7 +6,7 @@
     <application
         android:allowBackup="false"
         android:label="@name@"
-        android:usesCleartextTraffic="true">
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
             android:name="@pkg@.android.app.MainActivity"
             android:exported="true">

@@ -21,6 +21,7 @@ import io.kotandem.data.transaction.SavepointConnection
 import io.kotandem.data.transaction.SingleReadConnection
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
+import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.MemScope
 import kotlinx.cinterop.alloc
@@ -33,6 +34,7 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.set
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import platform.posix.POLLIN
@@ -54,6 +56,12 @@ internal val pq by lazy { Libpq() }
  * [nonBlocking] 为 true 时使用 libpq 非阻塞查询；false 保留旧的同步驱动路径。
  * [reusePrimaryKeyReads] 仅在直连且生成的主键查询无会话副作用时开启。复用最近一条匿名预编译语句，
  * 连续成功的主键读不重置会话。带有修改会话的视图、函数、RLS 策略或事务代理时应保持默认关闭。
+ * [reusableTransaction] 默认为空。仅在受信任的直连库，逐条审计 SQL、函数、触发器和策略均无会话副作用后，
+ * 可指定一组按顺序精确匹配的参数化 SQL。仅 READ COMMITTED 完整执行并确认提交后，允许下次借用省略 DISCARD ALL。
+ * 任何参数都必须满足此约束。事务代理、临时对象、会话锁、角色或设置变更均不适用。
+ * [prepareReusableTransaction] 仅对非阻塞驱动和非空清单可用。按清单位置在独占连接上准备具名计划，
+ * 首次命中每条语句多一次往返，后续每次重新绑定。清单须使用固定参数类型和结果列，不得管理会话计划。
+ * [workerDispatcher] 须允许阻塞建连和短轮询，归调用方所有，必须在池关闭后才可释放。
  * [streamCapacity] 限制独立流式连接的数量，默认 1；流式查询等待专用名额最多 [acquireTimeoutMillis]，
  * 不占用普通连接池名额，也始终使用独立异步连接而不受 [nonBlocking] 影响。
  */
@@ -68,17 +76,25 @@ fun postgres(
     nonBlocking: Boolean = true,
     streamCapacity: Int = 1,
     reusePrimaryKeyReads: Boolean = false,
+    reusableTransaction: List<String> = emptyList(),
+    workerDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    prepareReusableTransaction: Boolean = false,
 ): Database {
     require(connectionInfo.isNotBlank() && '\u0000' !in connectionInfo) { "Invalid database configuration" }
     require(streamCapacity > 0) { "Invalid stream capacity" }
-    val selector = if (nonBlocking && capacity > 1) SocketSelector() else null
+    val approved = reusableTransaction.toList()
+    require(!prepareReusableTransaction || (nonBlocking && approved.isNotEmpty())) {
+        "Prepared transactions require a non-blocking connection and an approved sequence"
+    }
+    val plans = if (prepareReusableTransaction) List(approved.size) { "kotandem_tx_$it" } else emptyList()
+    val selector = if (nonBlocking && capacity > 1) SocketSelector(workerDispatcher) else null
     val pool = ConnectionPool(
-        capacity, Dispatchers.IO, acquireTimeoutMillis, idleTimeoutMillis, maxLifetimeMillis,
+        capacity, workerDispatcher, acquireTimeoutMillis, idleTimeoutMillis, maxLifetimeMillis,
         transactionTimeoutMillis = transactionTimeoutMillis, telemetry = telemetry,
         dialect = PostgresDialect,
     ) {
-        if (nonBlocking) openAsyncConnection(connectionInfo, reusePrimaryKeyReads, selector)
-        else PostgresConnection(openConnection(connectionInfo), reusePrimaryKeyReads)
+        if (nonBlocking) openAsyncConnection(connectionInfo, reusePrimaryKeyReads, selector, approved, plans)
+        else PostgresConnection(openConnection(connectionInfo), reusePrimaryKeyReads, approved)
     }
     return PostgresDatabase(
         pool,
@@ -103,18 +119,28 @@ fun postgresAsync(
     telemetry: SqlTelemetry? = null,
     streamCapacity: Int = 1,
     reusePrimaryKeyReads: Boolean = false,
+    reusableTransaction: List<String> = emptyList(),
+    prepareReusableTransaction: Boolean = false,
 ): Database = postgres(
     connectionInfo, capacity, acquireTimeoutMillis, idleTimeoutMillis, maxLifetimeMillis,
     transactionTimeoutMillis, telemetry, nonBlocking = true, streamCapacity = streamCapacity,
-    reusePrimaryKeyReads = reusePrimaryKeyReads,
+    reusePrimaryKeyReads = reusePrimaryKeyReads, reusableTransaction = reusableTransaction,
+    prepareReusableTransaction = prepareReusableTransaction,
 )
+
+// libpq 只在发送调用期间使用文本指针。短 ASCII 参数直接写入当前作用域，避免临时 UTF-8 数组。
+internal fun MemScope.parameterText(value: String): CPointer<ByteVar> {
+    require('\u0000' !in value) { "NUL in text parameter" }
+    if (value.length > 128 || value.any { it.code > 127 }) return value.cstr.getPointer(this)
+    val bytes = allocArray<ByteVar>(value.length + 1)
+    for (i in value.indices) bytes[i] = value[i].code.toByte()
+    bytes[value.length] = 0
+    return bytes
+}
 
 internal fun MemScope.strings(values: List<String?>): Strings {
     val array = allocArray<CPointerVar<ByteVar>>(values.size + 1)
-    values.forEachIndexed { index, value ->
-        require(value == null || '\u0000' !in value) { "NUL in text parameter" }
-        array[index] = value?.cstr?.getPointer(this)
-    }
+    for (index in values.indices) array[index] = values[index]?.let { parameterText(it) }
     array[values.size] = null
     return array
 }
@@ -142,21 +168,45 @@ internal fun openConnection(info: String): COpaquePointer = memScoped {
 internal open class PostgresConnection(
     protected val handle: COpaquePointer,
     protected val reusePrimaryKeyReads: Boolean = false,
+    private val approved: List<String> = emptyList(),
 ) : SingleReadConnection, SavepointConnection {
     // 只有独立主键读成功且已回到 IDLE 才保留此标记。任意其他命令和失败均回到完整清理路径。
     protected var primaryKeyPlan: String? = null
 
-    protected fun cleanReadSession(): Boolean {
-        if (primaryKeyPlan == null) return false
+    // 连接由一笔事务独占。-1 表示不匹配，0..size 表示已成功执行的语句数，size + 1 表示提交已确认。
+    private var matched = -1
+
+    protected fun started(isolation: Isolation) {
+        matched = if (approved.isNotEmpty() && isolation == Isolation.READ_COMMITTED) 0 else -1
+    }
+
+    // 每条命令发送前先撤销资格，只有成功收齐并校验结果才恢复。保存点、回滚和额外语句都会中断匹配。
+    // 仅向驱动传递当前匹配的清单位置。提交、清单外命令和失配后的命令均传 -1。
+    protected inline fun <T> trackCommand(sql: String, expectedCommand: String?, execute: (Int) -> T): T {
+        val index = matched
+        if (index < 0) return execute(-1)
+        matched = -1
+        val matches = when {
+            index < approved.size -> expectedCommand == null && sql == approved[index]
+            index == approved.size -> expectedCommand == "COMMIT"
+            else -> false
+        }
+        val result = execute(if (matches && index < approved.size) index else -1)
+        if (matches) matched = index + 1
+        return result
+    }
+
+    protected fun cleanSession(): Boolean {
+        if (primaryKeyPlan == null && matched != approved.size + 1) return false
         val fd = pq.socket(handle)
         if (fd < 0) return false
         // 空闲连接上已有输入、挂断或错误时仍通过 DISCARD 探活。
-        return kt_poll_fd(fd, POLLIN, 0, null) == 0
+        return kt_poll_fd(fd, POLLIN, 0) == 0
     }
 
     override fun prepareForReuse(): Boolean {
         if (pq.status(handle) != CONNECTION_OK || pq.transactionStatus(handle) != IDLE) return false
-        if (cleanReadSession()) return true
+        if (cleanSession()) return true
         // 清理会话本身就是一次往返。连接在空闲期间断开时，可在任何业务语句执行前替换。
         try {
             execute("DISCARD ALL")
@@ -174,6 +224,7 @@ internal open class PostgresConnection(
 
     override fun begin(isolation: Isolation) {
         execute(beginStatement(isolation))
+        started(isolation)
     }
 
     override fun savepoint(depth: Int) {
@@ -228,13 +279,22 @@ internal open class PostgresConnection(
         parameters: List<String?> = emptyList(),
         expectedCommand: String? = null,
         primaryKey: Boolean = false,
+    ): SqlResult = trackCommand(sql, expectedCommand) {
+        executeCommand(sql, parameters, expectedCommand, primaryKey)
+    }
+
+    private fun executeCommand(
+        sql: String,
+        parameters: List<String?>,
+        expectedCommand: String?,
+        primaryKey: Boolean,
     ): SqlResult = memScoped {
         val previous = primaryKeyPlan
         primaryKeyPlan = null
         val values = if (parameters.isEmpty()) null else strings(parameters)
         // PQexecParams 在同一次往返解析并执行匿名语句，只有连续命中时才单独绑定。
         val result = if (primaryKey && previous == sql) {
-            pq.execPrepared(handle, "".cstr.ptr, 1, values, null, null, 0)
+            pq.execPrepared(handle, parameterText(""), 1, values, null, null, 0)
         } else {
             pq.exec(handle, sql.cstr.ptr, parameters.size, null, values, null, null, 0)
         } ?: run {
@@ -256,6 +316,8 @@ internal fun beginStatement(isolation: Isolation): String = when (isolation) {
     Isolation.SERIALIZABLE -> "BEGIN ISOLATION LEVEL SERIALIZABLE"
 }
 
+private val emptyCommandResult = SqlResult(emptyList(), emptyList())
+
 /** 在释放 PGresult 前复制列名与全部文本值，保持同步与异步路径的分类一致。 */
 internal fun postgresResult(
     handle: COpaquePointer,
@@ -266,17 +328,17 @@ internal fun postgresResult(
         check(pq.command(result)?.toKString() == expectedCommand) { "PostgreSQL commit not confirmed" }
     }
     return when (pq.resultStatus(result)) {
-        COMMAND_OK -> SqlResult(emptyList(), emptyList())
+        COMMAND_OK -> emptyCommandResult
         TUPLES_OK -> {
             val columns = pq.columnCount(result)
             val names = List(columns) { checkNotNull(pq.columnName(result, it)).toKString() }
-            val rows = List(pq.rowCount(result)) { row ->
-                List(columns) { column ->
-                    if (pq.isNull(result, row, column) != 0) null
-                    else checkNotNull(pq.value(result, row, column)).toKString()
-                }
+            val count = pq.rowCount(result)
+            if (count == 0) return SqlResult(names, emptyList())
+            fun row(index: Int) = List(columns) { column ->
+                if (pq.isNull(result, index, column) != 0) null
+                else checkNotNull(pq.value(result, index, column)).toKString()
             }
-            SqlResult(names, rows)
+            SqlResult(names, if (count == 1) listOf(row(0)) else List(count) { row(it) })
         }
         else -> throw postgresFailure(handle, result)
     }

@@ -5,6 +5,7 @@ import io.kotandem.core.logging.PoolCapacity
 import io.kotandem.core.logging.PoolChange
 import io.kotandem.core.logging.PoolWait
 import io.kotandem.core.logging.TransactionStatus
+import io.kotandem.core.context.hasActiveTimer
 import io.kotandem.core.context.requestContextOrNull
 import io.kotandem.data.dialect.PostgresDialect
 import io.kotandem.data.dialect.SqlDialect
@@ -31,6 +32,8 @@ import io.kotandem.data.transaction.awaitCommit
 import io.kotandem.data.transaction.awaitPrepareForReuse
 import io.kotandem.data.transaction.awaitReadById
 import io.kotandem.data.transaction.awaitRollback
+import kotlin.concurrent.Volatile
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.TimeSource
 import kotlin.time.Duration
@@ -40,6 +43,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
@@ -86,6 +90,9 @@ class ConnectionPool(
     }
 
     private val started = clock.markNow()
+    // 池和调度器在生命周期内不变。每次借用仍创建独立的事务绑定，Job 由 withContext 建立。
+    private val owner = TransactionOwner(this)
+    private val connectionContext = dispatcher + owner
     private val transactionKey = object : CoroutineContext.Key<TransactionBinding> {}
     private val slots = Semaphore(capacity)
     private val mutex = Mutex()
@@ -94,6 +101,9 @@ class ConnectionPool(
     private var nextExpiry = Long.MAX_VALUE
     private var cleanupFailure: Throwable? = null
     private val maintenance = CoroutineScope(dispatcher).launch(start = CoroutineStart.LAZY) { expireIdle() }
+
+    // 仅在互斥锁内单向切换，建连或探活结束后可单独复查，无需再次争用空闲队列。
+    @Volatile
     private var closed = false
 
     init {
@@ -135,12 +145,12 @@ class ConnectionPool(
 
     override suspend fun <T> readById(read: PrimaryKeyRead<T>): T {
         if (currentCoroutineContext()[transactionKey] != null) return super.readById(read)
-        return withConnection(TransactionBinding(transactionKey)) { connection, binding ->
+        return withConnection(TransactionBinding(transactionKey), singleRead = true) { connection, binding ->
             if (connection is SingleReadConnection) {
                 currentCoroutineContext().ensureActive()
                 val deadline = requestContextOrNull()?.deadline
                 if (deadline?.expired == true) throw TransactionTimeout()
-                val rows = if (connection is AsyncSqlConnection && deadline != null) {
+                val rows = if (connection is AsyncSqlConnection && deadline != null && !deadline.hasActiveTimer()) {
                     val completed = withTimeoutOrNull(deadline.remainingMillis()) {
                         telemetry.measure(clock, read.sql, 1, null, 0) { connection.awaitReadById(read) }
                     }
@@ -164,10 +174,17 @@ class ConnectionPool(
 
     private suspend fun <T> withConnection(
         binding: TransactionBinding,
+        singleRead: Boolean = false,
         action: suspend (SqlConnection, TransactionBinding) -> T,
     ): T {
         var acquired = false
         var ready = false
+        fun releaseSlot() {
+            if (!acquired) return
+            acquired = false
+            if (ready) telemetry?.record(PoolChange.RELEASED)
+            slots.release()
+        }
         try {
             telemetry?.record(PoolChange.WAITING)
             val waiting = telemetry?.let { clock.markNow() }
@@ -209,32 +226,69 @@ class ConnectionPool(
             }
             ready = true
             report(DatabaseOutcome.SUCCESS)
-            return withContext(dispatcher + binding + TransactionOwner(this@ConnectionPool)) {
-                val entry = borrow()
-                val result = try {
-                    action(entry.connection, binding)
-                } catch (error: Throwable) {
-                    val reusable = !binding.retire && !(error is DatabaseException && error.invalidatesConnection)
-                    val keep = reusable && try {
-                        withContext(NonCancellable) { entry.connection.awaitPrepareForReuse() }
-                    } catch (check: Throwable) {
-                        error.addSuppressed(check)
-                        false
+            val caller = currentCoroutineContext()[ContinuationInterceptor]
+            val cached = if (singleRead && caller is CoroutineDispatcher && caller !== dispatcher) {
+                takeReadyRead(caller)
+            } else null
+            if (cached != null) {
+                // 已经取得连接。即使在进入 withContext 前被取消也必须归还或淘汰它。
+                return useEntry(cached, binding) {
+                    withContext(owner + binding) {
+                        check(!closed) { "Database pool closed" }
+                        action(cached.connection, binding)
                     }
-                    if (keep) {
-                        withContext(NonCancellable) { recycle(entry) }
-                    } else {
-                        cleanup(error) { retire(entry.connection) }
-                    }
-                    throw error
                 }
-                withContext(NonCancellable) { recycle(entry) }
-                result
+            }
+            return withContext(connectionContext + binding) {
+                try {
+                    val entry = borrow()
+                    useEntry(entry, binding) { action(entry.connection, binding) }
+                } finally {
+                    // 连接已回池或淘汰。立即唤醒下一位借用者，无需等待调用线程恢复。
+                    releaseSlot()
+                }
             }
         } finally {
-            if (ready) telemetry?.record(PoolChange.RELEASED)
-            if (acquired) slots.release()
+            // 同线程读取、排队超时或派发前取消时，工作线程没有接管许可。
+            releaseSlot()
         }
+    }
+
+    private fun takeReadyRead(caller: CoroutineDispatcher): Entry? {
+        if (!mutex.tryLock()) return null
+        try {
+            val entry = idle.lastOrNull() ?: return null
+            val connection = entry.connection
+            if (closed || now() >= entry.expiresAt || connection !is AsyncSqlConnection ||
+                connection !is SingleReadConnection || !connection.readyForReadOn(caller)
+            ) return null
+            idle.removeLast()
+            telemetry?.record(PoolChange.IDLE_REMOVED)
+            return entry
+        } finally {
+            mutex.unlock()
+        }
+    }
+
+    private suspend inline fun <T> useEntry(entry: Entry, binding: TransactionBinding, action: () -> T): T {
+        val result = try {
+            action()
+        } catch (error: Throwable) {
+            // 异常时由池线程处理可能阻塞的会话清理和关闭。
+            withContext(dispatcher + NonCancellable) {
+                val reusable = !binding.retire && !(error is DatabaseException && error.invalidatesConnection)
+                val keep = reusable && try {
+                    entry.connection.awaitPrepareForReuse()
+                } catch (check: Throwable) {
+                    error.addSuppressed(check)
+                    false
+                }
+                if (keep) recycle(entry) else cleanup(error) { retire(entry.connection) }
+            }
+            throw error
+        }
+        recycle(entry)
+        return result
     }
 
     private fun now(): Long = started.elapsedNow().inWholeMilliseconds
@@ -253,7 +307,8 @@ class ConnectionPool(
                 val reusable = cached == null || (now() < entry.expiresAt && entry.connection.awaitPrepareForReuse())
                 if (reusable && now() < entry.lifetime) {
                     // 建连和复用检查可能阻塞，此时应用可能已开始关闭。
-                    mutex.withLock { check(!closed) { "Database pool closed" } }
+                    currentCoroutineContext().ensureActive()
+                    check(!closed) { "Database pool closed" }
                     return entry
                 }
             } catch (error: Throwable) {
@@ -281,18 +336,23 @@ class ConnectionPool(
     }
 
     private suspend fun recycle(entry: Entry) {
-        val dispose = mutex.withLock {
-            if (closed || now() >= entry.lifetime) return@withLock true
-            entry.expiresAt = minOf(entry.lifetime, deadline(idleTimeoutMillis))
-            idle.addLast(entry)
-            telemetry?.record(PoolChange.IDLE_ADDED)
-            if (entry.expiresAt < nextExpiry) {
-                maintenance.start()
-                wake.trySend(Unit)
+        // 只有等待互斥锁时可能挂起。取消也必须归还或关闭连接，再释放名额。
+        if (!mutex.tryLock()) withContext(NonCancellable) { mutex.lock() }
+        try {
+            if (!closed && now() < entry.lifetime) {
+                entry.expiresAt = minOf(entry.lifetime, deadline(idleTimeoutMillis))
+                idle.addLast(entry)
+                telemetry?.record(PoolChange.IDLE_ADDED)
+                if (entry.expiresAt < nextExpiry) {
+                    maintenance.start()
+                    wake.trySend(Unit)
+                }
+                return
             }
-            false
+        } finally {
+            mutex.unlock()
         }
-        if (dispose) retire(entry.connection)
+        withContext(NonCancellable + dispatcher) { retire(entry.connection) }
     }
 
     // 每个池只有一个定时任务。新归还的连接可能更早过期，需唤醒任务重算截止时间。
@@ -344,7 +404,9 @@ class ConnectionPool(
         var committedValue: Any? = null
         var session: TransactionSession? = null
         try {
-            if (requestDeadline == null) {
+            // 仅复用能取消当前任务的请求定时器。手动安装的请求上下文仍需独立保护 BEGIN。
+            val timedByRequest = requestDeadline?.hasActiveTimer() == true
+            if (requestDeadline == null || timedByRequest) {
                 connection.awaitBegin(isolation)
             } else {
                 val begun = withTimeoutOrNull(requestDeadline.remainingMillis()) {
@@ -378,7 +440,12 @@ class ConnectionPool(
             }
 
             // 超时只包围业务块。同步驱动返回后复核期限，避免将已提交的事务报告为超时。
-            val result = if (effectiveTimeout == 0L) execute() else {
+            val result = if (effectiveTimeout == 0L) {
+                execute()
+            } else if (timedByRequest && timeoutMillis == 0L) {
+                // 保留事务自己的 Job 和子任务完成边界，显式事务时限仍由独立定时器执行。
+                coroutineScope { execute() }
+            } else {
                 val completed = withTimeoutOrNull(effectiveTimeout) { true to execute() }
                 if (completed == null) {
                     currentCoroutineContext().ensureActive()

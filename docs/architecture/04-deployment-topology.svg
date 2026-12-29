@@ -1,0 +1,196 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 860" width="1440" height="860" xml:lang="zh-CN" role="img" aria-labelledby="t4 d4">
+  <title id="t4">KoTandem · 原生生产部署与可观测拓扑</title>
+  <desc id="d4">展示多实例无 JVM Kotlin/Native 后端经负载均衡协同访问 PostgreSQL/MySQL/SQLite、Redis 与 OTLP/Prometheus 可观测基础设施的部署拓扑。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090f1d"/>
+      <stop offset="52%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#101c2c"/>
+    </linearGradient>
+    <radialGradient id="g1" cx="78%" cy="22%" r="46%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g2" cx="22%" cy="80%" r="46%">
+      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#818cf8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="brandBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2dd4bf"/>
+      <stop offset="50%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#94a3b8" fill-opacity="0.15"/>
+    </pattern>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="124%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#020617" flood-opacity="0.45"/>
+    </filter>
+    <marker id="arrSky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#2dd4bf"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#fbbf24"/>
+    </marker>
+    <marker id="arrIndigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#818cf8"/>
+    </marker>
+  </defs>
+  <style>
+    .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  </style>
+
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#dots)"/>
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#g1)"/>
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#g2)"/>
+  <rect x="1" y="1" width="1438" height="858" rx="23" fill="none" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Header -->
+  <g transform="translate(48, 34)">
+    <rect x="0" y="2" width="38" height="38" rx="10" fill="#131c31" stroke="url(#brandBar)" stroke-width="1.6"/>
+    <path d="M10 11h5v8l8-8h7l-10 10 10 10h-7l-8-8v8h-5z" fill="#818cf8"/>
+    <path d="M23 21l7-7v14z" fill="#2dd4bf"/>
+    <text x="52" y="22" fill="#f8fafc" font-size="22" font-weight="700" class="sans">KoTandem</text>
+    <text x="52" y="40" fill="#94a3b8" font-size="12.5" font-weight="500" class="sans">Zero-JVM Multi-Instance Production Topology</text>
+  </g>
+  <g transform="translate(1156, 38)">
+    <rect x="0" y="0" width="236" height="32" rx="16" fill="#131e36" stroke="#334155"/>
+    <text x="118" y="20.5" text-anchor="middle" fill="#a5b4fc" font-size="12" font-weight="600" class="mono">ARCHITECTURE · 04 / 04</text>
+  </g>
+
+  <text x="48" y="114" fill="#f8fafc" font-size="30" font-weight="700" class="sans">无 JVM 原生生产部署与可观测拓扑</text>
+  <text x="518" y="114" fill="#94a3b8" font-size="15" class="sans">单文件原生多实例水平扩展，配置与连接池热重载，日志指标严格脱敏导出</text>
+
+  <!-- Column 1: Edge / Ingress -->
+  <g filter="url(#shadow)" transform="translate(48, 152)">
+    <rect x="0" y="0" width="270" height="516" rx="18" fill="#111b2e" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1.4"/>
+    <rect x="20" y="22" width="118" height="24" rx="12" fill="#0c2842" stroke="#38bdf8" stroke-opacity="0.5"/>
+    <text x="79" y="38" text-anchor="middle" fill="#7dd3fc" font-size="11.5" font-weight="600" class="mono">EDGE &amp; INGRESS</text>
+    <text x="20" y="74" fill="#f8fafc" font-size="19" font-weight="700" class="sans">接入网关与多端</text>
+
+    <rect x="20" y="98" width="230" height="122" rx="12" fill="#0b1324" stroke="#1e293b"/>
+    <text x="36" y="124" fill="#7dd3fc" font-size="14" font-weight="700" class="sans">多端客户端流量</text>
+    <text x="36" y="149" fill="#e2e8f0" font-size="12" class="mono">Android · iOS · Web</text>
+    <text x="36" y="172" fill="#94a3b8" font-size="12" class="sans">HTTPS / RPC / REST</text>
+    <text x="36" y="194" fill="#94a3b8" font-size="12" class="sans">WebSocket · SSE · /files</text>
+
+    <rect x="20" y="238" width="230" height="156" rx="12" fill="#0b1324" stroke="#38bdf8" stroke-opacity="0.4"/>
+    <text x="36" y="264" fill="#5eead4" font-size="14" font-weight="700" class="sans">Nginx / 负载均衡</text>
+    <text x="36" y="290" fill="#94a3b8" font-size="12" class="sans">• TLS 终结与 HTTP/2 接入</text>
+    <text x="36" y="314" fill="#94a3b8" font-size="12" class="sans">• WS/SSE 长连接透传</text>
+    <text x="36" y="338" fill="#94a3b8" font-size="12" class="sans">• 摘流探测 /health/ready</text>
+    <text x="36" y="362" fill="#94a3b8" font-size="12" class="sans">• 滚动发布优雅排空</text>
+
+    <rect x="20" y="412" width="230" height="82" rx="12" fill="#17203a" stroke="#6366f1" stroke-opacity="0.45"/>
+    <text x="36" y="438" fill="#c7d2fe" font-size="13.5" font-weight="700" class="sans">离线配置预检（启动前）</text>
+    <text x="36" y="464" fill="#cbd5e1" font-size="12" class="mono">./backend --check-config</text>
+    <text x="36" y="483" fill="#94a3b8" font-size="11.5" class="sans">校验白名单、依赖图并脱敏输出</text>
+  </g>
+
+  <!-- Arrows Ingress -> Nodes -->
+  <path d="M318 330 C352 330 352 260 390 260" fill="none" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arrSky)"/>
+  <path d="M318 420 C352 420 352 540 390 540" fill="none" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arrSky)"/>
+
+  <!-- Column 2: Multi-Instance Native Backends -->
+  <g filter="url(#shadow)" transform="translate(398, 152)">
+    <!-- Instance A -->
+    <rect x="0" y="0" width="474" height="244" rx="18" fill="#111b2e" stroke="#2dd4bf" stroke-opacity="0.55" stroke-width="1.5"/>
+    <rect x="1" y="1" width="472" height="4" rx="2" fill="url(#brandBar)"/>
+    <rect x="22" y="22" width="114" height="24" rx="12" fill="#0f282c" stroke="#2dd4bf" stroke-opacity="0.55"/>
+    <text x="79" y="38" text-anchor="middle" fill="#5eead4" font-size="11.5" font-weight="600" class="mono">INSTANCE A</text>
+    <text x="148" y="39" fill="#f8fafc" font-size="17" font-weight="700" class="sans">KoTandem Native 进程（无 JVM）</text>
+    <text x="22" y="68" fill="#94a3b8" font-size="12" class="mono">Linux x64/ARM64 · systemd · ~25–35 MB RSS · 毫秒级冷启动</text>
+
+    <rect x="22" y="84" width="208" height="66" rx="10" fill="#0b1324" stroke="#1e293b"/>
+    <text x="34" y="106" fill="#5eead4" font-size="12.5" font-weight="700" class="sans">传输与路由引擎</text>
+    <text x="34" y="128" fill="#cbd5e1" font-size="11.5" class="mono">CIO / 可选 Rust Workers</text>
+
+    <rect x="244" y="84" width="208" height="66" rx="10" fill="#0b1324" stroke="#1e293b"/>
+    <text x="256" y="106" fill="#7dd3fc" font-size="12.5" font-weight="700" class="sans">热重载控制面</text>
+    <text x="256" y="128" fill="#cbd5e1" font-size="11.5" class="mono">配置 · OTLP · 连接池平滑切换</text>
+
+    <rect x="22" y="162" width="430" height="60" rx="10" fill="#0b1324" stroke="#1e293b"/>
+    <text x="34" y="185" fill="#c7d2fe" font-size="12.5" font-weight="700" class="sans">健康探针与受保护运维端点</text>
+    <text x="34" y="207" fill="#94a3b8" font-size="11.5" class="mono">/health/live · /health/ready · /metrics (admin) · SIGTERM 逆序释放</text>
+
+    <!-- Instance B -->
+    <rect x="0" y="272" width="474" height="244" rx="18" fill="#111b2e" stroke="#2dd4bf" stroke-opacity="0.55" stroke-width="1.5"/>
+    <rect x="1" y="273" width="472" height="4" rx="2" fill="url(#brandBar)"/>
+    <rect x="22" y="294" width="114" height="24" rx="12" fill="#0f282c" stroke="#2dd4bf" stroke-opacity="0.55"/>
+    <text x="79" y="310" text-anchor="middle" fill="#5eead4" font-size="11.5" font-weight="600" class="mono">INSTANCE B</text>
+    <text x="148" y="311" fill="#f8fafc" font-size="17" font-weight="700" class="sans">KoTandem Native 进程（无 JVM）</text>
+    <text x="22" y="340" fill="#94a3b8" font-size="12" class="mono">无状态水平扩展 · 独立连接池 · 分区订阅监听器</text>
+
+    <rect x="22" y="356" width="208" height="66" rx="10" fill="#0b1324" stroke="#1e293b"/>
+    <text x="34" y="378" fill="#5eead4" font-size="12.5" font-weight="700" class="sans">实时推送与在线撤权</text>
+    <text x="34" y="400" fill="#cbd5e1" font-size="11.5" class="mono">WS / SSE · 分区 NOTIFY</text>
+
+    <rect x="244" y="356" width="208" height="66" rx="10" fill="#0b1324" stroke="#1e293b"/>
+    <text x="256" y="378" fill="#fde68a" font-size="12.5" font-weight="700" class="sans">文件断点续传与审计</text>
+    <text x="256" y="400" fill="#cbd5e1" font-size="11.5" class="mono">FileStorage · FileAuditSink</text>
+
+    <rect x="22" y="434" width="430" height="60" rx="10" fill="#0b1324" stroke="#1e293b"/>
+    <text x="34" y="457" fill="#c7d2fe" font-size="12.5" font-weight="700" class="sans">多数据源与发布包校验</text>
+    <text x="34" y="479" fill="#94a3b8" font-size="11.5" class="mono">@DataSource 主从路由 · manifest.json + .sha256 发布清单</text>
+  </g>
+
+  <!-- Arrows Nodes -> Data & Obs -->
+  <line x1="872" y1="248" x2="942" y2="248" stroke="#2dd4bf" stroke-width="2.2" marker-end="url(#arrTeal)"/>
+  <line x1="872" y1="410" x2="942" y2="410" stroke="#fbbf24" stroke-width="2.2" marker-end="url(#arrAmber)"/>
+  <line x1="872" y1="582" x2="942" y2="582" stroke="#818cf8" stroke-width="2.2" marker-end="url(#arrIndigo)"/>
+
+  <!-- Column 3: Data & Observability -->
+  <g filter="url(#shadow)" transform="translate(950, 152)">
+    <!-- Databases -->
+    <rect x="0" y="0" width="442" height="190" rx="18" fill="#111b2e" stroke="#2dd4bf" stroke-opacity="0.45" stroke-width="1.4"/>
+    <text x="22" y="34" fill="#5eead4" font-size="16" font-weight="700" class="sans">持久化数据库集群（三库原生方言）</text>
+    <text x="22" y="60" fill="#e2e8f0" font-size="12.5" class="mono">PostgreSQL (主推荐) · MySQL 8 · SQLite 3</text>
+    <text x="22" y="88" fill="#94a3b8" font-size="12" class="sans">• 显式版本迁移（迁移锁 + 启动期目录校验）</text>
+    <text x="22" y="112" fill="#94a3b8" font-size="12" class="sans">• 同事务业务表 + 幂等表 + 变更历史 + Outbox</text>
+    <text x="22" y="136" fill="#94a3b8" font-size="12" class="sans">• PG 分区 LISTEN/NOTIFY 唤醒全集群订阅实例</text>
+    <text x="22" y="160" fill="#94a3b8" font-size="12" class="sans">• @DataSource 支持读写分离与副本健康检查</text>
+
+    <!-- Redis -->
+    <rect x="0" y="210" width="442" height="132" rx="18" fill="#111b2e" stroke="#fbbf24" stroke-opacity="0.45" stroke-width="1.4"/>
+    <text x="22" y="244" fill="#fde68a" font-size="16" font-weight="700" class="sans">Redis 原生缓存与共享限流</text>
+    <text x="22" y="270" fill="#e2e8f0" font-size="12.5" class="mono">kotandem-cache-redis（纯原生 RESP 驱动）</text>
+    <text x="22" y="298" fill="#94a3b8" font-size="12" class="sans">• 多实例共享注册/登录限流额度与会话缓存</text>
+    <text x="22" y="322" fill="#94a3b8" font-size="12" class="sans">• 配合 Outbox/Inbox 与行版本号实现跨实例失效</text>
+
+    <!-- Observability -->
+    <rect x="0" y="362" width="442" height="154" rx="18" fill="#111b2e" stroke="#818cf8" stroke-opacity="0.45" stroke-width="1.4"/>
+    <text x="22" y="396" fill="#c7d2fe" font-size="16" font-weight="700" class="sans">可观测与审计采集平台</text>
+    <text x="22" y="422" fill="#e2e8f0" font-size="12.5" class="mono">OTLP Collector · Prometheus · JSON stdout</text>
+    <text x="22" y="450" fill="#94a3b8" font-size="12" class="sans">• OtlpBatchExporter：有界队列、退避重试、隔离失败</text>
+    <text x="22" y="474" fill="#94a3b8" font-size="12" class="sans">• 白名单结构化日志：零凭证、零 SQL 参数、零请求体</text>
+    <text x="22" y="498" fill="#94a3b8" font-size="12" class="sans">• FileAuditSink：独立 JSONL 审计日志与单备份轮转</text>
+  </g>
+
+  <!-- Bottom Delivery Strip -->
+  <g filter="url(#shadow)" transform="translate(48, 696)">
+    <rect x="0" y="0" width="1344" height="122" rx="18" fill="#131c31" stroke="#334155"/>
+    <text x="26" y="34" fill="#f8fafc" font-size="16" font-weight="700" class="sans">发布、安全与运维护栏</text>
+    <g transform="translate(26, 52)">
+      <rect x="0" y="0" width="308" height="50" rx="10" fill="#0b1324" stroke="#1e293b"/>
+      <text x="14" y="21" fill="#5eead4" font-size="12.5" font-weight="700" class="sans">原生发布包（./build.sh package）</text>
+      <text x="14" y="40" fill="#94a3b8" font-size="11.5" class="mono">linuxX64 · linuxArm64 · macosArm64</text>
+
+      <rect x="328" y="0" width="308" height="50" rx="10" fill="#0b1324" stroke="#1e293b"/>
+      <text x="342" y="21" fill="#7dd3fc" font-size="12.5" font-weight="700" class="sans">零凭证打包红线</text>
+      <text x="342" y="40" fill="#94a3b8" font-size="11.5" class="sans">禁止将 *-local.yaml 或密钥打入归档</text>
+
+      <rect x="656" y="0" width="308" height="50" rx="10" fill="#0b1324" stroke="#1e293b"/>
+      <text x="670" y="21" fill="#c7d2fe" font-size="12.5" font-weight="700" class="sans">Maven 构件与 BOM</text>
+      <text x="670" y="40" fill="#94a3b8" font-size="11.5" class="mono">kotandem-bom 统一约束全部框架模块</text>
+
+      <rect x="984" y="0" width="308" height="50" rx="10" fill="#0b1324" stroke="#1e293b"/>
+      <text x="998" y="21" fill="#fde68a" font-size="12.5" font-weight="700" class="sans">符号分离与崩溃排障</text>
+      <text x="998" y="40" fill="#94a3b8" font-size="11.5" class="sans">DWARF / dSYM / R8 mapping 私有归档</text>
+    </g>
+  </g>
+</svg>

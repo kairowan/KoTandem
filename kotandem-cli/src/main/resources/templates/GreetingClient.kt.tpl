@@ -11,7 +11,7 @@ import io.kotandem.client.transport.KoTandemClient
 class GreetingClient(
     baseUrl: String,
     tokenProvider: suspend () -> String?,
-) {
+) : AutoCloseable {
     private val transport = KoTandemClient(baseUrl) { tokenProvider() }
     private val greetings = RemoteGreetingApi(transport)
 
@@ -19,7 +19,7 @@ class GreetingClient(
     suspend fun hello(name: String): String = greetings.hello(name)
 
     /** 释放底层 HTTP 客户端资源。 */
-    fun close() {
+    override fun close() {
         transport.close()
     }
 }

@@ -12,7 +12,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondBytes
-import io.ktor.server.response.respondText
 
 /**
  * Project Name: KoTandem
@@ -42,14 +41,8 @@ internal suspend fun ApplicationCall.respondRpcJson(
 ) {
     if (compression.enabled) response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptEncoding)
     response.headers.append(HttpHeaders.Vary, HttpHeaders.Accept)
-    var format = HttpContentNegotiation.selectResponseFormat(request.headers.getAll(HttpHeaders.Accept))
-    // 每个 UTF-16 码元最多占三个 UTF-8 字节。能排除压缩时只让文本响应编码一次。
-    if (format == HttpContentFormat.JSON &&
-        (!compression.enabled || status != 200 || body.length * 3L < compression.minimumResponseBytes)
-    ) {
-        respondText(body, ContentType.Application.Json, HttpStatusCode.fromValue(status))
-        return
-    }
+    var format = HttpContentNegotiation.selectResponseFormat(request.headers.optionalValues(HttpHeaders.Accept))
+    // 直接生成一次最终字节，压缩阈值、Content-Length 和实际发送共用同一份内容。
     val bytes = if (format == HttpContentFormat.CBOR) {
         try {
             CborJson.encode(responseJson.parseToJsonElement(body))
@@ -61,7 +54,7 @@ internal suspend fun ApplicationCall.respondRpcJson(
         body.encodeToByteArray()
     }
     val contentType = if (format == HttpContentFormat.CBOR) {
-        ContentType.parse(HttpContentFormat.CBOR.mediaType)
+        cborContentType
     } else {
         ContentType.Application.Json
     }
@@ -76,6 +69,7 @@ internal suspend fun ApplicationCall.respondRpcJson(
             return
         }
     }
-    // 大小判断已完成 UTF-8 编码，未压缩的 JSON 与 CBOR 直接复用已有字节。
     respondBytes(bytes, contentType, HttpStatusCode.fromValue(status))
 }
+
+private val cborContentType = ContentType.parse(HttpContentFormat.CBOR.mediaType)

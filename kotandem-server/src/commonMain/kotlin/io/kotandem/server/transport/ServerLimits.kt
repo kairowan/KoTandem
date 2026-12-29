@@ -60,58 +60,52 @@ internal class RequestAdmission(private val limits: ServerLimits) {
     private val pending = limits.maxPendingRequests.takeIf { it > 0 }?.let(::Semaphore)
     private val routes = limits.requestConcurrency.mapValues { Semaphore(it.value) }
 
-    /**
-     * 名额全部用不会挂起的 release 归还，finally 中不再调用可能被取消的挂起函数。
-     * 逐方法名额在全局名额之后获取，等待期间被取消时按已获取标志释放已持有额度。
-     * 等待中的许可依靠 Semaphore 的取消语义归还，不会因超时或取消留下已授予的名额。
-     */
+    /** 已取得的名额在同一层 finally 归还，正常请求无需进入排队或创建队列定时器。 */
     suspend fun <T> execute(deadline: Deadline, procedure: String, block: suspend () -> T): T {
         if (deadline.expired) throw RpcFailure(RpcError.DEADLINE_EXCEEDED)
-        val limit = routes[procedure]
-        var activeSlot = false
-        var pendingSlot = false
-        var routeSlot = false
+        if (!active.tryAcquire()) awaitGlobal(deadline)
         try {
-            if (active.tryAcquire()) {
-                activeSlot = true
-            } else {
-                val queueSlots = pending
-                if (queueSlots == null || !queueSlots.tryAcquire()) throw RpcFailure(RpcError.OVERLOADED)
-                pendingSlot = true
-                val queue = minOf(limits.queueTimeout, deadline.remaining)
-                if (queue <= Duration.ZERO) {
-                    throw RpcFailure(if (deadline.expired) RpcError.DEADLINE_EXCEEDED else RpcError.OVERLOADED)
-                }
-                if (!acquireWithin(active, queue)) {
-                    throw RpcFailure(if (deadline.expired) RpcError.DEADLINE_EXCEEDED else RpcError.OVERLOADED)
-                }
-                activeSlot = true
-                queueSlots.release()
-                pendingSlot = false
+            val route = routes[procedure] ?: return dispatch(deadline, block)
+            if (!route.tryAcquire()) awaitSlot(route, deadline)
+            try {
+                return dispatch(deadline, block)
+            } finally {
+                route.release()
             }
-            if (limit == null) return dispatch(deadline, block)
-            if (!limit.tryAcquire()) {
-                val remaining = minOf(limits.queueTimeout, deadline.remaining)
-                if (remaining <= Duration.ZERO) {
-                    throw RpcFailure(if (deadline.expired) RpcError.DEADLINE_EXCEEDED else RpcError.OVERLOADED)
-                }
-                if (!acquireWithin(limit, remaining)) {
-                    throw RpcFailure(if (deadline.expired) RpcError.DEADLINE_EXCEEDED else RpcError.OVERLOADED)
-                }
-            }
-            routeSlot = true
-            return dispatch(deadline, block)
         } finally {
-            if (routeSlot) limit?.release()
-            if (activeSlot) active.release()
-            if (pendingSlot) pending?.release()
+            active.release()
+        }
+    }
+
+    private suspend fun awaitGlobal(deadline: Deadline) {
+        val queue = pending
+        if (queue == null || !queue.tryAcquire()) throw RpcFailure(RpcError.OVERLOADED)
+        try {
+            awaitSlot(active, deadline)
+        } finally {
+            queue.release()
+        }
+    }
+
+    private suspend fun awaitSlot(semaphore: Semaphore, deadline: Deadline) {
+        val timeout = minOf(limits.queueTimeout, deadline.remaining)
+        var acquired = false
+        try {
+            withTimeoutOrNull(timeout.inWholeMilliseconds) {
+                semaphore.acquire()
+                acquired = true
+            } ?: throw RpcFailure(if (deadline.expired) RpcError.DEADLINE_EXCEEDED else RpcError.OVERLOADED)
+        } catch (error: Throwable) {
+            // 超时可能发生在许可已授予、等待结果尚未交还调用方的间隙。
+            if (acquired) semaphore.release()
+            throw error
         }
     }
 
     private suspend fun <T> dispatch(deadline: Deadline, block: suspend () -> T): T {
-        val dispatcher = limits.requestDispatcher ?: return block()
+        val dispatcher = limits.requestDispatcher
         val current = currentCoroutineContext()
-        if (current[ContinuationInterceptor] === dispatcher) {
+        if (dispatcher == null || current[ContinuationInterceptor] === dispatcher) {
             current.ensureActive()
             if (deadline.expired) throw RpcFailure(RpcError.DEADLINE_EXCEEDED)
             return block()
@@ -121,12 +115,6 @@ internal class RequestAdmission(private val limits: ServerLimits) {
             block()
         }
     }
-
-    private suspend fun acquireWithin(semaphore: Semaphore, timeout: Duration): Boolean =
-        withTimeoutOrNull(timeout.inWholeMilliseconds) {
-            semaphore.acquire()
-            true
-        } ?: false
 }
 
 /** 限制同时存在的订阅数，并为每个已验证主体保留独立额度。 */

@@ -2,13 +2,16 @@ package io.kotandem.core.context
 
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
-import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** 为一次逻辑调用计算单调时钟上的剩余时间，不保存原始请求、令牌或数据库连接。 */
 class Deadline private constructor(
@@ -90,6 +93,36 @@ class RequestContext(
     ) = RequestContext(requestId, traceId, principal, procedure, deadline, tenantId)
 }
 
+/** 将请求定时器绑定到实际超时作用域，避免在共享的请求描述中持有协程。 */
+private class DeadlineTimer(val deadline: Deadline, val owner: Job) : AbstractCoroutineContextElement(Key) {
+    /**
+     * Project Name: KoTandem
+     * Class Name: Key
+     * Description: 查找当前作用域中最近的请求定时器。
+     */
+    companion object Key : CoroutineContext.Key<DeadlineTimer>
+}
+
+/** 按请求剩余整毫秒执行，只有本作用域超时才将取消转成 null。 */
+suspend fun <T> Deadline.runTimedOrNull(block: suspend CoroutineScope.() -> T): T? =
+    withTimeoutOrNull(remaining.inWholeMilliseconds) {
+        withContext(DeadlineTimer(this@runTimedOrNull, coroutineContext.job), block)
+    }
+
+/** 仅当同一期限的超时任务能沿父子关系取消当前工作时，才可省去内层定时器。 */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+suspend fun Deadline.hasActiveTimer(): Boolean {
+    val context = currentCoroutineContext()
+    val timer = context[DeadlineTimer] ?: return false
+    if (timer.deadline !== this || !timer.owner.isActive) return false
+    var job = context[Job]
+    while (job != null) {
+        if (job === timer.owner) return true
+        job = job.parent
+    }
+    return false
+}
+
 /** 校验并生成请求关联标识；只接受有界可见 ASCII，不把任意客户端文本带入日志。 */
 object RequestIds {
     /** 判断外部传入的请求或追踪标识能否安全写入上下文与日志。 */
@@ -97,11 +130,11 @@ object RequestIds {
         it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '.' || it == '_' || it == ':' || it == '-'
     }
 
-    /** 生成随机请求编号，Worker 上并发调用互不依赖。 */
-    fun next(): String = Random.Default.nextBytes(16).toHex()
+    /** 使用平台随机 UUID，避免同时启动的 Native 工作线程生成相同的伪随机序列。 */
+    fun next(): String = Uuid.random().toHexString()
 
     /** 生成 32 位十六进制追踪标识，符合常见追踪系统的标识长度。 */
-    fun nextTrace(): String = Random.Default.nextBytes(16).toHex()
+    fun nextTrace(): String = next()
 }
 
 /** 读取当前协程的请求上下文；不存在时明确失败，避免把共享状态误当请求身份。 */
@@ -130,13 +163,3 @@ suspend fun <T> withRequestContext(context: RequestContext, block: suspend Corou
         else -> withContext(context, block)
     }
 }
-
-private fun ByteArray.toHex(): String = buildString(size * 2) {
-    for (byte in this@toHex) {
-        val value = byte.toInt() and 0xff
-        append(hexDigits[value ushr 4])
-        append(hexDigits[value and 0x0f])
-    }
-}
-
-private const val hexDigits = "0123456789abcdef"

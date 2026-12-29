@@ -19,11 +19,11 @@ internal fun runDoctor(start: Path, command: DoctorCommand = DoctorCommand()): I
         return 1
     }
     val manifest = readProjectManifest(root)
-    checkSdk(root, manifest.sdkMode, report)
+    val settingsText = readOrReport(root, "settings.gradle.kts", report)
+    checkSdk(root, manifest.sdkMode, settingsText, report)
     checkJava(report)
     checkWrapper(root, report)
     val buildText = readOrReport(root, "build.gradle.kts", report)
-    val settingsText = readOrReport(root, "settings.gradle.kts", report)
     var modules = emptyList<String>()
     try {
         modules = moduleDirectories(root)
@@ -34,7 +34,9 @@ internal fun runDoctor(start: Path, command: DoctorCommand = DoctorCommand()): I
     var appPackage: String? = null
     if (buildText != null && settingsText != null) {
         val problems = mutableListOf<String>()
-        if (!buildText.contains("io.kotandem")) problems.add("build.gradle.kts does not apply the io.kotandem plugin")
+        if ("io.kotandem" !in buildText && "io.github.kairowan.kotandem" !in buildText) {
+            problems.add("build.gradle.kts does not apply the KoTandem plugin")
+        }
         if (manifest.sdkMode == SdkMode.LOCAL && ".kotandem-home" !in settingsText && "KOTANDEM_HOME" !in settingsText) {
             problems.add("settings.gradle.kts does not resolve the SDK from KOTANDEM_HOME or .kotandem-home")
         }
@@ -101,10 +103,10 @@ private fun readOrReport(root: Path, relative: String, report: DoctorReport): St
     }
 }
 
-private fun checkSdk(root: Path, sdkMode: SdkMode, report: DoctorReport) {
+private fun checkSdk(root: Path, sdkMode: SdkMode, settingsText: String?, report: DoctorReport) {
     if (sdkMode == SdkMode.MAVEN) {
-        val resolution = inspectSdk(root)
-        if (resolution.selected != null && resolution.problems.isEmpty()) {
+        val resolution = if (settingsText?.contains("KOTANDEM_HOME") == true) inspectSdk(root) else null
+        if (resolution?.selected != null && resolution.problems.isEmpty()) {
             report.add(CheckStatus.PASS, "sdk", "maven mode configured (local plugin fallback available via ${resolution.source})")
         } else {
             report.add(CheckStatus.PASS, "sdk", "maven mode configured (dependencies resolved from Maven/BOM)")

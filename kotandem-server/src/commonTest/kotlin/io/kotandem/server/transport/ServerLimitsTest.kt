@@ -29,6 +29,21 @@ import kotlin.time.Duration.Companion.seconds
  */
 class ServerLimitsTest {
     @Test
+    fun cancelledCallerCannotEnterWithoutDispatcherAndReleasesBothSlots() = runTest {
+        val admission = RequestAdmission(
+            ServerLimits(maxRequests = 1, maxPendingRequests = 0, requestConcurrency = mapOf("a" to 1)),
+        )
+        val deadline = Deadline.after(10.seconds, testScheduler.timeSource)
+        var entered = false
+        launch {
+            checkNotNull(currentCoroutineContext()[Job]).cancel()
+            admission.execute(deadline, "a") { entered = true }
+        }.join()
+        assertEquals(false, entered)
+        assertEquals(42, admission.execute(deadline, "a") { 42 })
+    }
+
+    @Test
     fun admissionKeepsCallerJobWhenDispatcherAlreadyMatches() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val admission = RequestAdmission(ServerLimits(requestDispatcher = dispatcher))

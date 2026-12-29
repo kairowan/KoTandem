@@ -217,6 +217,51 @@ internal fun Api.generate(
             }
             appendLine("}")
         }
+        val syncedMethods = methods.filter { it.syncedQuery != null }
+        if (syncedMethods.isNotEmpty()) {
+            source("client", proxyPackage, "Synced$name") {
+                for (method in syncedMethods) {
+                    appendLine("import $packageName.${method.name}Method as _${method.name}Method")
+                    appendLine("import $requestPackage.${method.request}")
+                }
+                appendLine("import io.kotandem.offline.cache.OfflineRepository")
+                appendLine("import io.kotandem.offline.sync.OfflineCursorStore")
+                appendLine("import io.kotandem.offline.sync.SyncHealthMonitor")
+                appendLine("import io.kotandem.offline.sync.observeLive")
+                appendLine("import io.kotandem.sync.subscription.Change")
+                appendLine("import kotlinx.coroutines.flow.Flow")
+                appendLine()
+                classDoc("Synced$name", "为声明了 @SyncedQuery 的 $name 订阅生成零反射 Local-First 离线同步助手。")
+                appendLine("object Synced$name {")
+                for ((index, method) in syncedMethods.withIndex()) {
+                    val spec = requireNotNull(method.syncedQuery)
+                    if (index > 0) appendLine()
+                    val keyExpr = if (spec.keyParam != null) "\$${spec.keyParam}" else "default"
+                    val paramList = buildList {
+                        add("account: String")
+                        for (param in method.params) add("${param.name}: ${param.type}")
+                        add("repository: OfflineRepository<${method.result}>")
+                        add("cursors: OfflineCursorStore")
+                        add("monitor: SyncHealthMonitor? = null")
+                        add("openStream: (request: ${method.request}, afterCursor: Long?) -> Flow<Change<${method.result}>>")
+                    }.joinToString(", ")
+                    val reqArgs = method.params.joinToString { it.name }
+                    appendLine("    /** 实体 `${spec.entity}`（路由 `${method.route}`）的离线缓存首屏 + 游标增量流观察入口。 */")
+                    appendLine("    suspend fun ${method.name}($paramList): Flow<${method.result}> {")
+                    appendLine("        val _cacheKey = \"${spec.entity}:$keyExpr\"")
+                    appendLine("        val _subscription = \"${method.route}:$keyExpr\"")
+                    appendLine("        val _after = cursors.load(account, _subscription)")
+                    appendLine("        val _stream = openStream(${method.request}($reqArgs), _after)")
+                    appendLine("        return if (monitor != null) {")
+                    appendLine("            monitor.observeLiveWithHealth(repository, _cacheKey, _subscription, cursors, _stream)")
+                    appendLine("        } else {")
+                    appendLine("            repository.observeLive(account, _cacheKey, _subscription, cursors, _stream)")
+                    appendLine("        }")
+                    appendLine("    }")
+                }
+                appendLine("}")
+            }
+        }
         source("server", bindingPackage, "${name}Bindings") {
             if (!anonymous) appendLine("import io.kotandem.core.context.Principal")
             if (!streaming) appendLine("import $packageName.$name")

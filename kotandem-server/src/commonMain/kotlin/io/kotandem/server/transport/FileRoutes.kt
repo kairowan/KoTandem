@@ -8,6 +8,7 @@ import io.kotandem.core.context.RequestContext
 import io.kotandem.core.context.RequestIds
 import io.kotandem.core.context.TenantId
 import io.kotandem.core.context.currentRequestContext
+import io.kotandem.core.context.runTimedOrNull
 import io.kotandem.core.context.withRequestContext
 import io.kotandem.core.logging.EventSink
 import io.kotandem.core.logging.RpcCompleted
@@ -67,7 +68,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -499,7 +499,7 @@ internal suspend fun ApplicationCall.handleFileCall(
         response.headers.append(HttpHeaders.CacheControl, "no-store")
         response.headers.append(RpcHeaders.REQUEST_ID, requestId)
         response.headers.append(RpcHeaders.TRACE_ID, traceId)
-        withTimeoutOrNull(deadline.remaining.inWholeMilliseconds) {
+        deadline.runTimedOrNull {
             env.admission.execute(deadline, procedure) {
                 withRequestContext(initial) {
                     if (!env.accepting()) throw RpcFailure(RpcError.UNAVAILABLE)

@@ -12,7 +12,7 @@ import kotlin.test.assertNotNull
 class GreetingClientTest {
     @Test
     fun createsAndClosesClient() = runTest {
-        val client = GreetingClient("http://127.0.0.1:8080") { null }
+        val client = GreetingClient("http://127.0.0.1:@port@") { null }
         assertNotNull(client)
         client.close()
     }

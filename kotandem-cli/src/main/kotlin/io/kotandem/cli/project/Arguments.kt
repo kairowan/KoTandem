@@ -36,9 +36,10 @@ Commands:
                            --preset chooses a starter bundle (minimal, backend,
                            kmp-mobile, fullstack); --client, --db, --offline,
                            --android-app and --ios-app override it.
-                           fullstack creates contract + native server (SQLite) +
-                           KMP shared offline client + Android app + iOS SwiftUI
-                           shell in one command. --sdk-mode maven uses
+                           kmp-mobile and fullstack include a shared Compose UI,
+                           Android app and Xcode project. Select a single host with
+                           --android-app or --ios-app. Use --client kmp-shared for
+                           a library without hosts. --sdk-mode maven uses
                            kotandem-bom and Maven repositories. --dry-run previews
                            planned files without writing; --json prints JSON.
   generate feature NAME    Generate a shared API and DTO, a server implementation
@@ -47,6 +48,9 @@ Commands:
                            HTTP routes instead of @RpcMethod. --full also generates
                            the repository entity/interface, SQL migration, KMP client
                            facade (with offline support when enabled) and tests.
+                           Repeat with the same flags to reuse matching files or
+                           add --full to upgrade untouched service and test stubs.
+                           Migrations are written to disk and never run by the CLI.
   generate repository NAME Generate an @Entity and @Repository interface in the
                            server persistence package. NAME is UpperCamelCase.
   generate offline NAME    Generate a KMP offline client facade (OfflineRepository +
@@ -342,7 +346,7 @@ private fun parseInit(args: List<String>): Command {
         androidApp = androidApp,
         iosApp = iosApp,
         sdkMode = resolvedMode,
-        sdkVersion = sdkVersion ?: CLI_VERSION,
+        sdkVersion = sdkVersion ?: if (resolvedMode == SdkMode.MAVEN && mavenRepo == null) CENTRAL_VERSION else CLI_VERSION,
         mavenRepo = mavenRepo,
         dryRun = dryRun,
         json = json,

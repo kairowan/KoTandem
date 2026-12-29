@@ -58,6 +58,9 @@ internal class Libpq {
     val execPrepared = symbol("PQexecPrepared").reinterpret<CFunction<(
         COpaquePointer, CString, Int, Strings?, COpaquePointer?, COpaquePointer?, Int,
     ) -> COpaquePointer?>>()
+    val sendPrepare = symbol("PQsendPrepare").reinterpret<CFunction<(
+        COpaquePointer, CString, CString, Int, COpaquePointer?,
+    ) -> Int>>()
     val sendQueryPrepared = symbol("PQsendQueryPrepared").reinterpret<CFunction<(
         COpaquePointer, CString, Int, Strings?, COpaquePointer?, COpaquePointer?, Int,
     ) -> Int>>()

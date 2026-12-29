@@ -1,0 +1,3 @@
+package = io.kotandem.app.backend.bootstrap.rust
+headers = bridge.h
+headerFilter = bridge.h

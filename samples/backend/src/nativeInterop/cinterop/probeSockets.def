@@ -1,0 +1,115 @@
+package = io.kotandem.app.backend.bootstrap.probe
+---
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <unistd.h>
+#include <errno.h>
+#include <signal.h>
+#include <fcntl.h>
+#include <pthread.h>
+#ifdef __APPLE__
+#include <sys/event.h>
+#else
+#include <sys/epoll.h>
+#endif
+
+// 单进程回环探针。所有套接字及就绪登记都由事件循环线程持有。
+static int pr_queue = -1, pr_server = -1, pr_pipe[2] = {-1, -1};
+static pthread_t pr_owner;
+static inline int pr_nonblocking(int fd) {
+    return fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 && fcntl(fd, F_SETFL, O_NONBLOCK) == 0;
+}
+// 监听和唤醒管道用水平触发。客户端一次登记两个方向，读写直到 EAGAIN。
+static inline int pr_watch(int fd, int client) {
+#ifdef __APPLE__
+    struct kevent ev[2];
+    EV_SET(&ev[0], fd, EVFILT_READ, EV_ADD | (client ? EV_CLEAR : 0), 0, 0, NULL);
+    if (client) EV_SET(&ev[1], fd, EVFILT_WRITE, EV_ADD | EV_CLEAR, 0, 0, NULL);
+    return kevent(pr_queue, ev, client ? 2 : 1, NULL, 0, NULL);
+#else
+    struct epoll_event ev = {0};
+    ev.data.fd = fd;
+    ev.events = EPOLLIN | (client ? EPOLLOUT | EPOLLET : 0);
+    return epoll_ctl(pr_queue, EPOLL_CTL_ADD, fd, &ev);
+#endif
+}
+static inline void pr_cleanup(void) {
+    if (pr_server >= 0) close(pr_server);
+    if (pr_queue >= 0) close(pr_queue);
+    if (pr_pipe[0] >= 0) close(pr_pipe[0]);
+    if (pr_pipe[1] >= 0) close(pr_pipe[1]);
+}
+static inline int pr_open(void) {
+    pr_owner = pthread_self();
+    signal(SIGPIPE, SIG_IGN);
+#ifdef __APPLE__
+    pr_queue = kqueue();
+#else
+    pr_queue = epoll_create1(EPOLL_CLOEXEC);
+#endif
+    pr_server = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in addr = {0};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t len = sizeof(addr);
+    if (pr_queue < 0 || pr_server < 0 || !pr_nonblocking(pr_server) || pipe(pr_pipe) < 0 ||
+        !pr_nonblocking(pr_pipe[0]) || !pr_nonblocking(pr_pipe[1]) ||
+        bind(pr_server, (struct sockaddr*)&addr, len) < 0 || listen(pr_server, 32) < 0 ||
+        getsockname(pr_server, (struct sockaddr*)&addr, &len) < 0 ||
+        pr_watch(pr_server, 0) < 0 || pr_watch(pr_pipe[0], 0) < 0) return -1;
+    return ntohs(addr.sin_port);
+}
+static inline int pr_is_owner(void) {
+    return pthread_equal(pr_owner, pthread_self());
+}
+static inline void pr_wake(void) {
+    while (write(pr_pipe[1], "w", 1) < 0 && errno == EINTR) {}
+}
+static inline int pr_accept(void) {
+    int fd = accept(pr_server, NULL, NULL), yes = 1;
+    if (fd < 0) return -1;
+    if (!pr_nonblocking(fd) || pr_watch(fd, 1) < 0 || setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes)) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+// 一批中先交付所有已就绪的连接，再由事件线程接收新连接。1 表示监听器。
+#define PR_BATCH 32
+static inline int pr_wait(int ms, int *ready, int capacity) {
+    if (capacity < PR_BATCH) return -1;
+#ifdef __APPLE__
+    struct kevent events[PR_BATCH];
+    struct timespec timeout = {0, ms * 1000000L};
+    int n = kevent(pr_queue, NULL, 0, events, PR_BATCH, &timeout);
+#else
+    struct epoll_event events[PR_BATCH];
+    int n = epoll_wait(pr_queue, events, PR_BATCH, ms);
+#endif
+    if (n <= 0) return n == 0 || errno == EINTR ? 0 : -1;
+    int count = 0;
+    for (int i = 0; i < n; ++i) {
+#ifdef __APPLE__
+        int fd = events[i].ident;
+        int mask = events[i].filter == EVFILT_READ ? 1 : 2;
+#else
+        int fd = events[i].data.fd;
+        unsigned flags = events[i].events;
+        int mask = flags & (EPOLLERR | EPOLLHUP) ? 3 :
+            ((flags & EPOLLIN ? 1 : 0) | (flags & EPOLLOUT ? 2 : 0));
+#endif
+        if (fd == pr_pipe[0]) {
+            char buf[256];
+            (void)read(fd, buf, sizeof(buf));
+        } else {
+            ready[count++] = fd == pr_server ? 1 : (fd + 1) * 4 + mask;
+        }
+    }
+    return count;
+}
+static inline int pr_transfer(int fd, void *bytes, int size, int writing) {
+    ssize_t n;
+    do { n = writing ? send(fd, bytes, size, 0) : recv(fd, bytes, size, 0); } while (n < 0 && errno == EINTR);
+    return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ? -2 : (int)n;
+}

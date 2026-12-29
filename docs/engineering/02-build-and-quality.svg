@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 860" width="1440" height="860" xml:lang="zh-CN" role="img" aria-labelledby="e2 d2">
+  <title id="e2">KoTandem · 构建流水线、规范门禁与日志脱敏</title>
+  <desc id="d2">展示 JVM 生成期与 Native 单目标链接的分离构建流水线、checkStandards 自动化编码规范门禁，以及运行日志、审计事件与崩溃诊断的三条脱敏路径。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090f1d"/>
+      <stop offset="52%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#0d1b2a"/>
+    </linearGradient>
+    <radialGradient id="g1" cx="18%" cy="78%" r="46%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g2" cx="84%" cy="22%" r="46%">
+      <stop offset="0%" stop-color="#a78bfa" stop-opacity="0.17"/>
+      <stop offset="100%" stop-color="#a78bfa" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="brandBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2dd4bf"/>
+      <stop offset="50%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#94a3b8" fill-opacity="0.15"/>
+    </pattern>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="124%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#020617" flood-opacity="0.45"/>
+    </filter>
+    <marker id="arrSky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#2dd4bf"/>
+    </marker>
+  </defs>
+  <style>
+    .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  </style>
+
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#dots)"/>
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#g1)"/>
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#g2)"/>
+  <rect x="1" y="1" width="1438" height="858" rx="23" fill="none" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Header -->
+  <g transform="translate(48, 34)">
+    <rect x="0" y="2" width="38" height="38" rx="10" fill="#131c31" stroke="url(#brandBar)" stroke-width="1.6"/>
+    <path d="M10 11h5v8l8-8h7l-10 10 10 10h-7l-8-8v8h-5z" fill="#818cf8"/>
+    <path d="M23 21l7-7v14z" fill="#2dd4bf"/>
+    <text x="52" y="22" fill="#f8fafc" font-size="22" font-weight="700" class="sans">KoTandem</text>
+    <text x="52" y="40" fill="#94a3b8" font-size="12.5" font-weight="500" class="sans">Build Pipeline, Quality Gates &amp; Sanitized Telemetry</text>
+  </g>
+  <g transform="translate(1156, 38)">
+    <rect x="0" y="0" width="236" height="32" rx="16" fill="#131e36" stroke="#334155"/>
+    <text x="118" y="20.5" text-anchor="middle" fill="#5eead4" font-size="12" font-weight="600" class="mono">ENGINEERING · 02 / 02</text>
+  </g>
+
+  <text x="48" y="114" fill="#f8fafc" font-size="30" font-weight="700" class="sans">构建流水线、规范门禁与日志脱敏</text>
+  <text x="484" y="114" fill="#94a3b8" font-size="15" class="sans">聚焦单目标增量链接、编译期规范硬校验、三平台发布归档与零敏感信息采集</text>
+
+  <!-- Top Section: Focused Build & Release Pipeline -->
+  <g filter="url(#shadow)" transform="translate(48, 146)">
+    <rect x="0" y="0" width="1344" height="248" rx="18" fill="#111b2e" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1.4"/>
+    <text x="26" y="34" fill="#7dd3fc" font-size="15.5" font-weight="700" class="sans">1 · 分离式增量构建与多平台交付流水线（-PkoTarget 单目标隔离，避免全目标全量重编）</text>
+
+    <!-- Stage 1 -->
+    <g transform="translate(26, 56)">
+      <rect x="0" y="0" width="280" height="164" rx="14" fill="#0b1324" stroke="#818cf8" stroke-opacity="0.5"/>
+      <text x="16" y="28" fill="#c7d2fe" font-size="14" font-weight="700" class="sans">① JVM 构建与代码生成</text>
+      <text x="16" y="54" fill="#e2e8f0" font-size="12" class="mono">./build.sh test jvm</text>
+      <text x="16" y="80" fill="#94a3b8" font-size="12" class="sans">• 生成 RPC / DI / 仓储 / 声明式 / SQL</text>
+      <text x="16" y="102" fill="#94a3b8" font-size="12" class="sans">• 校验 contract.json 兼容门禁</text>
+      <text x="16" y="124" fill="#94a3b8" font-size="12" class="sans">• 复用 Gradle 配置与构建缓存</text>
+      <text x="16" y="146" fill="#a5b4fc" font-size="11.5" class="mono">稳定排序 · 无时间戳 · 无本机路径</text>
+    </g>
+
+    <line x1="306" y1="138" x2="348" y2="138" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arrSky)"/>
+
+    <!-- Stage 2 -->
+    <g transform="translate(356, 56)">
+      <rect x="0" y="0" width="290" height="164" rx="14" fill="#0b1324" stroke="#2dd4bf" stroke-opacity="0.5"/>
+      <text x="16" y="28" fill="#5eead4" font-size="14" font-weight="700" class="sans">② 单目标原生链接（LLVM）</text>
+      <text x="16" y="54" fill="#e2e8f0" font-size="12" class="mono">./build.sh one backend &lt;target&gt;</text>
+      <text x="16" y="80" fill="#94a3b8" font-size="12" class="sans">• Linux x64 / ARM64 · macOS ARM64</text>
+      <text x="16" y="102" fill="#94a3b8" font-size="12" class="sans">• 动态加载 libpq / libsqlite3 / mysql</text>
+      <text x="16" y="124" fill="#94a3b8" font-size="12" class="sans">• 样例可选编译链接 Rust 静态库</text>
+      <text x="16" y="146" fill="#5eead4" font-size="11.5" class="mono">Linux ARM64 release 默认 4 KiB 页</text>
+    </g>
+
+    <line x1="646" y1="138" x2="688" y2="138" stroke="#2dd4bf" stroke-width="2.2" marker-end="url(#arrTeal)"/>
+
+    <!-- Stage 3 -->
+    <g transform="translate(696, 56)">
+      <rect x="0" y="0" width="294" height="164" rx="14" fill="#0b1324" stroke="#fbbf24" stroke-opacity="0.5"/>
+      <text x="16" y="28" fill="#fde68a" font-size="14" font-weight="700" class="sans">③ 自动化回归验收（CI）</text>
+      <text x="16" y="54" fill="#e2e8f0" font-size="12" class="mono">./build.sh ci / smoke / postgres</text>
+      <text x="16" y="80" fill="#94a3b8" font-size="12" class="sans">• 临时 PG / SQLite / MySQL / Redis</text>
+      <text x="16" y="102" fill="#94a3b8" font-size="12" class="sans">• 同步断线续传 + 故障注入 + 脚手架</text>
+      <text x="16" y="124" fill="#94a3b8" font-size="12" class="sans">• Android Room / Chrome / Keychain</text>
+      <text x="16" y="146" fill="#fde68a" font-size="11.5" class="mono">隔离临时目录 · 零生产凭证依赖</text>
+    </g>
+
+    <line x1="990" y1="138" x2="1032" y2="138" stroke="#2dd4bf" stroke-width="2.2" marker-end="url(#arrTeal)"/>
+
+    <!-- Stage 4 -->
+    <g transform="translate(1040, 56)">
+      <rect x="0" y="0" width="278" height="164" rx="14" fill="#0b1324" stroke="#34d399" stroke-opacity="0.5"/>
+      <text x="16" y="28" fill="#6ee7b7" font-size="14" font-weight="700" class="sans">④ 交付产物与符号隔离</text>
+      <text x="16" y="54" fill="#e2e8f0" font-size="12" class="mono">./build.sh package &lt;target&gt;</text>
+      <text x="16" y="80" fill="#94a3b8" font-size="12" class="sans">• tar.gz + manifest.json + .sha256</text>
+      <text x="16" y="102" fill="#94a3b8" font-size="12" class="sans">• 剥离 DWARF / dSYM / R8 mapping</text>
+      <text x="16" y="124" fill="#94a3b8" font-size="12" class="sans">• kotandem-bom Maven 坐标发布</text>
+      <text x="16" y="146" fill="#6ee7b7" font-size="11.5" class="mono">目标宿主启动 + 退出自检通过</text>
+    </g>
+  </g>
+
+  <!-- Bottom Left: Coding & Standards Gates -->
+  <g filter="url(#shadow)" transform="translate(48, 418)">
+    <rect x="0" y="0" width="560" height="404" rx="18" fill="#111b2e" stroke="#a78bfa" stroke-opacity="0.45" stroke-width="1.4"/>
+    <rect x="24" y="22" width="154" height="24" rx="12" fill="#1e1b4b" stroke="#a78bfa" stroke-opacity="0.5"/>
+    <text x="101" y="38" text-anchor="middle" fill="#ddd6fe" font-size="11.5" font-weight="600" class="mono">STANDARDS GATE</text>
+    <text x="24" y="74" fill="#f8fafc" font-size="19" font-weight="700" class="sans">2 · 强制代码与分包自动检查</text>
+    <text x="24" y="98" fill="#94a3b8" font-size="12.5" class="mono">./gradlew -PkoTarget=jvm checkStandards · test_standards.py</text>
+
+    <g transform="translate(24, 118)">
+      <rect x="0" y="0" width="512" height="62" rx="12" fill="#0b1324" stroke="#1e293b"/>
+      <text x="16" y="24" fill="#c7d2fe" font-size="13.5" font-weight="700" class="sans">强制具名类型 KDoc 格式校验</text>
+      <text x="16" y="46" fill="#94a3b8" font-size="12" class="sans">单顶层/嵌套类型强制三行头（Project Name / Class Name / Description）</text>
+
+      <rect x="0" y="74" width="512" height="62" rx="12" fill="#0b1324" stroke="#1e293b"/>
+      <text x="16" y="98" fill="#7dd3fc" font-size="13.5" font-weight="700" class="sans">职责分包与可见性约束</text>
+      <text x="16" y="120" fill="#94a3b8" font-size="12" class="sans">默认公开省略 public · 禁止星号导入 · commonMain 禁止平台类型</text>
+
+      <rect x="0" y="148" width="512" height="62" rx="12" fill="#0b1324" stroke="#1e293b"/>
+      <text x="16" y="172" fill="#5eead4" font-size="13.5" font-weight="700" class="sans">契约兼容性与生成源码只读门禁</text>
+      <text x="16" y="194" fill="#94a3b8" font-size="12" class="sans">禁止手改 build/generated · 破坏性契约变更由 CI 自动阻断</text>
+
+      <rect x="0" y="222" width="512" height="44" rx="10" fill="#17203a" stroke="#6366f1" stroke-opacity="0.4"/>
+      <text x="16" y="249" fill="#c7d2fe" font-size="12" class="mono">刻意简化标记：// ponytail: 说明限制与升级触发条件</text>
+    </g>
+  </g>
+
+  <!-- Bottom Right: Three Sanitized Telemetry Paths -->
+  <g filter="url(#shadow)" transform="translate(632, 418)">
+    <rect x="0" y="0" width="760" height="404" rx="18" fill="#111b2e" stroke="#2dd4bf" stroke-opacity="0.45" stroke-width="1.4"/>
+    <rect x="24" y="22" width="176" height="24" rx="12" fill="#0f282c" stroke="#2dd4bf" stroke-opacity="0.55"/>
+    <text x="112" y="38" text-anchor="middle" fill="#5eead4" font-size="11.5" font-weight="600" class="mono">SANITIZED TELEMETRY</text>
+    <text x="24" y="74" fill="#f8fafc" font-size="19" font-weight="700" class="sans">3 · 运行、审计与崩溃诊断三条隔离路径</text>
+    <text x="24" y="98" fill="#fda4af" font-size="12.5" font-weight="600" class="sans">统一脱敏红线：绝不记录密码、令牌、Cookie、请求体、SQL 原文/参数、行数据或原始异常正文</text>
+
+    <!-- Path 1 -->
+    <g transform="translate(24, 118)">
+      <rect x="0" y="0" width="228" height="262" rx="14" fill="#0b1324" stroke="#38bdf8" stroke-opacity="0.45"/>
+      <text x="16" y="28" fill="#7dd3fc" font-size="14" font-weight="700" class="sans">路径 A · 运行日志与指标</text>
+      <text x="16" y="54" fill="#e2e8f0" font-size="12" class="mono">stdout JSON + /metrics</text>
+      <text x="16" y="84" fill="#94a3b8" font-size="12" class="sans">• 单协程异步写入，有界队列</text>
+      <text x="16" y="108" fill="#94a3b8" font-size="12" class="sans">• 过载丢弃低级事件并计数</text>
+      <text x="16" y="132" fill="#94a3b8" font-size="12" class="sans">• 数据库埋点仅传枚举与耗时</text>
+      <text x="16" y="156" fill="#94a3b8" font-size="12" class="sans">• OtlpBatchExporter 批导出</text>
+      <rect x="16" y="204" width="196" height="40" rx="8" fill="#0c2842"/>
+      <text x="114" y="222" text-anchor="middle" fill="#7dd3fc" font-size="11" class="mono">event · status · duration_ms</text>
+      <text x="114" y="237" text-anchor="middle" fill="#94a3b8" font-size="10.5" class="mono">request_id · trace_id</text>
+    </g>
+
+    <!-- Path 2 -->
+    <g transform="translate(266, 118)">
+      <rect x="0" y="0" width="228" height="262" rx="14" fill="#0b1324" stroke="#fbbf24" stroke-opacity="0.45"/>
+      <text x="16" y="28" fill="#fde68a" font-size="14" font-weight="700" class="sans">路径 B · 安全审计日志</text>
+      <text x="16" y="54" fill="#e2e8f0" font-size="12" class="mono">AuditLog + FileAuditSink</text>
+      <text x="16" y="84" fill="#94a3b8" font-size="12" class="sans">• 管理变更、授权与高危操作</text>
+      <text x="16" y="108" fill="#94a3b8" font-size="12" class="sans">• 互斥串行逐行追加 JSONL</text>
+      <text x="16" y="132" fill="#94a3b8" font-size="12" class="sans">• maxFileBytes 原子单备份</text>
+      <text x="16" y="156" fill="#94a3b8" font-size="12" class="sans">• 声明式 @Audited 统一接入</text>
+      <rect x="16" y="204" width="196" height="40" rx="8" fill="#2b210d"/>
+      <text x="114" y="222" text-anchor="middle" fill="#fde68a" font-size="11" class="mono">action · result · actor</text>
+      <text x="114" y="237" text-anchor="middle" fill="#94a3b8" font-size="10.5" class="mono">targetType · targetId</text>
+    </g>
+
+    <!-- Path 3 -->
+    <g transform="translate(508, 118)">
+      <rect x="0" y="0" width="228" height="262" rx="14" fill="#0b1324" stroke="#a78bfa" stroke-opacity="0.45"/>
+      <text x="16" y="28" fill="#ddd6fe" font-size="14" font-weight="700" class="sans">路径 C · 崩溃与符号还原</text>
+      <text x="16" y="54" fill="#e2e8f0" font-size="12" class="mono">private/ 符号隔离归档</text>
+      <text x="16" y="84" fill="#94a3b8" font-size="12" class="sans">• Linux ELF 剥离 .debug 节</text>
+      <text x="16" y="108" fill="#94a3b8" font-size="12" class="sans">• Apple 按 UUID 归档 dSYM</text>
+      <text x="16" y="132" fill="#94a3b8" font-size="12" class="sans">• Android R8 mapping 受控存储</text>
+      <text x="16" y="156" fill="#94a3b8" font-size="12" class="sans">• 禁止随公开镜像分发私有符号</text>
+      <rect x="16" y="204" width="196" height="40" rx="8" fill="#261847"/>
+      <text x="114" y="222" text-anchor="middle" fill="#ddd6fe" font-size="11" class="mono">objcopy · dSYM · mapping</text>
+      <text x="114" y="237" text-anchor="middle" fill="#94a3b8" font-size="10.5" class="mono">SHA256SUMS 校验归档</text>
+    </g>
+  </g>
+</svg>

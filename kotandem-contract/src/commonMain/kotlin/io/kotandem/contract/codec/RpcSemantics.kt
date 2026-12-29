@@ -14,3 +14,18 @@ annotation class Idempotent
 @Target(AnnotationTarget.FUNCTION)
 @Retention(AnnotationRetention.SOURCE)
 annotation class Anonymous
+
+/**
+ * 声明流式订阅方法面向 Local-First 离线同步模型，由生成器产出带本地缓存首屏、游标持久化与健康监控的
+ * 客户端扩展，省去移动端手写 `observeLive` 与订阅键拼装样板代码。
+ *
+ * @property entity 稳定的离线实体命名空间（例如 `"user"`、`"order"`），只允许小写字母、数字、`_`、`-` 与 `.`。
+ * @property keyParam 可选参数名，用于把方法参数值映射为离线缓存键；留空且方法恰好有一个参数时默认取该参数，
+ * 无参数时固定使用 `"default"`。
+ */
+@Target(AnnotationTarget.FUNCTION)
+@Retention(AnnotationRetention.SOURCE)
+annotation class SyncedQuery(
+    val entity: String,
+    val keyParam: String = "",
+)

@@ -13,19 +13,16 @@ internal fun planFullFeature(project: KoTandemProject, name: String, http: Boole
     val serverModuleBuildPath = "${project.serverModule}/build.gradle.kts"
     val serverModuleBuildOriginal = readExisting(project.root, serverModuleBuildPath)
 
-    val featurePlan = planFeature(project, name, http = http)
-    val afterFeatureBuild = featurePlan.files.firstOrNull { it.relativePath == "build.gradle.kts" }?.content
-        ?: rootBuildOriginal
+    val featurePlan = planFeature(project, name, http = http, repositoryBacked = true)
+    val afterFeatureBuild = featurePlan.contentAt("build.gradle.kts") ?: rootBuildOriginal
     val repoPlan = planRepository(
         project = project,
         name = type,
         buildOverride = afterFeatureBuild,
         moduleBuildOverride = serverModuleBuildOriginal,
     )
-    val afterRepoBuild = repoPlan.files.firstOrNull { it.relativePath == "build.gradle.kts" }?.content
-        ?: afterFeatureBuild
-    val afterRepoModuleBuild = repoPlan.files.firstOrNull { it.relativePath == serverModuleBuildPath }?.content
-        ?: serverModuleBuildOriginal
+    val afterRepoBuild = repoPlan.contentAt("build.gradle.kts") ?: afterFeatureBuild
+    val afterRepoModuleBuild = repoPlan.contentAt(serverModuleBuildPath) ?: serverModuleBuildOriginal
 
     val persistenceDir = resolveSafe(
         project.root,
@@ -45,57 +42,27 @@ internal fun planFullFeature(project: KoTandemProject, name: String, http: Boole
         moduleBuildOverride = afterRepoModuleBuild,
         contentOverride = migrationContent,
     )
-    val finalBuild = migrationPlan.files.firstOrNull { it.relativePath == "build.gradle.kts" }?.content
-        ?: afterRepoBuild
-    val finalModuleBuild = migrationPlan.files.firstOrNull { it.relativePath == serverModuleBuildPath }?.content
-        ?: afterRepoModuleBuild
+    val finalBuild = migrationPlan.contentAt("build.gradle.kts") ?: afterRepoBuild
+    val finalModuleBuild = migrationPlan.contentAt(serverModuleBuildPath) ?: afterRepoModuleBuild
 
-    val serverModule = project.serverModule
-    val base = project.appPackage.replace('.', '/')
-    val servicePath = "$serverModule/src/commonMain/kotlin/$base/$serverModule/service/${type}Service.kt"
-    val fullServiceContent = template(
-        "FeatureRepositoryService.kt",
-        mapOf("pkg" to project.appPackage, "Name" to type, "name" to name),
-    )
-    val existingService = readExisting(project.root, servicePath)
-    if (existingService != null && existingService != fullServiceContent) {
-        throw CliRuntimeException("Refusing to overwrite existing file: $servicePath")
-    }
-
-    val merged = linkedMapOf<String, PlannedFile>()
-    fun record(file: PlannedFile) {
-        if (file.relativePath == "build.gradle.kts" || file.relativePath == serverModuleBuildPath) return
-        val effective = if (file.relativePath == servicePath) {
-            PlannedFile(servicePath, fullServiceContent)
-        } else {
-            file
-        }
-        val existing = merged[effective.relativePath]
-        if (existing != null && existing.content != effective.content) {
-            throw CliRuntimeException("Conflicting generated content for ${effective.relativePath}")
-        }
-        merged[effective.relativePath] = effective
-    }
-    featurePlan.files.forEach(::record)
-    repoPlan.files.forEach(::record)
-    migrationPlan.files.forEach(::record)
-
+    val files = (featurePlan.files + repoPlan.files + migrationPlan.files)
+        .filterNot { it.relativePath == "build.gradle.kts" || it.relativePath == serverModuleBuildPath }
+        .toMutableList()
     val kmpShared = isKmpSharedClient(project)
     val offlineEnabled = kmpShared && hasOfflineClientSupport(project)
-    if (kmpShared) {
-        val clientPlan = buildClientFiles(project, name, offline = offlineEnabled)
-        clientPlan.forEach(::record)
-    }
-    buildServerTestFile(project, name, repositoryBacked = true)?.let(::record)
+    if (kmpShared) files.addAll(buildClientFiles(project, name, offline = offlineEnabled))
+    files.add(buildServerTestFile(project, name, repositoryBacked = true))
 
     if (finalBuild != rootBuildOriginal) {
-        merged["build.gradle.kts"] = PlannedFile("build.gradle.kts", finalBuild, rootBuildOriginal)
+        files.add(PlannedFile("build.gradle.kts", finalBuild, rootBuildOriginal))
     }
     if (serverModuleBuildOriginal != null && finalModuleBuild != null && finalModuleBuild != serverModuleBuildOriginal) {
-        merged[serverModuleBuildPath] = PlannedFile(serverModuleBuildPath, finalModuleBuild, serverModuleBuildOriginal)
+        files.add(PlannedFile(serverModuleBuildPath, finalModuleBuild, serverModuleBuildOriginal))
     }
 
     val notes = mutableListOf(
+        "Only get$type is exposed. The default repository starts empty and stores records in memory.",
+        "Review the migration and inject Generated${type}Repository(database) to use persistent storage.",
         "Generated full-stack slice for '$name': contract API/DTO, server service/repository/SQL migration, and tests.",
     )
     if (kmpShared) {
@@ -110,11 +77,13 @@ internal fun planFullFeature(project: KoTandemProject, name: String, http: Boole
         notes.add("Client module uses native-cli layout; skipped KMP shared client facade.")
     }
     return GenerationPlan(
-        files = merged.values.toList(),
-        nextSteps = listOf("./build.sh"),
+        files = files,
+        nextSteps = listOf(if (kmpShared) "./build.sh fast" else "./build.sh"),
         notes = notes,
     )
 }
+
+private fun GenerationPlan.contentAt(path: String): String? = files.singleOrNull { it.relativePath == path }?.content
 
 /** 为现有功能在 KMP 客户端模块中生成离线缓存与离线写队列门面及测试。 */
 internal fun planOfflineClient(project: KoTandemProject, name: String): GenerationPlan {
@@ -158,7 +127,7 @@ internal fun planFeatureTests(project: KoTandemProject, name: String): Generatio
     }
     val files = mutableListOf<PlannedFile>()
     val repositoryBacked = readExisting(project.root, servicePath)?.contains("${type}Repository") == true
-    buildServerTestFile(project, name, repositoryBacked = repositoryBacked)?.let(files::add)
+    files.add(buildServerTestFile(project, name, repositoryBacked))
     if (isKmpSharedClient(project)) {
         val clientPath = "${project.clientModule}/src/commonMain/kotlin/$base/client/sdk/${type}Client.kt"
         if (Files.isRegularFile(resolveSafe(project.root, clientPath))) {
@@ -193,15 +162,14 @@ private fun buildClientFiles(project: KoTandemProject, name: String, offline: Bo
     val base = project.appPackage.replace('.', '/')
     val type = name.replaceFirstChar { it.uppercaseChar() }
     val values = mapOf("pkg" to project.appPackage, "Name" to type, "name" to name)
-    val clientPath = "$clientModule/src/commonMain/kotlin/$base/client/sdk/${type}Client.kt"
+    val sdk = "$clientModule/src/commonMain/kotlin/$base/client/sdk"
+    val clientPath = "$sdk/${type}Client.kt"
     val clientTemplate = if (offline) "FeatureClientOffline.kt" else "FeatureClient.kt"
-    val clientContent = template(clientTemplate, values)
-    val existingClient = readExisting(project.root, clientPath)
-    if (existingClient != null && existingClient != clientContent) {
-        throw CliRuntimeException("Refusing to overwrite existing file: $clientPath")
+    return buildList {
+        if (offline) add(project.planTemplate("$sdk/OfflineReads.kt", "OfflineReads.kt", values))
+        add(project.planTemplate(clientPath, clientTemplate, values))
+        add(buildClientTestFile(project, name, offline))
     }
-    val testFile = buildClientTestFile(project, name, offline = offline)
-    return listOf(PlannedFile(clientPath, clientContent), testFile)
 }
 
 private fun buildClientTestFile(project: KoTandemProject, name: String, offline: Boolean): PlannedFile {
@@ -212,29 +180,22 @@ private fun buildClientTestFile(project: KoTandemProject, name: String, offline:
     val values = mapOf("pkg" to project.appPackage, "Name" to type, "name" to name)
     val testPath = "$clientModule/src/commonTest/kotlin/$base/client/sdk/${type}ClientTest.kt"
     val testTemplate = if (offline) "FeatureClientOfflineTest.kt" else "FeatureClientTest.kt"
-    val testContent = template(testTemplate, values)
-    val existingTest = readExisting(project.root, testPath)
-    if (existingTest != null && existingTest != testContent) {
-        throw CliRuntimeException("Refusing to overwrite existing file: $testPath")
-    }
-    return PlannedFile(testPath, testContent)
+    return project.planTemplate(testPath, testTemplate, values)
 }
 
 private fun buildServerTestFile(
     project: KoTandemProject,
     name: String,
-    repositoryBacked: Boolean = false,
-): PlannedFile? {
+    repositoryBacked: Boolean,
+): PlannedFile {
     val serverModule = project.serverModule
     val base = project.appPackage.replace('.', '/')
     val type = name.replaceFirstChar { it.uppercaseChar() }
     val values = mapOf("pkg" to project.appPackage, "Name" to type, "name" to name)
     val testPath = "$serverModule/src/commonTest/kotlin/$base/$serverModule/service/${type}ServiceTest.kt"
     val testTemplate = if (repositoryBacked) "FeatureRepositoryServiceTest.kt" else "FeatureServiceTest.kt"
-    val testContent = template(testTemplate, values)
-    val existing = readExisting(project.root, testPath)
-    if (existing != null && existing != testContent) {
-        throw CliRuntimeException("Refusing to overwrite existing file: $testPath")
-    }
-    return PlannedFile(testPath, testContent)
+    return project.planTemplate(
+        testPath, testTemplate, values,
+        replaceTemplate = if (repositoryBacked) "FeatureServiceTest.kt" else null,
+    )
 }

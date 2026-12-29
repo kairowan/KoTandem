@@ -4,6 +4,7 @@ import io.kotandem.app.backend.config.BackendConfig
 import io.kotandem.app.backend.config.BackendDriver
 import io.kotandem.app.backend.persistence.GeneratedUserRecords
 import io.kotandem.app.backend.query.profileInvalidationEnabled
+import io.kotandem.app.backend.query.replayLookupEnabled
 import io.kotandem.app.backend.query.updatesEnabled
 import io.kotandem.app.backend.repository.CachedUsers
 import io.kotandem.app.backend.repository.MemoryIdempotency
@@ -35,6 +36,7 @@ import io.kotandem.feature.user.contract.dto.UserDto
 import io.kotandem.feature.user.service.repository.InMemoryUsers
 import io.kotandem.feature.user.service.repository.UserRepository
 import io.kotandem.server.transport.IdempotencyStore
+import kotlinx.coroutines.CoroutineDispatcher
 
 /**
  * Project Name: KoTandem
@@ -56,7 +58,7 @@ internal val BackendConfig.concurrentPostgres: Boolean
     get() = database.driver == BackendDriver.POSTGRESQL && (database.pool.poolSize > 1 || poolReloadMillis > 0)
 
 /** 只登记当前配置需要的工厂。资源创建与回收由应用作用域统一管理。 */
-internal fun Modules.backend(config: BackendConfig, events: EventSink) {
+internal fun Modules.backend(config: BackendConfig, events: EventSink, workers: CoroutineDispatcher? = null) {
     if (config.database.driver == BackendDriver.MEMORY) {
         provide(profiles) { InMemoryUsers(listOf(UserDto("10001", "Ada"))) }
         provide(updates) { UpdateMode.POLLING }
@@ -65,7 +67,7 @@ internal fun Modules.backend(config: BackendConfig, events: EventSink) {
     }
 
     provide(databaseKey, close = { it.close() }) {
-        val pool = config.database.openDatabase(events = events)
+        val pool = config.database.openDatabase(events = events, workers = workers)
         if (config.poolReloadMillis == 0) pool else io.kotandem.data.pool.ReloadableDatabase(pool) {
             println("""{"event":"database.retire.failed"}""")
         }
@@ -73,7 +75,14 @@ internal fun Modules.backend(config: BackendConfig, events: EventSink) {
     provide(idempotency, databaseKey) {
         val db = this[databaseKey]
         if (db.dialect == PostgresDialect) {
-            PostgresIdempotency(db, writes = if (config.concurrentPostgres) ProfileWriteAdmission() else null)
+            // 可重载池在运行中可能换库，不缓存初始容量或函数探测结果。
+            val fixedSize = config.database.pool.poolSize.takeIf { config.poolReloadMillis == 0 }
+            PostgresIdempotency(
+                db,
+                writes = if (config.concurrentPostgres) ProfileWriteAdmission(fixedSize, workers) else null,
+                combineRename = config.database.combineProfileRename,
+                combinedLookup = fixedSize != null && db.transaction { replayLookupEnabled().enabled },
+            )
         } else ProfileIdempotency(db)
     }
     provide(storedUsers, databaseKey) {

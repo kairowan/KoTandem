@@ -13,33 +13,45 @@ backlog counters are not collected by this HTTP-only workload and are always nul
 
 ``load_seconds`` and ``load_requests_per_second`` exclude backend startup, the
 final readiness probe and shutdown. The latter counts successful profile RPCs.
-JSON fields include ``rss_kib``, ``file_descriptors``, ``connections`` (each with
+JSON fields include ``rss_kib``, ``threads``, ``file_descriptors``, ``connections`` (each with
 start/end/max), ``latency_ms`` (total/read/write), ``error_rate``, ``errors``,
 ``subscriptions`` and ``backlog``.
 """
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from bisect import bisect_right
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
+import ctypes
+from functools import partial
 import http.client
 import json
 import math
+import multiprocessing
 import os
 from pathlib import Path
 import random
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 from test_native import ROOT, running_backend
-from test_postgres import isolated_postgres
+from test_postgres import isolated_postgres, postgres_bin
 from test_redis import isolated_redis
 
 
-FIELD_NAMES = ("rss_kib", "file_descriptors", "connections")
+FIELD_NAMES = ("rss_kib", "threads", "file_descriptors", "connections")
+
+
+def workload_time():
+    # On macOS Python 3.9 monotonic() and perf_counter() each start at process launch.
+    # Session deadlines and the measurement window need a common origin across spawned clients.
+    return time.clock_gettime(time.CLOCK_MONOTONIC)
 
 
 def percentile(samples, fraction):
@@ -50,27 +62,25 @@ def percentile(samples, fraction):
 
 
 class Samples:
-    """Bounded, thread-safe reservoir so a long run cannot grow memory without a limit."""
+    """One bounded reservoir for all workers, even if their request rates differ."""
 
-    def __init__(self, limit=100_000):
+    def __init__(self, limit=100_000, context=None):
         self.limit = limit
-        self.values = []
-        self.count = 0
-        self._lock = threading.Lock()
+        self.count = context.RawValue("Q") if context else ctypes.c_ulonglong()
+        self.values = context.RawArray("d", limit) if context else (ctypes.c_double * limit)()
+        self._lock = context.Lock() if context else threading.Lock()
 
     def add(self, value):
         with self._lock:
-            self.count += 1
-            if len(self.values) < self.limit:
-                self.values.append(value)
-            else:
-                slot = secrets.randbelow(self.count)
-                if slot < self.limit:
-                    self.values[slot] = value
+            index = self.count.value
+            self.count.value = index + 1
+            slot = index if index < self.limit else secrets.randbelow(index + 1)
+            if slot < self.limit:
+                self.values[slot] = value
 
     def snapshot(self):
         with self._lock:
-            return self.count, list(self.values)
+            return self.count.value, self.values[:min(self.count.value, self.limit)]
 
 
 def latency_summary(samples):
@@ -93,8 +103,7 @@ def _read_text(path):
         return None
 
 
-def _linux_rss_kib(pid, field="VmRSS"):
-    text = _read_text("/proc/{}/status".format(pid))
+def _status_value(text, field):
     if text is None:
         return None
     for line in text.splitlines():
@@ -102,10 +111,15 @@ def _linux_rss_kib(pid, field="VmRSS"):
             parts = line.split()
             if len(parts) >= 2:
                 try:
-                    return int(parts[1])
+                    value = int(parts[1])
+                    return value if value >= 0 else None
                 except ValueError:
                     return None
     return None
+
+
+def _linux_rss_kib(pid, field="VmRSS"):
+    return _status_value(_read_text("/proc/{}/status".format(pid)), field)
 
 
 def rss_high_water_kib(pid):
@@ -203,7 +217,12 @@ def sample_process(pid):
     sample = {name: None for name in FIELD_NAMES}
     linux = sys.platform.startswith("linux")
 
-    rss = _linux_rss_kib(pid) if linux else None
+    # Use the same procfs snapshot for RSS and the number of live threads.
+    status = _read_text("/proc/{}/status".format(pid)) if linux else None
+    threads = _status_value(status, "Threads")
+    if threads:
+        sample["threads"] = {"value": threads, "source": "procfs"}
+    rss = _status_value(status, "VmRSS")
     if rss is not None:
         sample["rss_kib"] = {"value": rss, "source": "procfs"}
     else:
@@ -315,7 +334,7 @@ def check_profile(payload, expected_username=None, *, subject="10001"):
 def pair_starts(index, workers, pairs_per_second, started, deadline):
     """Stagger workers and skip missed periods instead of queuing overdue pairs."""
     if not pairs_per_second:
-        while time.monotonic() < deadline:
+        while workload_time() < deadline:
             yield
         return
     # Derive each due time from the shared origin to avoid cumulative drift on long runs.
@@ -324,10 +343,10 @@ def pair_starts(index, workers, pairs_per_second, started, deadline):
         due = started + slot / pairs_per_second
         if due >= deadline:
             break
-        now = time.monotonic()
+        now = workload_time()
         if now < due:
             time.sleep(due - now)
-            now = time.monotonic()
+            now = workload_time()
         if now >= deadline:
             break
         slot += (1 + int((now - due) * pairs_per_second / workers)) * workers
@@ -351,21 +370,33 @@ def account_rpc(port, method, credentials):
 ACCOUNT_SECRET = re.compile(r"[0-9a-f]{48}")
 
 
+class SessionState(ctypes.Structure):
+    """Fixed-size credentials and rotation state, always accessed under the account condition."""
+
+    _fields_ = [
+        ("access", ctypes.c_char * 64), ("refresh", ctypes.c_char * 64),
+        ("renew_at", ctypes.c_double), ("active", ctypes.c_int), ("refreshes", ctypes.c_longlong),
+    ]
+
+
 class SoakAccount:
     """Share a session between workers, rotating only between complete read/write pairs."""
 
-    def __init__(self, port, index, refresh_seconds=720):
+    def __init__(self, port, index, refresh_seconds=720, context=None):
         password = secrets.token_hex(24)
         credentials = json.dumps({"credentials": {"login": f"soak{index}", "password": password}}).encode()
         if account_rpc(port, "register", credentials) is not True:
             raise RuntimeError("Account registration failed")
         self.subject = None
-        self.condition = threading.Condition()
-        self.active = 0
-        self.refreshes = 0
+        self.condition = context.Condition() if context else threading.Condition()
+        self.state = context.RawValue(SessionState) if context else SessionState()
         self.refresh_seconds = refresh_seconds
         self._install(account_rpc(port, "login", credentials))
         self.read_body = json.dumps({"id": self.subject}).encode()
+
+    @property
+    def refreshes(self):
+        return self.state.refreshes
 
     def _install(self, session):
         subject = session["userId"]
@@ -375,32 +406,32 @@ class SoakAccount:
         if not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in (access, refresh)):
             raise RuntimeError("Missing session credentials")
         self.subject = subject
-        self.bearer = "Bearer " + access
-        self.refresh_token = refresh
-        self.renew_at = time.monotonic() + self.refresh_seconds
+        self.state.access = access.encode("ascii")
+        self.state.refresh = refresh.encode("ascii")
+        self.state.renew_at = workload_time() + self.refresh_seconds
 
     @contextmanager
     def authorization(self, port):
         with self.condition:
-            while time.monotonic() >= self.renew_at:
-                if self.active:
+            while workload_time() >= self.state.renew_at:
+                if self.state.active:
                     self.condition.wait()
                     continue
-                if self.refresh_token is None:
+                if not self.state.refresh:
                     raise RuntimeError("Previous refresh failed")
-                body = json.dumps({"grant": {"refreshToken": self.refresh_token}}).encode()
+                body = json.dumps({"grant": {"refreshToken": self.state.refresh.decode("ascii")}}).encode()
                 # A lost response may already have consumed the token. Never submit it twice.
-                self.refresh_token = None
+                self.state.refresh = b""
                 self._install(account_rpc(port, "refresh", body))
-                self.refreshes += 1
+                self.state.refreshes += 1
                 break
-            self.active += 1
+            self.state.active += 1
         try:
-            yield self.bearer
+            yield "Bearer " + self.state.access.decode("ascii")
         finally:
             with self.condition:
-                self.active -= 1
-                if not self.active:
+                self.state.active -= 1
+                if not self.state.active:
                     self.condition.notify_all()
 
 
@@ -425,13 +456,70 @@ def account_history_matches(sql, expected):
     }
 
 
+def cpu_list(value):
+    ids = value.split(",")
+    if not all(re.fullmatch(r"[0-9]+", item) for item in ids):
+        raise argparse.ArgumentTypeError("Expected comma-separated CPU numbers")
+    return sorted(set(map(int, ids)))
+
+
+def bind_cpus(cpus):
+    if cpus is not None:
+        os.sched_setaffinity(0, cpus)
+        if os.sched_getaffinity(0) != set(cpus):
+            raise RuntimeError("Requested CPU affinity unavailable")
+
+
+@contextmanager
+def service_affinity(options):
+    # PostgreSQL, Redis and all server threads inherit this mask at creation.
+    original = os.sched_getaffinity(0) if options.service_cpus is not None else None
+    try:
+        bind_cpus(options.service_cpus)
+        yield
+    finally:
+        bind_cpus(original)
+
+
 def add_backend_options(parser):
+    parser.add_argument("--gc-probe", type=Path, metavar="EXECUTABLE",
+                        help="Correlate requests with sampled Linux Native GC pauses (diagnostic only)")
+    parser.add_argument("--service-cpus", type=cpu_list, help="Linux CPU IDs for server and database, e.g. 0,1")
+    parser.add_argument("--client-cpus", type=cpu_list, help="disjoint Linux CPU IDs for load processes, e.g. 2,3")
+    parser.add_argument("--gc-heap-mib", type=int, nargs=3, metavar=("MIN", "TARGET", "MAX"),
+                        help="GC probe only, ordered initial heap settings in MiB (1..256)")
     parser.add_argument("--gc-trigger-percent", type=int, help="backend GC trigger override (51..100)")
+    parser.add_argument("--rust-workers", type=int, choices=range(1, 5),
+                        help="network workers for a Rust transport executable (1..4)")
     parser.add_argument("--pool-size", type=int, help="PostgreSQL pool size override (1..256)")
     parser.add_argument("--malloc-arenas", type=int, help="set MALLOC_ARENA_MAX for a Linux glibc backend only")
 
 
 def check_backend_options(parser, options):
+    if getattr(options, "rust_workers", None) and not (
+            getattr(options, "executable", None) or getattr(options, "compare_native", None)):
+        parser.error("--rust-workers requires --executable or --compare-native")
+    if getattr(options, "gc_probe", None):
+        if not sys.platform.startswith("linux") or not options.target.startswith("linux") or options.variant != "release":
+            parser.error("--gc-probe requires a Linux release probe and a Linux host")
+        if any(getattr(options, key, None) for key in ("executable", "socket_timing", "references", "compare_native")):
+            parser.error("--gc-probe requires a separate run without other probes or executables")
+        if getattr(options, "hours", 0) * 3600 > 60:
+            parser.error("--gc-probe retains request intervals in memory, limit the load window to 60 seconds")
+        options.gc_probe = options.gc_probe.resolve()
+        if not options.gc_probe.is_file() or not os.access(options.gc_probe, os.X_OK):
+            parser.error("Expected an executable GC probe")
+    if options.service_cpus is not None or options.client_cpus is not None:
+        if not (options.processes and options.service_cpus and options.client_cpus):
+            parser.error("CPU isolation requires --processes, --service-cpus and --client-cpus")
+        if not options.target.startswith("linux") or not hasattr(os, "sched_getaffinity"):
+            parser.error("CPU isolation requires Linux")
+        service, clients = set(options.service_cpus), set(options.client_cpus)
+        if service & clients or not (service | clients) <= os.sched_getaffinity(0):
+            parser.error("Specify disjoint sets of available CPUs")
+    sizes = getattr(options, "gc_heap_mib", None)
+    if sizes and (not options.gc_probe or not 1 <= sizes[0] <= sizes[1] <= sizes[2] <= 256):
+        parser.error("--gc-heap-mib requires --gc-probe and 1 <= MIN <= TARGET <= MAX <= 256")
     if options.gc_trigger_percent is not None and not 51 <= options.gc_trigger_percent <= 100:
         parser.error("--gc-trigger-percent requires 51..100")
     if options.pool_size is not None and not 1 <= options.pool_size <= 256:
@@ -442,10 +530,96 @@ def check_backend_options(parser, options):
         parser.error("--pool-size requires PostgreSQL storage")
 
 
+def gc_thread_cpu_ms(pid):
+    """CPU for surviving, explicitly named GC threads. Never infer GC work from other workers."""
+    ticks = 0
+    found = False
+    for task in Path("/proc", str(pid), "task").iterdir():
+        try:
+            stat = (task / "stat").read_text()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        prefix, _, fields = stat.rpartition(")")
+        name = prefix.partition("(")[2]
+        if name in ("Main GC thread", "GC Timer thread", "GC finalizer pr"):
+            user, system = fields.split()[11:13]
+            ticks += int(user) + int(system)
+            found = True
+    return round(ticks * 1000 / os.sysconf("SC_CLK_TCK"), 3) if found else None
+
+
+def gc_summary(epochs, phases, *, warmup=0, cpu_ms=None, heap_mib=None):
+    """Intersect half-open monotonic intervals. A shared pause can affect several concurrent requests."""
+    windows = []
+    previous = 0
+    for record in epochs:
+        epoch, start, end, second, last = record[:5]
+        if epoch <= previous or not 0 < start <= end or (windows and start < windows[-1][1]):
+            raise ValueError("Invalid GC epoch or pause order")
+        windows.append((start, end))
+        if second or last:
+            if not end <= second <= last:
+                raise ValueError("Invalid second GC pause")
+            windows.append((second, last))
+        previous = epoch
+    if not windows:
+        raise ValueError("No GC epochs sampled, check the probe and increase the workload")
+    ends = [end for _, end in windows]
+    summary = dict(observed_epochs=len(epochs), missed_epochs=previous - epochs[0][0] + 1 - len(epochs))
+    for name, requests in phases.items():
+        residual = []
+        count = hits = slow = slow_hits = slow_ns = pause_ns = 0
+        for start, end in requests:
+            if end < start:
+                raise ValueError("Invalid request interval")
+            index = bisect_right(ends, start)
+            overlap = 0
+            while index < len(windows) and windows[index][0] < end:
+                left, right = windows[index]
+                overlap += min(end, right) - max(start, left)
+                index += 1
+            count += 1
+            residual.append((end - start - overlap) / 1e6)
+            hits += overlap > 0
+            if end - start >= 1_000_000:
+                slow += 1
+                slow_hits += overlap > 0
+                slow_ns += end - start
+                pause_ns += overlap
+        summary[name] = dict(requests=count, overlapping=hits, slow=slow, slow_overlapping=slow_hits,
+                             slow_total_ms=round(slow_ns / 1e6, 3), slow_overlap_ms=round(pause_ns / 1e6, 3))
+        summary[name]["p99_excluding_pause_ms"] = percentile(residual, 0.99)
+    count = warmup + sum(summary[key]["requests"] for key in phases)
+    if count and all(len(e) == 8 for e in epochs):
+        # Excludes allocation during collections and at the edges. Do not bridge missing epochs.
+        growth = [b[5] - a[6] for a, b in zip(epochs, epochs[1:]) if b[0] == a[0] + 1]
+        summary.update(
+            requests_including_warmup=count, epochs_per_10k=round(len(epochs) * 10000 / count, 2),
+            gc_thread_cpu_ms=cpu_ms, heap_mib=heap_mib,
+            inter_gc_bytes_per_request=round(sum(growth) / count, 2)
+            if growth and min(growth) >= 0 and not summary["missed_epochs"] else None,
+            swept_objects_per_request=round(sum(e[7] for e in epochs) / count, 2)
+            if not summary["missed_epochs"] else None,
+        )
+    elif heap_mib:
+        raise ValueError("Heap diagnostics require an updated GC probe")
+    return summary
+
+
 def backend_settings(options):
     settings = {}
+    if getattr(options, "rust_workers", None) is not None:
+        settings["KOTANDEM_RUST_WORKERS"] = str(options.rust_workers)
+    if getattr(options, "gc_heap_mib", None):
+        settings["KOTANDEM_PROBE_HEAP_MIB"] = ",".join(map(str, options.gc_heap_mib))
     if options.gc_trigger_percent is not None:
         settings["KOTANDEM_GC_TRIGGER_PERCENT"] = str(options.gc_trigger_percent)
+    if getattr(options, "reuse_profile_transaction", False):
+        settings["KOTANDEM_PG_REUSE_PROFILE_TRANSACTION"] = "true"
+    if getattr(options, "prepare_profile_transaction", False):
+        settings["KOTANDEM_PG_PREPARE_PROFILE_TRANSACTION"] = "true"
+    if getattr(options, "combine_profile_rename", False):
+        settings["KOTANDEM_PG_COMBINE_PROFILE_RENAME"] = "true"
     if options.pool_size is not None:
         settings["KOTANDEM_PG_POOL_SIZE"] = str(options.pool_size)
     if options.malloc_arenas is not None:
@@ -454,30 +628,238 @@ def backend_settings(options):
     return settings
 
 
+def init_worker(run, client_cpus):
+    global _run
+    bind_cpus(client_cpus)
+    _run = run
+
+
+def run_worker(index):
+    return _run(index)
+
+
+def start_load(origin):
+    origin.value = workload_time()
+
+
+def worker(index, *, options, port, token, accounts, barrier, origin, total, reads, writes, by_group):
+    stats = {
+        "attempts": 0,
+        "read_attempts": 0,
+        "write_attempts": 0,
+        "read_errors": 0,
+        "write_errors": 0,
+        "errors": 0,
+        "other_errors": 0,
+        "read_ok": 0,
+        "write_ok": 0,
+        "pairs": [0] * len(accounts),
+        "error_samples": [],
+    }
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    sequence = index
+    # Only the traffic schedule is seeded. Credentials and idempotency keys use secrets.
+    rng = random.Random(index) if options.hot_percent else None
+    headers = {"Content-Type": "application/json"}
+    subject, read_body = "10001", b'{"id":"10001"}'
+    if token is not None:
+        headers["Authorization"] = "Bearer " + token
+
+    if options.gc_probe:
+        stats["intervals"] = {"read": [], "write": []}
+    clock = time.perf_counter_ns if options.gc_probe else time.perf_counter
+
+    def call(phase, method, body, extra=None):
+        request_headers = dict(headers)
+        if extra:
+            request_headers.update(extra)
+        before = clock()
+        connection.request("POST", "/rpc/" + method, body, request_headers)
+        response = connection.getresponse()
+        payload = response.read()
+        end = clock()
+        if options.gc_probe:
+            stats["intervals"][phase].append((before, end))
+            return response.status, payload, (end - before) / 1e6
+        return response.status, payload, (end - before) * 1000
+
+    def attempt(phase, method, body, extra=None, expected_username=None):
+        stats["attempts"] += 1
+        stats[phase + "_attempts"] += 1
+        status = None
+        try:
+            status, payload, latency = call(phase, method, body, extra)
+            if status != 200:
+                raise RuntimeError("Unexpected HTTP status")
+            check_profile(payload, expected_username, subject=subject)
+        except Exception as exc:
+            stats["errors"] += 1
+            stats[phase + "_errors"] += 1
+            # Retain only bounded stable text, never tokens or payload values.
+            detail = f"HTTP {status}" if status is not None and status != 200 else type(exc).__name__
+            stats["error_samples"].append(f"{phase} {method}: {detail}")
+            raise RpcFailure()
+        total.add(latency)
+        if by_group:
+            by_group["hot" if slot == 0 else "others"][phase].add(latency)
+        if phase == "read":
+            reads.add(latency)
+        else:
+            writes.add(latency)
+        stats[phase + "_ok"] += 1
+
+    try:
+        barrier.wait()
+        load_started = origin.value
+        deadline = load_started + options.hours * 3600
+        for _ in pair_starts(index, options.workers, options.pairs_per_second, load_started, deadline):
+            if accounts:
+                slot = account_slot(sequence, len(accounts), options.hot_percent, rng)
+                account = accounts[slot]
+                subject, read_body = account.subject, account.read_body
+
+            with account.authorization(port) if accounts else nullcontext() as bearer:
+                if accounts:
+                    headers["Authorization"] = bearer
+                sequence += options.workers
+                username = f"Soak-{sequence % 1000000}"
+                attempt("read", "v1.user.get", read_body)
+                key = secrets.token_hex(16)
+                payload = json.dumps({"id": subject, "request": {"username": username}}).encode()
+                attempt("write", "v1.user.update", payload, {"Idempotency-Key": key}, username)
+            if accounts:
+                stats["pairs"][slot] += 1
+            if options.health_interval and sequence % options.health_interval == 0:
+                probe = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    probe.request("GET", "/ready")
+                    response = probe.getresponse()
+                    if response.status != 200:
+                        raise RuntimeError(f"health probe: HTTP {response.status}")
+                    response.read()
+                finally:
+                    probe.close()
+            if options.pause:
+                time.sleep(min(options.pause, max(0, deadline - workload_time())))
+    except RpcFailure:
+        pass
+    except Exception as exc:
+        stats["other_errors"] += 1
+        stats["error_samples"].append(f"worker: {type(exc).__name__}")
+    finally:
+        connection.close()
+    stats["ended"] = workload_time()
+    return stats
+
+
+def install_commit_probe(sql):
+    # Only in the disposable cluster. This trigger sorts before user_update and records no profile data.
+    sql("-c", """
+        CREATE UNLOGGED TABLE public.profile_times (started timestamptz NOT NULL);
+        CREATE FUNCTION public.mark_profile_time() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO public.profile_times VALUES (clock_timestamp());
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER measure_profile BEFORE UPDATE ON kotandem.users
+            FOR EACH ROW EXECUTE FUNCTION public.mark_profile_time();
+    """)
+
+
+def profile_commit_window(sql, writes):
+    # A commit timestamp precedes lock release. Reject missing timestamps or backwards wall-clock steps.
+    result = sql("-Atc", """
+        SELECT count(*), count(us), min(us), percentile_disc(0.50) WITHIN GROUP (ORDER BY us),
+               percentile_disc(0.95) WITHIN GROUP (ORDER BY us), percentile_disc(0.99) WITHIN GROUP (ORDER BY us)
+        FROM (SELECT (extract(epoch FROM pg_xact_commit_timestamp(xmin) - started) * 1000000)::bigint AS us
+              FROM public.profile_times) samples
+    """).strip().split("|")
+    if len(result) != 6 or not writes or result[:2] != [str(writes)] * 2 or int(result[2]) < 0:
+        raise RuntimeError("Incomplete PostgreSQL profile commit timestamps")
+    return dict(samples=writes, p50_us=int(result[3]), p95_us=int(result[4]), p99_us=int(result[5]))
+
+
+def profile_lock_summary(lines):
+    totals = dict(snapshots=0, active_updates=0, transactionid=0, tuple=0)
+    for line in lines:
+        if not line.startswith("profile="):
+            continue  # psql watch headings
+        match = re.fullmatch(r"profile=(\d+),(\d+),(\d+)\n", line)
+        if not match:
+            raise ValueError("Invalid PostgreSQL lock sample")
+        active, transaction, row = map(int, match.groups())
+        if transaction + row > active:
+            raise ValueError("Inconsistent PostgreSQL lock counts")
+        totals["snapshots"] += 1
+        totals["active_updates"] += active
+        totals["transactionid"] += transaction
+        totals["tuple"] += row
+    if not totals["snapshots"]:
+        raise RuntimeError("No PostgreSQL lock samples")
+    return totals
+
+
+@contextmanager
+def sample_profile_locks(postgres, diagnostics):
+    # Only the isolated test database. Keep query text, subjects and backend IDs out of reports.
+    command = [postgres_bin() / "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", postgres]
+    env = {key: value for key, value in os.environ.items() if not key.startswith("PG")}
+    query = r"""SELECT 'profile=' || count(*) || ',' ||
+        count(*) FILTER (WHERE wait_event_type = 'Lock' AND wait_event = 'transactionid') || ',' ||
+        count(*) FILTER (WHERE wait_event_type = 'Lock' AND wait_event = 'tuple')
+        FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'active'
+          AND (query ILIKE 'UPDATE "kotandem"."users" SET "username" = %'
+               OR query ILIKE 'WITH updated AS (%UPDATE kotandem.users SET username = %')
+\watch 0.005
+"""
+    with tempfile.TemporaryFile(mode="w+t") as samples:
+        with subprocess.Popen(command, env=env, text=True, stdin=subprocess.PIPE, stdout=samples) as observer:
+            try:
+                with observer.stdin:
+                    observer.stdin.write(query)
+                yield
+            finally:
+                observer.terminate()
+        if observer.returncode != -signal.SIGTERM:
+            raise RuntimeError("PostgreSQL lock observer stopped unexpectedly")
+        samples.seek(0)
+        diagnostics["profile_locks"] = profile_lock_summary(samples)
+
+
 def workload(options, token, postgres=None, redis=None, sql=None):
+    diagnostics = {}
+    probe = options.event_loop_probe is not None
+    if probe:
+        diagnostics["event_loop_comparison"] = True
+    executable = options.event_loop_probe or options.gc_probe or options.executable
+    epochs = [] if options.gc_probe else None
+    context = multiprocessing.get_context("spawn") if options.processes else None
     accounts = []
     if options.accounts:
         # Isolate registration, login and their password-hashing RSS from the measured backend.
         with running_backend(options.target, None, options.variant, postgres=postgres,
-                             secret_pattern=ACCOUNT_SECRET, executable=options.executable) as port:
-            accounts = [SoakAccount(port, i, options.refresh_seconds) for i in range(options.accounts)]
+                             secret_pattern=ACCOUNT_SECRET, executable=executable,
+                             gc_epochs=[] if options.gc_probe else None, event_loop_probe=probe) as port:
+            accounts = [SoakAccount(port, i, options.refresh_seconds, context) for i in range(options.accounts)]
         if len({account.subject for account in accounts}) != len(accounts):
             raise RuntimeError("Expected distinct accounts")
         token = None
-    load_started = None
-
-    def start_load():
-        nonlocal load_started
-        load_started = time.monotonic()
-
-    barrier = threading.Barrier(options.workers, action=start_load, timeout=30)
-    total = Samples()
-    reads = Samples()
-    writes = Samples()
+    if options.combine_profile_rename:
+        diagnostics["combined_profile_rename"] = True
+    if options.profile_commit_window:
+        install_commit_probe(sql)
+    origin = context.RawValue("d", -1) if context else ctypes.c_double(-1)
+    barrier = (context or threading).Barrier(options.workers, action=partial(start_load, origin), timeout=30)
+    total = Samples(context=context)
+    reads = Samples(context=context)
+    writes = Samples(context=context)
     by_group = {}
     if options.hot_percent:
-        by_group = {group: {"read": Samples(), "write": Samples()} for group in ("hot", "others")}
-    started = time.monotonic()
+        by_group = {group: {phase: Samples(context=context) for phase in ("read", "write")}
+                    for group in ("hot", "others")}
+    started = workload_time()
     duration = options.hours * 3600
     pids = []
     counters = {}
@@ -486,121 +868,41 @@ def workload(options, token, postgres=None, redis=None, sql=None):
         pids.append(pid)
 
     with running_backend(options.target, token, options.variant, postgres=postgres, redis=redis,
-                         on_start=on_start, executable=options.executable, settings=backend_settings(options),
-                         secret_pattern=ACCOUNT_SECRET if accounts else None, database_counters=counters) as port:
+                         on_start=on_start, executable=executable, settings=backend_settings(options), gc_epochs=epochs,
+                         secret_pattern=ACCOUNT_SECRET if accounts else None, database_counters=counters,
+                         stream_logs=options.stream_logs, event_loop_probe=probe) as port:
         pid = pids[0] if pids else None
         sampler = None
         if pid is not None and options.sample_interval > 0:
             sampler = ProcessSampler(pid, options.sample_interval).start()
         try:
-            def worker(index):
-                stats = {
-                    "attempts": 0,
-                    "read_attempts": 0,
-                    "write_attempts": 0,
-                    "read_errors": 0,
-                    "write_errors": 0,
-                    "errors": 0,
-                    "other_errors": 0,
-                    "read_ok": 0,
-                    "write_ok": 0,
-                    "pairs": [0] * len(accounts),
-                    "error_samples": [],
-                }
-                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-                sequence = index
-                # Only the traffic schedule is seeded. Credentials and idempotency keys use secrets.
-                rng = random.Random(index) if options.hot_percent else None
-                headers = {"Content-Type": "application/json"}
-                subject, read_body = "10001", b'{"id":"10001"}'
-                if token is not None:
-                    headers["Authorization"] = "Bearer " + token
+            run = partial(worker, options=options, port=port, token=token, accounts=accounts, barrier=barrier,
+                          origin=origin, total=total, reads=reads, writes=writes, by_group=by_group)
+            if context:
+                # Locks, condition variables and shared memory must travel at spawn, not via the task queue.
+                executor = ProcessPoolExecutor(options.workers, mp_context=context, initializer=init_worker,
+                                               initargs=(run, options.client_cpus))
+                run = run_worker
+            else:
+                executor = ThreadPoolExecutor(options.workers)
+            observer = sample_profile_locks(postgres, diagnostics) if options.profile_locks else nullcontext()
+            with executor as pool, observer:
+                worker_results = list(pool.map(run, range(options.workers)))
 
-                def call(method, body, extra=None):
-                    request_headers = dict(headers)
-                    if extra:
-                        request_headers.update(extra)
-                    before = time.perf_counter()
-                    connection.request("POST", "/rpc/" + method, body, request_headers)
-                    response = connection.getresponse()
-                    payload = response.read()
-                    return response.status, payload, (time.perf_counter() - before) * 1000
-
-                def attempt(phase, method, body, extra=None, expected_username=None):
-                    stats["attempts"] += 1
-                    stats[phase + "_attempts"] += 1
-                    status = None
-                    try:
-                        status, payload, latency = call(method, body, extra)
-                        if status != 200:
-                            raise RuntimeError("Unexpected HTTP status")
-                        check_profile(payload, expected_username, subject=subject)
-                    except Exception as exc:
-                        stats["errors"] += 1
-                        stats[phase + "_errors"] += 1
-                        # Retain only bounded stable text, never tokens or payload values.
-                        detail = f"HTTP {status}" if status is not None and status != 200 else type(exc).__name__
-                        stats["error_samples"].append(f"{phase} {method}: {detail}")
-                        raise RpcFailure()
-                    total.add(latency)
-                    if by_group:
-                        by_group["hot" if slot == 0 else "others"][phase].add(latency)
-                    if phase == "read":
-                        reads.add(latency)
-                    else:
-                        writes.add(latency)
-                    stats[phase + "_ok"] += 1
-
-                try:
-                    barrier.wait()
-                    deadline = load_started + duration
-                    for _ in pair_starts(index, options.workers, options.pairs_per_second, load_started, deadline):
-                        if accounts:
-                            slot = account_slot(sequence, len(accounts), options.hot_percent, rng)
-                            account = accounts[slot]
-                            subject, read_body = account.subject, account.read_body
-
-                        with account.authorization(port) if accounts else nullcontext() as bearer:
-                            if accounts:
-                                headers["Authorization"] = bearer
-                            sequence += options.workers
-                            username = f"Soak-{sequence % 1000000}"
-                            attempt("read", "v1.user.get", read_body)
-                            key = secrets.token_hex(16)
-                            payload = json.dumps({"id": subject, "request": {"username": username}}).encode()
-                            attempt("write", "v1.user.update", payload, {"Idempotency-Key": key}, username)
-                        if accounts:
-                            stats["pairs"][slot] += 1
-                        if options.health_interval and sequence % options.health_interval == 0:
-                            probe = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-                            try:
-                                probe.request("GET", "/ready")
-                                response = probe.getresponse()
-                                if response.status != 200:
-                                    raise RuntimeError(f"health probe: HTTP {response.status}")
-                                response.read()
-                            finally:
-                                probe.close()
-                        if options.pause:
-                            time.sleep(min(options.pause, max(0, deadline - time.monotonic())))
-                except RpcFailure:
-                    pass
-                except Exception as exc:
-                    stats["other_errors"] += 1
-                    stats["error_samples"].append(f"worker: {type(exc).__name__}")
-                finally:
-                    connection.close()
-                return stats
-
-            with ThreadPoolExecutor(options.workers) as pool:
-                worker_results = list(pool.map(worker, range(options.workers)))
-
+            if options.gc_probe:
+                gc_cpu = gc_thread_cpu_ms(pid)
+            load_started = origin.value if origin.value >= 0 else None
+            ended = max(result["ended"] for result in worker_results)
             # At low rates the final scheduled pair may finish well before the window ends.
             if options.pairs_per_second and not any(r["errors"] or r["other_errors"] for r in worker_results):
-                remaining = load_started + duration - time.monotonic()
+                remaining = load_started + duration - workload_time()
                 if remaining > 0:
                     time.sleep(remaining)
-            load_seconds = time.monotonic() - load_started if load_started is not None else None
+                ended = max(ended, load_started + duration)
+            # For process clients exclude shutdown and IPC. Keep the original thread timer.
+            if not context:
+                ended = workload_time()
+            load_seconds = ended - load_started if load_started is not None else None
 
             readiness_failures = 0
             readiness_errors = []
@@ -629,7 +931,7 @@ def workload(options, token, postgres=None, redis=None, sql=None):
             # Capture the process high-water mark before shutdown, even for peaks between samples.
             high_water = rss_high_water_kib(pid) if sampler is not None else None
 
-    elapsed = time.monotonic() - started
+    elapsed = workload_time() - started
     total_count, total_values = total.snapshot()
     total_attempts = sum(result["attempts"] for result in worker_results)
     errors = sum(result["errors"] for result in worker_results)
@@ -657,10 +959,18 @@ def workload(options, token, postgres=None, redis=None, sql=None):
             error_samples.append("Unexpected session or refresh count")
     error_rate = round(errors / total_attempts, 6) if total_attempts else 0.0
     expected_rpcs = total_attempts + sum(account.refreshes for account in accounts)
+    if options.profile_commit_window:
+        diagnostics["profile_commit_window"] = profile_commit_window(sql, sum(r["write_ok"] for r in worker_results))
+    if options.gc_probe:
+        diagnostics["gc_timing"] = gc_summary(epochs, {
+            phase: [pair for result in worker_results for pair in result["intervals"][phase]]
+            for phase in ("read", "write")
+        }, cpu_ms=gc_cpu, heap_mib=options.gc_heap_mib)
     return {
         "target": options.target,
+        **diagnostics,
         "variant": options.variant,
-        "backend": options.executable.stem if options.executable else "native",
+        "backend": executable.stem if executable else "native",
         "storage": options.storage,
         "accounts": len(accounts),
         "auth_schema": options.auth_schema,
@@ -674,13 +984,21 @@ def workload(options, token, postgres=None, redis=None, sql=None):
         },
         "gc_trigger_percent": options.gc_trigger_percent,
         "pool_size": options.pool_size,
+        "rust_workers": options.rust_workers,
         "malloc_arenas": options.malloc_arenas,
         "rss_high_water_kib": high_water,
         "database": counters if counters.get("rpc_total") == expected_rpcs else None,
         "history_trigger": options.history_trigger if postgres else None,
+        "idempotency_schema": options.idempotency_schema if postgres else None,
         "pairs_per_second": options.pairs_per_second,
         "hours": options.hours,
         "workers": options.workers,
+        "client": "processes" if options.processes else "threads",
+        "stream_logs": options.stream_logs,
+        "reuse_profile_transaction": options.reuse_profile_transaction,
+        "prepare_profile_transaction": options.prepare_profile_transaction,
+        "client_cpus": options.client_cpus,
+        "service_cpus": options.service_cpus,
         "requests": total_count,
         "elapsed_seconds": round(elapsed, 3),
         "load_seconds": round(load_seconds, 6) if load_seconds is not None else None,
@@ -706,6 +1024,7 @@ def workload(options, token, postgres=None, redis=None, sql=None):
             "write": latency_summary(writes),
         },
         "rss_kib": process_summary["rss_kib"],
+        "threads": process_summary["threads"],
         "file_descriptors": process_summary["file_descriptors"],
         "connections": process_summary["connections"],
         "sample_interval_seconds": options.sample_interval,
@@ -735,8 +1054,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=["linuxX64", "linuxArm64", "macosArm64"])
     parser.add_argument("--variant", choices=["debug", "release"], default="debug")
+    parser.add_argument("--event-loop-probe", type=Path, metavar="EXECUTABLE",
+                        help="exercise the test-only Native loopback engine including account setup (diagnostic only)")
     parser.add_argument("--executable", type=Path, help="trusted backend binary of the same target and variant")
     parser.add_argument("--storage", choices=["memory", "postgres", "redis"], default="postgres")
+    parser.add_argument("--idempotency-schema", choices=["009", "014"],
+                        help="tenant keys only (009) or install the combined lock and lookup function (014)")
     parser.add_argument("--history-trigger", choices=["003", "012"],
                         help="PostgreSQL history trigger migration to benchmark (default: 012)")
     parser.add_argument("--hours", type=float, default=24.0,
@@ -747,6 +1070,19 @@ def main():
                         help="account tables only (002) or add the active session view (013, PostgreSQL 15+)")
     parser.add_argument("--refresh-seconds", type=int, help="rotate active account sessions every 1..720 s (default 720)")
     parser.add_argument("--hot-percent", type=int, help="share of pairs for the first account (1..99 percent)")
+    parser.add_argument("--profile-commit-window", action="store_true",
+                        help="measure BEFORE UPDATE to commit timestamp in an isolated cluster (diagnostic only)")
+    parser.add_argument("--profile-locks", action="store_true",
+                        help="Sample active PostgreSQL profile UPDATE lock waits every 5 ms (diagnostic only)")
+    parser.add_argument("--processes", action="store_true", help="Use one client process per worker")
+    parser.add_argument("--combine-profile-rename", action="store_true",
+                        help="test-only PostgreSQL update and idempotency write experiment")
+    parser.add_argument("--prepare-profile-transaction", action="store_true",
+                        help="prepare the selected audited statements per PostgreSQL connection (requires reuse)")
+    parser.add_argument("--reuse-profile-transaction", action="store_true",
+                        help="allow session reuse for the audited PostgreSQL 014 profile write sequence")
+    parser.add_argument("--stream-logs", action="store_true",
+                        help="scan measured server stdout continuously, retaining only the ready and last RPC lines")
     add_backend_options(parser)
     pacing = parser.add_mutually_exclusive_group()
     pacing.add_argument("--pause", type=float, default=0.0)
@@ -766,12 +1102,34 @@ def main():
     if options.hot_percent is not None and (not 1 <= options.hot_percent <= 99 or (options.accounts or 0) < 2):
         parser.error("--hot-percent requires 1..99 and at least two accounts")
     check_backend_options(parser, options)
+    if options.profile_commit_window and (
+        options.storage != "postgres" or not 0 < options.hours * 3600 <= 60 or options.gc_probe
+    ):
+        parser.error("--profile-commit-window requires a separate PostgreSQL run of at most 60 seconds without --gc-probe")
+    if options.profile_locks and (options.storage != "postgres" or options.hours * 3600 > 60 or options.gc_probe):
+        parser.error("--profile-locks requires a separate PostgreSQL run of at most 60 seconds without --gc-probe")
+    if options.prepare_profile_transaction and not options.reuse_profile_transaction:
+        parser.error("--prepare-profile-transaction requires --reuse-profile-transaction")
+    if options.combine_profile_rename and not options.reuse_profile_transaction:
+        parser.error("--combine-profile-rename requires --reuse-profile-transaction")
+    if options.reuse_profile_transaction and (options.storage != "postgres" or options.idempotency_schema == "009"):
+        parser.error("--reuse-profile-transaction requires PostgreSQL storage with schema 014")
     if options.storage == "memory" and options.accounts:
         parser.error("--accounts require PostgreSQL storage")
     if options.pairs_per_second is not None and options.pairs_per_second <= 0:
         parser.error("--pairs-per-second must be positive")
+    if options.storage == "memory" and options.idempotency_schema:
+        parser.error("--idempotency-schema requires PostgreSQL storage")
     if options.storage == "memory" and options.history_trigger:
         parser.error("--history-trigger requires PostgreSQL storage")
+    if options.event_loop_probe is not None:
+        if (options.variant != "release" or options.storage == "redis" or options.workers > 32
+                or options.hours * 3600 > 60 or options.executable or options.gc_probe
+                or options.combine_profile_rename or options.profile_commit_window or options.profile_locks):
+            parser.error("--event-loop-probe requires a separate memory or PostgreSQL release run, <=32 clients and <=60 s")
+        options.event_loop_probe = options.event_loop_probe.resolve()
+        if not options.event_loop_probe.is_file() or not os.access(options.event_loop_probe, os.X_OK):
+            parser.error("Expected an executable event loop probe")
     if options.executable is not None:
         options.executable = options.executable.resolve()
         if not options.executable.is_file() or not os.access(options.executable, os.X_OK):
@@ -780,11 +1138,16 @@ def main():
             or not math.isfinite(options.pause) or options.pause < 0
             or not math.isfinite(options.sample_interval) or options.sample_interval < 0):
         parser.error("Require positive hours, 1..256 workers, non-negative pause and sample interval")
+    with service_affinity(options):
+        run_scenarios(options, parser)
+
+
+def run_scenarios(options, parser):
     token = secrets.token_hex(32)
     if options.storage == "memory":
         finish(workload(options, token))
         return
-    with isolated_postgres() as (_, info, sql, _):
+    with isolated_postgres(track_commits=options.profile_commit_window) as (_, info, sql, _):
         for name in ("001_users.sql", "003_user_updates.sql", "004_user_notifications.sql",
                      "005_user_update_partitions.sql", "006_idempotency.sql", "007_outbox.sql",
                      "008_outbox_leases.sql", "009_idempotency_tenant.sql"):
@@ -800,6 +1163,9 @@ def main():
         options.history_trigger = options.history_trigger or "012"
         if options.history_trigger == "012":
             sql("-f", ROOT / "samples/backend/sql/012_user_update_window.sql")
+        options.idempotency_schema = options.idempotency_schema or "014"
+        if options.idempotency_schema == "014":
+            sql("-f", ROOT / "samples/backend/sql/014_idempotency_lookup.sql")
         if options.storage == "postgres":
             finish(workload(options, token, postgres=info, sql=sql))
         else:

@@ -82,6 +82,22 @@ jobs:
         run: python3 tools/test_benchmark.py
       - name: Verify authenticated profile writes across accounts
         run: python3 tools/test_soak.py linuxX64 --storage postgres --accounts 8 --workers 4 --hours 0.001 --pairs-per-second 120 --refresh-seconds 1
+      - name: Verify the optional Rust transport on native Linux x64
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          manifest=kotandem-server/src/rustMain/engine/Cargo.toml
+          cargo fmt --manifest-path "$manifest" --check
+          cargo test --manifest-path "$manifest" --target-dir "$RUNNER_TEMP/rust-tests" --release --locked
+          cargo clippy --manifest-path "$manifest" --target-dir "$RUNNER_TEMP/rust-tests" --release --locked --tests -- -D warnings
+          ./gradlew -PkoTarget=linuxX64 :backend:linkReleaseExecutableLinuxX64
+          ./gradlew -PkoTarget=linuxX64 -PkoBackendRustEngine=true :backend:linkRustEngineReleaseExecutableLinuxX64
+          engine=samples/backend/build/bin/linuxX64/rustEngineReleaseExecutable/backend-rust.kexe
+          python3 tools/test_rust_engine.py linuxX64 "$engine" --full
+          python3 tools/check_native_size.py performance "$engine"
+          cargo test --manifest-path "$manifest" --target-dir "$RUNNER_TEMP/rust-tests" --release --locked --no-default-features
+          python3 tools/native_runtime.py linuxX64 standard
+          python3 tools/test_native_runtime.py linuxX64 build/runtime/*-linuxX64-standard-http.zip
       - name: Compare PostgreSQL release performance with the first parent
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         shell: bash

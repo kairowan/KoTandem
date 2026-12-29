@@ -20,9 +20,60 @@ import io.kotandem.data.sqlite.schema.SqliteMigrationAdapter
 import io.kotandem.data.sqlite.schema.validateSqliteSchema
 import io.kotandem.data.statement.SqlTelemetry
 import io.kotandem.data.transaction.Database
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+
+// 独立审计的完整命令序列。生成器或仓储改写 SQL 后必须重新核对会话副作用，不能自动扩大复用范围。
+private val replayLookup = """
+        SELECT request_body, response_body, expired
+        FROM kotandem.lock_replay($1::text, $2::text, $3::text, $4::text, $5::text);
+    """.trimIndent()
+
+internal val profileTransaction = listOf(
+    replayLookup,
+    """UPDATE "kotandem"."users" SET "username" = $1 WHERE "id" = $2 RETURNING "id", "username", "avatar"""",
+    """
+        INSERT INTO kotandem.idempotency_keys
+            (procedure, principal, idempotency_key, request_body, response_body, expires_at, tenant)
+        VALUES
+            ($1, $2, $3, $4, $5,
+             now() + ($6 * interval '1 millisecond'), $7)
+        ON CONFLICT (tenant, procedure, principal, idempotency_key) DO UPDATE
+        SET request_body = EXCLUDED.request_body,
+            response_body = EXCLUDED.response_body,
+            expires_at = EXCLUDED.expires_at;
+    """.trimIndent(),
+)
+
+internal val combinedProfileTransaction = listOf(
+    replayLookup,
+    """
+        WITH updated AS (
+            UPDATE kotandem.users SET username = $1 WHERE id = $2
+            RETURNING id, username, avatar
+        ), saved AS (
+            INSERT INTO kotandem.idempotency_keys
+                (procedure, principal, idempotency_key, request_body, response_body, expires_at, tenant)
+            SELECT $3, id, $4, $5, $6,
+                   now() + ($7 * interval '1 millisecond'), $8
+            FROM updated WHERE avatar IS NULL AND id = $2 AND username = $1
+            ON CONFLICT (tenant, procedure, principal, idempotency_key) DO UPDATE
+            SET request_body = EXCLUDED.request_body,
+                response_body = EXCLUDED.response_body,
+                expires_at = EXCLUDED.expires_at
+            RETURNING 1
+        )
+        SELECT id, username, avatar, EXISTS (SELECT 1 FROM saved) AS saved FROM updated;
+    """.trimIndent(),
+)
 
 /** 服务与迁移复用同一数据源，迁移调用方只申请一条连接。 */
-internal fun BackendDatabase.openDatabase(capacity: Int = pool.poolSize, events: EventSink? = null): Database = with(pool) {
+internal fun BackendDatabase.openDatabase(
+    capacity: Int = pool.poolSize,
+    events: EventSink? = null,
+    workers: CoroutineDispatcher? = null,
+): Database = with(pool) {
     val telemetry = if (monitoringEnabled && events != null) {
         SqlTelemetry(events, slowQueryMillis, logStatements, traceTransactions)
     } else null
@@ -30,6 +81,13 @@ internal fun BackendDatabase.openDatabase(capacity: Int = pool.poolSize, events:
         BackendDriver.POSTGRESQL -> postgres(
             // 样例的独立读取只访问自有普通表及 013 的只读视图，不执行会话设置。
             reusePrimaryKeyReads = true,
+            workerDispatcher = workers ?: Dispatchers.IO,
+            prepareReusableTransaction = prepareProfileTransaction,
+            reusableTransaction = when {
+                combineProfileRename -> combinedProfileTransaction
+                reuseProfileTransaction -> profileTransaction
+                else -> emptyList()
+            },
             connectionInfo = checkNotNull(postgres), capacity = capacity, acquireTimeoutMillis = acquireTimeoutMillis,
             idleTimeoutMillis = idleTimeoutMillis, maxLifetimeMillis = maxLifetimeMillis,
             transactionTimeoutMillis = transactionTimeoutMillis, telemetry = telemetry,

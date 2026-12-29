@@ -42,17 +42,17 @@ def verify_migrations(target, info, sql, directory):
         assert result.returncode == code, (result.stdout, result.stderr)
         return json.loads(result.stdout)
 
-    assert run("--migration-status") == {"event": "migration.status", "version": 0, "applied": 0, "pending": 13}
+    assert run("--migration-status") == {"event": "migration.status", "version": 0, "applied": 0, "pending": 14}
     assert sql("-Atc", "SELECT to_regnamespace('kotandem') IS NULL").strip() == "t"
     with ThreadPoolExecutor(2) as workers:
         results = list(workers.map(run, ["--migrate", "--migrate"]))
-    assert sorted(item["applied"] for item in results) == [0, 13]
-    assert all(item["event"] == "migration.complete" and item["version"] == 13 for item in results)
+    assert sorted(item["applied"] for item in results) == [0, 14]
+    assert all(item["event"] == "migration.complete" and item["version"] == 14 for item in results)
     assert run("--migration-status")["pending"] == 0
     sql("-c", "UPDATE kotandem.users SET username = 'Preserved' WHERE id = '10001'")
     assert run("--migrate")["applied"] == 0
     assert sql("-Atc", "SELECT username FROM kotandem.user_updates").strip() == "Preserved"
-    assert sql("-Atc", "SELECT count(*) FROM kotandem.kotandem_migrations").strip() == "13"
+    assert sql("-Atc", "SELECT count(*) FROM kotandem.kotandem_migrations").strip() == "14"
     assert sql("-Atc", "SELECT 'security_invoker=true' = ANY(reloptions) FROM pg_catalog.pg_class "
                        "WHERE oid = 'kotandem.active_sessions'::regclass AND relkind = 'v'").strip() == "t"
     assert sql("-Atc", "SELECT count(*) FROM kotandem.inbox_messages").strip() == "0"
@@ -226,7 +226,7 @@ def verify(target, env, info, sql):
     assert sql("-Atc", "SELECT username FROM kotandem.users WHERE id = '10001'").strip() == name
 
 
-def verify_idempotency(target, info, sql):
+def verify_idempotency(target, info, sql, combined=False):
     import http.client
     from concurrent.futures import ThreadPoolExecutor
 
@@ -263,15 +263,64 @@ def verify_idempotency(target, info, sql):
         changed = versioned(port, before, first_version_key)
         assert changed == (200, {"id": "10001", "username": "Versioned"}, None), changed
         assert revision() == before + 1
-    # Purge/lock, lookup, conditional update and save. No preliminary SELECT FOR UPDATE.
-    assert counters["rpc_total"] == counters["transactions_total"] == 1 and counters["sql_total"] == 4, counters
+    # 014 combines purge/lock and lookup in one client command. Update and save remain atomic.
+    assert counters["rpc_total"] == counters["transactions_total"] == 1, counters
+    assert counters["sql_total"] == (3 if combined else 4), counters
+
+    # Count driver statements for a real write and check replay of the exact escaped payload.
+    settings = {"KOTANDEM_PG_REUSE_PROFILE_TRANSACTION": "true"}
+    if combined:
+        with running_backend(target, token, postgres=info, settings=settings, database_counters=counters) as port:
+            assert update(port, "Ordinary", secrets.token_hex(16))[0] == 200
+        assert counters["sql_total"] == 3, counters
+        # One connection must rebind data, invalidate plans after replay, and recover from rollback.
+        prepared = dict(settings, KOTANDEM_PG_PREPARE_PROFILE_TRANSACTION="true", KOTANDEM_PG_POOL_SIZE="1")
+        for combine in ("false", "true"):
+            prepared["KOTANDEM_PG_COMBINE_PROFILE_RENAME"] = combine
+            key = secrets.token_hex(16)
+            with running_backend(target, token, postgres=info, settings=prepared, sensitive=(key,)) as port:
+                before_prepared = revision()
+                assert update(port, "First", secrets.token_hex(16)) == (200, {"id": "10001", "username": "First"}, None)
+                expected = {"id": "10001", "username": "林晓"}
+                assert update(port, "林晓", key) == (200, expected, None)
+                assert update(port, "林晓", key) == (200, expected, "true")
+                assert update(port, "Changed", key)[0] == 409
+                failed = secrets.token_hex(16)
+                assert update(port, "reject_this", failed) == (400, {"code": "invalid_request"}, None)
+                assert update(port, "Recovered", failed) == (200, {"id": "10001", "username": "Recovered"}, None)
+                assert revision() == before_prepared + 3
+        settings["KOTANDEM_PG_COMBINE_PROFILE_RENAME"] = "true"
+        settings["KOTANDEM_PG_PREPARE_PROFILE_TRANSACTION"] = "true"
+    escaped = '林"音\\Ada'
+    for avatar in (None, "portrait"):
+        key = secrets.token_hex(16)
+        if avatar:
+            sql("-c", "UPDATE kotandem.users SET avatar = 'portrait' WHERE id = '10001'")
+        expected = {"id": "10001", "username": escaped}
+        if avatar:
+            expected["avatar"] = avatar
+        with running_backend(target, token, postgres=info, settings=settings, sensitive=(key,),
+                             database_counters=counters) as port:
+            assert update(port, escaped, key) == (200, expected, None)
+        assert counters["transactions_total"] == counters["rpc_total"] == 1, counters
+        assert counters["sql_total"] == (2 + int(bool(avatar)) if combined else 4), counters
+        if avatar:
+            sql("-c", "UPDATE kotandem.users SET avatar = NULL WHERE id = '10001'")
+        prior = revision()
+        with running_backend(target, token, postgres=info, sensitive=(key,)) as port:
+            assert update(port, escaped, key) == (200, expected, "true")
+        assert revision() == prior
 
     first_key = "idem-" + secrets.token_hex(8)
     concurrent_key = "concurrent-" + secrets.token_hex(8)
+    waiting_key = "wait-" + secrets.token_hex(8)
     failure_key = "failure-" + secrets.token_hex(8)
     persisted_key = "persisted-" + secrets.token_hex(8)
-    secrets_to_hide = (first_key, concurrent_key, failure_key, persisted_key, "Idempotent", "Concurrent", "Persisted")
-    with running_backend(target, token, postgres=info, sensitive=(*secrets_to_hide, first_version_key, *keys)) as port:
+    secrets_to_hide = (first_key, concurrent_key, waiting_key, failure_key, persisted_key,
+                       "Idempotent", "Concurrent", "Persisted")
+    # 009 must fall back to full reset even with reuse enabled. 014 also exercises exact writes and mismatches.
+    with running_backend(target, token, postgres=info, sensitive=(*secrets_to_hide, first_version_key, *keys),
+                         settings=settings) as port:
         assert versioned(port, before, first_version_key) == (200, changed[1], "true")
         current = revision()
         with ThreadPoolExecutor(max_workers=4) as workers:
@@ -289,6 +338,40 @@ def verify_idempotency(target, info, sql):
         after_first = revision()
         replay = update(port, "Idempotent", first_key)
         assert replay == (200, first[1], "true") and revision() == after_first, replay
+        if combined:
+            # Simulate a pre-014 writer. Commit only after the new reader actually waits on our lock.
+            method = "v1.user.update"
+            scope = f"0:{len(method)}:{method}5:10001{waiting_key}"
+            with ThreadPoolExecutor(1) as pool:
+                writer = pool.submit(sql, "-c", f"""
+                    BEGIN;
+                    SET LOCAL application_name = 'legacy_writer';
+                    SELECT pg_advisory_xact_lock(hashtextextended('{scope}', 0));
+                    INSERT INTO kotandem.idempotency_keys
+                        (tenant, procedure, principal, idempotency_key, request_body, response_body, expires_at)
+                    SELECT tenant, procedure, principal, '{waiting_key}', request_body, response_body, expires_at
+                    FROM kotandem.idempotency_keys WHERE idempotency_key = '{first_key}';
+                    DO $$
+                    DECLARE deadline timestamptz := clock_timestamp() + interval '5 seconds';
+                    BEGIN
+                        WHILE NOT EXISTS (
+                            SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+                              AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+                        ) LOOP
+                            IF clock_timestamp() > deadline THEN RAISE EXCEPTION 'No replay waiter'; END IF;
+                            PERFORM pg_sleep(0.005);
+                        END LOOP;
+                    END $$;
+                    COMMIT;
+                """)
+                while not writer.done():
+                    if sql("-Atc", "SELECT 1 FROM pg_locks JOIN pg_stat_activity USING (pid) "
+                           "WHERE application_name = 'legacy_writer' AND locktype = 'advisory' AND granted").strip():
+                        break
+                    time.sleep(0.01)
+                result = update(port, "Idempotent", waiting_key)
+                writer.result()
+                assert result == replay and revision() == after_first, result
         # A failed call must roll back the purge. A replay still purges at most 32 expired keys.
         expired_prefix = "expired-" + secrets.token_hex(8) + "-"
 
@@ -326,6 +409,14 @@ def verify_idempotency(target, info, sql):
         invalid = update(port, "Invalid", "bad key")
         assert invalid == (400, {"code": "invalid_request"}, None), invalid
 
+        # A rejected idempotency insert must roll back both the profile and its history trigger.
+        rejected = secrets.token_hex(16)
+        sql("-c", f"ALTER TABLE kotandem.idempotency_keys ADD CHECK (idempotency_key <> '{rejected}')")
+        prior = revision()
+        assert update(port, "Rollback", rejected) == (400, {"code": "invalid_request"}, None)
+        assert revision() == prior
+        assert sql("-Atc", "SELECT count(*) FROM kotandem.user_updates WHERE username = 'Rollback'").strip() == "0"
+
         failed = update(port, "reject_this", failure_key)
         assert failed == (400, {"code": "invalid_request"}, None), failed
         recovered = update(port, "Recovered", failure_key)
@@ -347,7 +438,7 @@ def verify_idempotency(target, info, sql):
 
 
 @contextmanager
-def isolated_postgres():
+def isolated_postgres(*, track_commits=False):
     pg = postgres_bin()
     if not all((pg / tool).is_file() for tool in ("initdb", "pg_ctl", "psql")):
         raise SystemExit("Set KOTANDEM_PG_BIN to a PostgreSQL bin directory with initdb, pg_ctl and psql")
@@ -360,7 +451,10 @@ def isolated_postgres():
         subprocess.run([pg / "initdb", "-D", data, "-U", "kotandem_test", "-E", "UTF8",
                         "--auth-local=trust", "--auth-host=reject", "--no-sync"],
                        env=env, check=True, stdout=subprocess.DEVNULL)
-        subprocess.run([*ctl, "-l", Path(temp) / "log", "-o", f"-h '' -k {temp} -p 5432", "start"],
+        options = f"-h '' -k {temp} -p 5432"
+        if track_commits:
+            options += " -c track_commit_timestamp=on"
+        subprocess.run([*ctl, "-l", Path(temp) / "log", "-o", options, "start"],
                        env=env, check=True)
         try:
             def sql(*args, database=info):
@@ -390,6 +484,8 @@ def main(target, sync=False, redis=False):
             verify_cluster(target, info, sql)
             verify_reconnect(target)
         verify_idempotency(target, info, sql)
+        sql("-f", ROOT / "samples/backend/sql/014_idempotency_lookup.sql")
+        verify_idempotency(target, info, sql, combined=True)
         verify_accounts(target, info, sql, verify_revocation if sync else None)
         if redis:
             verify_shared(target, info, sql)

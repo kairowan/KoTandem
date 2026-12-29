@@ -8,6 +8,7 @@ import io.kotandem.data.postgres.connection.readiness.kt_unwatch
 import io.kotandem.data.postgres.connection.readiness.kt_wait
 import io.kotandem.data.postgres.connection.readiness.kt_watch
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -23,7 +24,7 @@ import platform.posix.close
 private class SocketWait(val fd: Int, val events: Int, val ready: CompletableDeferred<Unit>)
 
 /** 同一普通连接池的长等待共享一个 IO 任务。空闲时释放内核队列，不持有工作线程。 */
-internal class SocketSelector {
+internal class SocketSelector(val workerDispatcher: CoroutineDispatcher = Dispatchers.IO) {
     private val owner = SupervisorJob()
     private val scope = CoroutineScope(owner + Dispatchers.IO)
     private val mutex = Mutex()

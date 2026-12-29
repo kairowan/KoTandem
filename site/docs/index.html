@@ -365,7 +365,6 @@
       if (isImage) {
         if (target.startsWith("docs/architecture/")) return "../assets/diagrams/architecture/" + target.slice("docs/architecture/".length);
         if (target.startsWith("docs/engineering/")) return "../assets/diagrams/engineering/" + target.slice("docs/engineering/".length);
-        if (target === "docs/assets/banner.svg") return "../assets/banner.svg";
         if (target === "docs/assets/hero.jpg") return "../assets/hero.jpg";
         return "https://raw.githubusercontent.com/kairowan/KoTandem/main/" + target;
       }
@@ -616,7 +615,6 @@
             }
           }
           htmlBlock = htmlBlock
-            .replace(/src="docs\/assets\/banner\.svg"/g, 'src="../assets/banner.svg"')
             .replace(/src="docs\/assets\/hero\.jpg"/g, 'src="../assets/hero.jpg"')
             .replace(/src="docs\/architecture\//g, 'src="../assets/diagrams/architecture/');
           out.push(htmlBlock);

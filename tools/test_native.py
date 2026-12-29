@@ -1,6 +1,7 @@
 """Exercise the loopback server and typed client as two real Native processes."""
 import argparse
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -138,10 +139,37 @@ def database_delta(ready, completed):
     return dict(result, rpc_total=count)
 
 
+def check_log_privacy(line, private, secret_pattern):
+    if any(value in line for value in private) or (secret_pattern and secret_pattern.search(line)):
+        raise AssertionError("Private data in backend logs")
+
+
+def stream_snapshots(source, log, private, secret_pattern):
+    """Drain soak stdout continuously. Publish readiness immediately and retain the last RPC for counters."""
+    ready = False
+    final = None
+    with source:
+        for raw in source:
+            line = raw.decode("utf-8")
+            check_log_privacy(line, private, secret_pattern)
+            if not raw.endswith(b"\n"):
+                raise AssertionError("Incomplete backend log line")
+            if not ready and '"event":"server.ready"' in line:
+                log.write(raw)
+                log.flush()
+                ready = True
+            elif '"event":"rpc.completed"' in line:
+                final = raw
+    if final is not None:
+        log.write(final)
+        log.flush()
+
+
 @contextmanager
 def running_backend(target, token, variant="debug", postgres=None, sensitive=(), events=None, redis=None,
                     settings=None, stop_signal=signal.SIGTERM, on_start=None, listen_port=0, expected_log=None,
-                    executable=None, ready_poll_interval=0.05, secret_pattern=None, database_counters=None):
+                    executable=None, ready_poll_interval=0.05, secret_pattern=None, database_counters=None,
+                    stream_logs=False, gc_epochs=None, event_loop_probe=False):
     """Start a backend, yield its port, and optionally pass the PID to ``on_start``."""
     env = process_env(token)
     if settings:
@@ -152,10 +180,21 @@ def running_backend(target, token, variant="debug", postgres=None, sensitive=(),
         env["KOTANDEM_AUTH"] = "accounts"
     if postgres is not None:
         env["KOTANDEM_POSTGRES"] = postgres
-    with tempfile.NamedTemporaryFile() as log, tempfile.NamedTemporaryFile() as errors:
+    if stream_logs and (events is not None or expected_log is not None):
+        raise ValueError("Full log assertions require file capture")
+    private = ["林音", "reject_this", "O'Connor", *sensitive]
+    if token:
+        private.append(token)
+    if postgres:
+        private.append(postgres)
+    capture = None
+    pool = ThreadPoolExecutor(1) if stream_logs else nullcontext()
+    with tempfile.NamedTemporaryFile() as log, tempfile.NamedTemporaryFile() as errors, pool as reader:
         server = subprocess.Popen([executable or binary("backend", target, variant), str(listen_port)], env=env,
-                                  stdout=log, stderr=errors)
+                                  stdout=subprocess.PIPE if stream_logs else log, stderr=errors)
         try:
+            if stream_logs:
+                capture = reader.submit(stream_snapshots, server.stdout, log, private, secret_pattern)
             port = wait_for_port(server, log.name, ready_poll_interval)
             if on_start is not None:
                 on_start(server.pid)
@@ -168,29 +207,38 @@ def running_backend(target, token, variant="debug", postgres=None, sensitive=(),
                 server.kill()
                 server.wait()
                 raise
+            if capture is not None:
+                capture.result()
             assert server.returncode == 0, ("Native shutdown failed", server.returncode)
         # Scan long-running workloads in one pass without loading both log files into memory.
         completed = False
+        probe_detected = False
         ready_line = final_line = None
         occurrences = 0
-        private = ["林音", "reject_this", "O'Connor", *sensitive]
-        if token:
-            private.append(token)
-        if postgres:
-            private.append(postgres)
         for path in (log.name, errors.name):
             with open(path, encoding="utf-8") as stream:
                 for line in stream:
                     completed |= "rpc.completed" in line
                     if expected_log is not None:
                         occurrences += line.count(expected_log)
-                    if any(value in line for value in private) or (secret_pattern and secret_pattern.search(line)):
-                        raise AssertionError("Private data in backend logs")
+                    check_log_privacy(line, private, secret_pattern)
+                    if path == errors.name and line == "KOTANDEM_EVENT_LOOP ready\n":
+                        probe_detected = True
+                    if path == errors.name and line.startswith("KOTANDEM_GC "):
+                        if gc_epochs is None:
+                            raise ValueError("GC probe executable requires --gc-probe")
+                        if line == "KOTANDEM_GC ready\n":
+                            continue
+                        if not re.fullmatch(r"KOTANDEM_GC(?: [0-9]+){5}(?:(?: [0-9]+){3})?\n", line):
+                            raise ValueError("Invalid GC probe record")
+                        gc_epochs.append(tuple(map(int, line.split()[1:])))
                     if database_counters is not None and path == log.name and '{"timestamp":' in line:
                         if '"event":"server.ready"' in line:
                             ready_line = line
                         elif '"event":"rpc.completed"' in line:
                             final_line = line
+        if probe_detected != event_loop_probe:
+            raise ValueError("Event loop probe executable and --event-loop-probe must match")
         assert completed
         if ready_line and final_line:
             # Native launchers can prefix the first log line. Decode only two snapshots, even in a 24 h run.
@@ -252,7 +300,12 @@ def verify_memory_idempotency(port, token):
         try:
             conn.request("POST", "/rpc/" + method, payload, headers)
             response = conn.getresponse()
-            return response.status, json.loads(response.read()), response.getheader("Idempotent-Replayed")
+            data = response.read()
+            assert response.headers.get_content_type() == "application/json"
+            assert int(response.getheader("Content-Length")) == len(data)
+            vary = {name.strip().lower() for value in response.headers.get_all("Vary", []) for name in value.split(",")}
+            assert "accept" in vary
+            return response.status, json.loads(data), response.getheader("Idempotent-Replayed")
         finally:
             conn.close()
 
@@ -284,6 +337,26 @@ def verify_configuration(target, variant, token):
     settings = check(demo)
     assert settings["port"] == 8002 and settings["modules"] == ["profiles", "updates", "idempotency"]
     assert check(demo, "0")["port"] == 0
+    assert settings["files"] is False
+    assert check(dict(demo, KOTANDEM_FILE_DIRECTORY="/tmp/private-marker"))["files"] is True
+    for path in ("private-marker", "/", "/tmp/../private-marker", "/tmp/./private-marker"):
+        assert check(dict(demo, KOTANDEM_FILE_DIRECTORY=path), expected=2)["key"] == "FILE_DIRECTORY"
+    assert settings["pg_reuse_profile_transaction"] is False and not settings["pg_combine_profile_rename"]
+    probe = dict(demo, KOTANDEM_POSTGRES="private-marker", KOTANDEM_PG_COMBINE_PROFILE_RENAME="true")
+    assert check(probe, expected=2)["key"] == "PG_COMBINE_PROFILE_RENAME"
+    probe["KOTANDEM_PG_REUSE_PROFILE_TRANSACTION"] = "true"
+    assert check(probe)["pg_combine_profile_rename"] is True
+    assert settings["pg_prepare_profile_transaction"] is False
+    prepared = dict(probe, KOTANDEM_PG_PREPARE_PROFILE_TRANSACTION="true")
+    combined = check(prepared)
+    assert combined["pg_prepare_profile_transaction"] and combined["pg_combine_profile_rename"]
+    del prepared["KOTANDEM_PG_COMBINE_PROFILE_RENAME"]
+    assert check(prepared)["pg_prepare_profile_transaction"] is True
+    assert check(dict(probe, KOTANDEM_PG_COMBINE_PROFILE_RENAME="yes"), expected=2)["key"] == "PG_COMBINE_PROFILE_RENAME"
+    assert check(dict(demo, KOTANDEM_PG_REUSE_PROFILE_TRANSACTION="true"), expected=2)["key"] == "PG_REUSE_PROFILE_TRANSACTION"
+    assert settings["rust_workers"] == 2
+    assert check(dict(demo, KOTANDEM_RUST_WORKERS="1"))["rust_workers"] == 1
+    assert check(dict(demo, KOTANDEM_RUST_WORKERS="5"), expected=2)["key"] == "RUST_WORKERS"
     assert settings["gc_trigger_percent"] == 60
     assert check(dict(demo, KOTANDEM_GC_TRIGGER_PERCENT="90"))["gc_trigger_percent"] == 90
     assert check(dict(demo, KOTANDEM_GC_TRIGGER_PERCENT="50"), expected=2)["key"] == "GC_TRIGGER_PERCENT"
@@ -296,6 +369,11 @@ def verify_configuration(target, variant, token):
                       KOTANDEM_REDIS_SOCKET="/private-marker", KOTANDEM_REDIS_NAMESPACE="private-marker",
                       KOTANDEM_LIBPQ="/missing", KOTANDEM_LIBCRYPTO="/missing")
     settings = check(production)
+    forbidden = dict(production, KOTANDEM_PG_REUSE_PROFILE_TRANSACTION="true", KOTANDEM_PG_COMBINE_PROFILE_RENAME="true")
+    assert check(forbidden, expected=2)["key"] == "PG_COMBINE_PROFILE_RENAME"
+    forbidden["KOTANDEM_PG_PREPARE_PROFILE_TRANSACTION"] = "true"
+    assert check(forbidden, expected=2)["key"] == "PG_COMBINE_PROFILE_RENAME"
+    assert check(dict(production, KOTANDEM_PG_REUSE_PROFILE_TRANSACTION="true"))["pg_reuse_profile_transaction"] is True
     assert settings["auth"] == "accounts" and settings["modules"] == [
         "database", "idempotency", "stored-users", "updates", "redis", "profiles",
         "session-lookup", "credential-limits", "authentication",
@@ -315,17 +393,24 @@ def verify_configuration(target, variant, token):
         path = Path(tmp) / "custom.yaml"
         env = dict(process_env(token), KOTANDEM_CONFIG=str(path))
         assert check(env, expected=2)["key"] == "CONFIG_FILE"
-        path.write_text("kotandem:\n  runtime:\n    gcTriggerPercent: 75\n  server:\n    port: 9011\n"
+        path.write_text("kotandem:\n  runtime:\n    gcTriggerPercent: 75\n    rustWorkers: 3\n  server:\n    port: 9011\n"
                         "  redis:\n    profileCache: false\n")
         assert check(dict(production, KOTANDEM_CONFIG=str(path)))["profile_cache"] is False
         path.with_name("custom-development.yaml").write_text("kotandem:\n  logging:\n    capacity: 12\n")
         path.with_name("custom-local.yaml").write_text("kotandem:\n  server:\n    port: 9012\n")
         preview = check(env)
         assert preview["port"] == 9012 and preview["log_capacity"] == 12
+        assert preview["rust_workers"] == 3
+        assert check(dict(env, KOTANDEM_RUST_WORKERS="4"))["rust_workers"] == 4
         assert preview["gc_trigger_percent"] == 75
         assert check(dict(env, KOTANDEM_GC_TRIGGER_PERCENT="90"))["gc_trigger_percent"] == 90
         assert check(dict(env, KOTANDEM_PORT="9013"))["port"] == 9013
         assert check(env, "9014")["port"] == 9014
+        path.write_text("kotandem:\n  datasource:\n    default:\n"
+                        "      reuseProfileTransaction: true\n      prepareProfileTransaction: true\n")
+        prepared_env = dict(env, KOTANDEM_POSTGRES="private-marker")
+        assert check(prepared_env)["pg_prepare_profile_transaction"] is True
+        assert not check(dict(prepared_env, KOTANDEM_PG_PREPARE_PROFILE_TRANSACTION="false"))["pg_prepare_profile_transaction"]
         path.write_text("kotandem:\n  datasource:\n    default:\n      pool:\n"
                         "        idleTimeoutMillis: 125\n        maxLifetimeMillis: 500\n")
         preview = check(env)
@@ -449,14 +534,18 @@ def main():
     parser.add_argument("target", choices=["linuxX64", "linuxArm64", "macosArm64"])
     parser.add_argument("variant", choices=["debug", "release"], default="debug", nargs="?")
     args = parser.parse_args()
+    verify_native(args.target, args.variant)
+
+
+def verify_native(target, variant):
     token = secrets.token_hex(32)
-    verify_configuration(args.target, args.variant, token)
-    verify_otlp_reload(args.target, args.variant, token)
-    verify_drain(args.target, args.variant, token)
-    with running_backend(args.target, token, args.variant, stop_signal=signal.SIGINT) as port:
-        exercise(port, binary("user-client", args.target, args.variant), token)
+    verify_configuration(target, variant, token)
+    verify_otlp_reload(target, variant, token)
+    verify_drain(target, variant, token)
+    with running_backend(target, token, variant, stop_signal=signal.SIGINT) as port:
+        exercise(port, binary("user-client", target, variant), token)
         verify_memory_idempotency(port, token)
-    print("Native client/server checks passed:", args.target, args.variant)
+    print("Native client/server checks passed:", target, variant)
 
 
 if __name__ == "__main__":

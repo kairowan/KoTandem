@@ -2,6 +2,7 @@ package io.kotandem.data.pool
 
 import io.kotandem.core.context.Deadline
 import io.kotandem.core.context.RequestContext
+import io.kotandem.core.context.runTimedOrNull
 import io.kotandem.core.context.withRequestContext
 import io.kotandem.data.error.TransactionTimeout
 import io.kotandem.data.statement.SqlParameter
@@ -13,16 +14,22 @@ import io.kotandem.data.transaction.Propagation
 import io.kotandem.data.transaction.SavepointConnection
 import io.kotandem.data.transaction.SingleReadConnection
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -43,12 +50,17 @@ class AsyncConnectionTest {
         var suspendsBegin = false
         var suspendsQuery = false
         var suspendsRead = false
+        var local: CoroutineDispatcher? = null
+        override fun readyForReadOn(dispatcher: CoroutineDispatcher) = dispatcher === local && reusable
         var reusable = true
+        var onReuse: suspend () -> Unit = {}
+        var onRead: suspend () -> Unit = {}
         var closes = 0
 
         override suspend fun prepareForReuseAsync(): Boolean {
             currentCoroutineContext().ensureActive()
             async.add("reuse")
+            onReuse()
             return reusable
         }
 
@@ -145,6 +157,7 @@ class AsyncConnectionTest {
 
         override suspend fun readByIdAsync(read: PrimaryKeyRead<*>): SqlResult {
             async.add("read")
+            onRead()
             if (suspendsRead) awaitCancellation()
             return SqlResult(listOf("v"), listOf(listOf(read.parameter().encoded)))
         }
@@ -157,6 +170,29 @@ class AsyncConnectionTest {
         override fun close() {
             closes++
         }
+    }
+
+    @Test
+    fun shutdownDuringReuseRetiresTheBorrowedConnectionBeforeBegin() = runTest {
+        val probe = Probe()
+        val pool = ConnectionPool(1, StandardTestDispatcher(testScheduler)) { probe }
+        pool.transaction { }
+        val checking = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        probe.onReuse = {
+            checking.complete(Unit)
+            resume.await()
+        }
+        val borrower = launch {
+            val failure = assertFailsWith<IllegalStateException> { pool.transaction { } }
+            assertEquals("Database pool closed", failure.message)
+        }
+        checking.await()
+        pool.close()
+        resume.complete(Unit)
+        borrower.join()
+        assertEquals(listOf("begin DEFAULT", "commit", "reuse"), probe.async)
+        assertEquals(1, probe.closes)
     }
 
     @Test
@@ -260,6 +296,50 @@ class AsyncConnectionTest {
     }
 
     @Test
+    fun requestTimerCancelsTransactionAndIndependentTimeoutStillWins() = runTest {
+        val probe = Probe().apply { suspendsQuery = true }
+        val pool = ConnectionPool(1, StandardTestDispatcher(testScheduler), clock = testScheduler.timeSource) { probe }
+        val deadline = Deadline.after(50.milliseconds, testScheduler.timeSource)
+        val context = RequestContext("request", "trace", procedure = "v1.test.query", deadline = deadline)
+        try {
+            val result = deadline.runTimedOrNull {
+                withRequestContext(context) {
+                    assertFailsWith<TransactionTimeout> {
+                        pool.transaction(timeoutMillis = 10) { query("SELECT slow") }
+                    }
+                    assertEquals(40L, deadline.remainingMillis())
+                    pool.transaction { query("SELECT slow") }
+                }
+            }
+            assertNull(result)
+            assertTrue(deadline.expired)
+            assertEquals(2, probe.async.count { it == "rollback" })
+            assertTrue("commit" !in probe.async)
+            probe.suspendsQuery = false
+            assertEquals(7, pool.transaction { 7 })
+        } finally {
+            pool.close()
+        }
+    }
+
+    @Test
+    fun outerTimerDuringBeginRetiresConnection() = runTest {
+        val probe = Probe().apply { suspendsBegin = true }
+        val pool = ConnectionPool(1, StandardTestDispatcher(testScheduler), clock = testScheduler.timeSource) { probe }
+        val deadline = Deadline.after(25.milliseconds, testScheduler.timeSource)
+        val context = RequestContext("request", "trace", procedure = "v1.test.begin", deadline = deadline)
+        try {
+            assertNull(deadline.runTimedOrNull {
+                withRequestContext(context) { pool.transaction<Unit> { error("unexpected transaction") } }
+            })
+            assertEquals(1, probe.closes)
+            assertEquals(listOf("begin DEFAULT"), probe.async)
+        } finally {
+            pool.close()
+        }
+    }
+
+    @Test
     fun requestDeadlineCancelsSuspendedBeginAndRetiresTheConnection() = runTest {
         val probe = Probe()
         probe.suspendsBegin = true
@@ -300,6 +380,36 @@ class AsyncConnectionTest {
     }
 
     @Test
+    fun onlyReadyReadsStayOnCallerAndCancelledReadIsCleanedByPool() = runTest {
+        val caller = checkNotNull(currentCoroutineContext()[ContinuationInterceptor] as? CoroutineDispatcher)
+        val worker = StandardTestDispatcher(testScheduler)
+        val probe = Probe()
+        val pool = ConnectionPool(1, worker) { probe }
+        val read = PrimaryKeyRead("SELECT $1", { SqlParameter.text("7") }) { it.one { text("v") } }
+        val entered = CompletableDeferred<Unit>()
+        try {
+            probe.local = caller
+            probe.onRead = { assertSame(worker, currentCoroutineContext()[ContinuationInterceptor]) }
+            assertEquals("7", pool.readById(read))
+            probe.onReuse = { assertSame(worker, currentCoroutineContext()[ContinuationInterceptor]) }
+            probe.onRead = {
+                assertSame(caller, currentCoroutineContext()[ContinuationInterceptor])
+                entered.complete(Unit)
+            }
+            probe.suspendsRead = true
+            val waiting = launch { pool.readById(read) }
+            entered.await()
+            waiting.cancelAndJoin()
+            probe.suspendsRead = false
+            assertEquals("7", pool.readById(read))
+            assertEquals(listOf("read", "read", "reuse", "read"), probe.async)
+        } finally {
+            pool.close()
+        }
+        assertEquals(1, probe.closes)
+    }
+
+    @Test
     fun independentAsyncReadHonorsRequestDeadlineAndReusesAfterCancellation() = runTest {
         val probe = Probe()
         probe.suspendsRead = true
@@ -320,6 +430,39 @@ class AsyncConnectionTest {
         }
         assertEquals(listOf("read", "reuse"), probe.async)
         assertTrue(probe.sync.isEmpty())
+    }
+
+    @Test
+    fun timedReadRespectsShorterDeadlineAndReturnsTheSlotAfterOuterCancellation() = runTest {
+        val probe = Probe().apply { suspendsRead = true }
+        val pool = ConnectionPool(1, StandardTestDispatcher(testScheduler), clock = testScheduler.timeSource) { probe }
+        val read: PrimaryKeyRead<String> = PrimaryKeyRead(
+            "SELECT $1", { SqlParameter.text("7") },
+        ) { result -> result.one { text("v") } }
+        val deadline = Deadline.after(50.milliseconds, testScheduler.timeSource)
+        val context = RequestContext("request", "trace", procedure = "v1.test.read", deadline = deadline)
+        try {
+            val result = deadline.runTimedOrNull {
+                assertFailsWith<TransactionTimeout> {
+                    withRequestContext(context.withTimeout(10.milliseconds)) { pool.readById(read) }
+                }
+                assertEquals(40L, deadline.remainingMillis())
+                // 复查空闲连接与执行同一期限的查询应处于同一任务，重复创建超时作用域会改变 Job。
+                var borrowedBy: Job? = null
+                probe.onReuse = { borrowedBy = currentCoroutineContext().job }
+                probe.onRead = { assertSame(borrowedBy, currentCoroutineContext().job) }
+                withRequestContext(context) { pool.readById(read) }
+            }
+            assertNull(result)
+            assertTrue(deadline.expired)
+            probe.onRead = {}
+            probe.onReuse = {}
+            probe.suspendsRead = false
+            assertEquals("7", pool.readById(read))
+            assertEquals(listOf("read", "reuse", "reuse", "read", "reuse", "reuse", "read"), probe.async)
+        } finally {
+            pool.close()
+        }
     }
 
     @Test

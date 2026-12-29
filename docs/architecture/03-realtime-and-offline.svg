@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 860" width="1440" height="860" xml:lang="zh-CN" role="img" aria-labelledby="t3 d3">
+  <title id="t3">KoTandem · 实时订阅与离线优先数据流</title>
+  <desc id="d3">展示移动端离线缓存、Room 有序幂等写队列、Refresh Token 单飞轮换、WebSocket/SSE 游标订阅与多实例 PostgreSQL 分区通知的端到端闭环。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090f1d"/>
+      <stop offset="52%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#0d1e29"/>
+    </linearGradient>
+    <radialGradient id="g1" cx="16%" cy="30%" r="45%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g2" cx="84%" cy="72%" r="45%">
+      <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.17"/>
+      <stop offset="100%" stop-color="#14b8a6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="brandBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2dd4bf"/>
+      <stop offset="50%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#94a3b8" fill-opacity="0.15"/>
+    </pattern>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="124%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#020617" flood-opacity="0.45"/>
+    </filter>
+    <marker id="arrSky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#2dd4bf"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#fbbf24"/>
+    </marker>
+    <marker id="arrIndigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#818cf8"/>
+    </marker>
+  </defs>
+  <style>
+    .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  </style>
+
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#dots)"/>
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#g1)"/>
+  <rect x="0" y="0" width="1440" height="860" rx="24" fill="url(#g2)"/>
+  <rect x="1" y="1" width="1438" height="858" rx="23" fill="none" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Header -->
+  <g transform="translate(48, 34)">
+    <rect x="0" y="2" width="38" height="38" rx="10" fill="#131c31" stroke="url(#brandBar)" stroke-width="1.6"/>
+    <path d="M10 11h5v8l8-8h7l-10 10 10 10h-7l-8-8v8h-5z" fill="#818cf8"/>
+    <path d="M23 21l7-7v14z" fill="#2dd4bf"/>
+    <text x="52" y="22" fill="#f8fafc" font-size="22" font-weight="700" class="sans">KoTandem</text>
+    <text x="52" y="40" fill="#94a3b8" font-size="12.5" font-weight="500" class="sans">Offline-First Write Queue &amp; Realtime Cursor Sync</text>
+  </g>
+  <g transform="translate(1156, 38)">
+    <rect x="0" y="0" width="236" height="32" rx="16" fill="#131e36" stroke="#334155"/>
+    <text x="118" y="20.5" text-anchor="middle" fill="#a5b4fc" font-size="12" font-weight="600" class="mono">ARCHITECTURE · 03 / 04</text>
+  </g>
+
+  <text x="48" y="114" fill="#f8fafc" font-size="30" font-weight="700" class="sans">实时订阅与离线优先数据流</text>
+  <text x="424" y="114" fill="#94a3b8" font-size="15" class="sans">断网可写、重连有序幂等重放、单飞续期与多实例游标增量推送</text>
+
+  <!-- Lane 1: Upstream Write Path (Top Half) -->
+  <g filter="url(#shadow)">
+    <rect x="48" y="142" width="1344" height="318" rx="18" fill="#111b2e" stroke="#38bdf8" stroke-opacity="0.4" stroke-width="1.4"/>
+    <rect x="74" y="164" width="160" height="26" rx="13" fill="#0c2842" stroke="#38bdf8" stroke-opacity="0.5"/>
+    <text x="154" y="181" text-anchor="middle" fill="#7dd3fc" font-size="12" font-weight="700" class="sans">上行写路径 · 离线队列</text>
+    <text x="252" y="182" fill="#cbd5e1" font-size="14" font-weight="600" class="sans">从移动端离线写操作到服务端事务幂等提交</text>
+
+    <!-- Step 1 -->
+    <g transform="translate(74, 210)">
+      <rect x="0" y="0" width="272" height="222" rx="14" fill="#0b1324" stroke="#38bdf8" stroke-opacity="0.45"/>
+      <text x="18" y="30" fill="#7dd3fc" font-size="14.5" font-weight="700" class="sans">1. 本地入队与乐观更新</text>
+      <text x="18" y="56" fill="#e2e8f0" font-size="12.5" class="mono">OfflineWriteQueue</text>
+      <text x="18" y="84" fill="#94a3b8" font-size="12" class="sans">• 账户隔离命名空间（Room / SQLite）</text>
+      <text x="18" y="108" fill="#94a3b8" font-size="12" class="sans">• 绑定原始 Idempotency-Key</text>
+      <text x="18" y="132" fill="#94a3b8" font-size="12" class="sans">• 断网立即持久化，UI 先乐观展示</text>
+      <text x="18" y="156" fill="#94a3b8" font-size="12" class="sans">• 进程崩溃由 WorkManager 恢复</text>
+      <rect x="18" y="176" width="236" height="28" rx="8" fill="#132338"/>
+      <text x="136" y="194" text-anchor="middle" fill="#7dd3fc" font-size="11.5" class="mono">flushInOrder() · 严格保序</text>
+    </g>
+
+    <line x1="346" y1="320" x2="388" y2="320" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arrSky)"/>
+
+    <!-- Step 2 -->
+    <g transform="translate(396, 210)">
+      <rect x="0" y="0" width="272" height="222" rx="14" fill="#0b1324" stroke="#818cf8" stroke-opacity="0.5"/>
+      <text x="18" y="30" fill="#c7d2fe" font-size="14.5" font-weight="700" class="sans">2. 凭证保护与单飞续期</text>
+      <text x="18" y="56" fill="#e2e8f0" font-size="12.5" class="mono">SecureCredentialStore</text>
+      <text x="18" y="84" fill="#94a3b8" font-size="12" class="sans">• Android Keystore / Apple Keychain</text>
+      <text x="18" y="108" fill="#94a3b8" font-size="12" class="sans">• Linux Secret Service / Browser</text>
+      <text x="18" y="132" fill="#94a3b8" font-size="12" class="sans">• Token 过期触发单飞 Refresh 轮换</text>
+      <text x="18" y="156" fill="#94a3b8" font-size="12" class="sans">• 结果未知时禁止重放旧 Refresh</text>
+      <rect x="18" y="176" width="236" height="28" rx="8" fill="#1e1b4b"/>
+      <text x="136" y="194" text-anchor="middle" fill="#c7d2fe" font-size="11.5" class="mono">并发请求复用同一次轮换</text>
+    </g>
+
+    <line x1="668" y1="320" x2="710" y2="320" stroke="#818cf8" stroke-width="2.2" marker-end="url(#arrIndigo)"/>
+
+    <!-- Step 3 -->
+    <g transform="translate(718, 210)">
+      <rect x="0" y="0" width="298" height="222" rx="14" fill="#0b1324" stroke="#2dd4bf" stroke-opacity="0.5"/>
+      <text x="18" y="30" fill="#5eead4" font-size="14.5" font-weight="700" class="sans">3. 服务端幂等与乐观锁事务</text>
+      <text x="18" y="56" fill="#e2e8f0" font-size="12.5" class="mono">PostgreSQL / SQLite / MySQL</text>
+      <text x="18" y="84" fill="#94a3b8" font-size="12" class="sans">• 复核身份、租户、资源权限与白名单</text>
+      <text x="18" y="108" fill="#94a3b8" font-size="12" class="sans">• 事务内查重：同键直接重放原始响应</text>
+      <text x="18" y="132" fill="#94a3b8" font-size="12" class="sans">• 乐观锁版本递增 + 写入变更历史</text>
+      <text x="18" y="156" fill="#94a3b8" font-size="12" class="sans">• 同事务写 Outbox / 发出分区 NOTIFY</text>
+      <rect x="18" y="176" width="262" height="28" rx="8" fill="#0f282c"/>
+      <text x="149" y="194" text-anchor="middle" fill="#5eead4" font-size="11.5" class="mono">业务与幂等记录原子提交/回滚</text>
+    </g>
+
+    <line x1="1016" y1="320" x2="1058" y2="320" stroke="#fbbf24" stroke-width="2.2" marker-end="url(#arrAmber)"/>
+
+    <!-- Step 4 -->
+    <g transform="translate(1066, 210)">
+      <rect x="0" y="0" width="298" height="222" rx="14" fill="#0b1324" stroke="#fbbf24" stroke-opacity="0.5"/>
+      <text x="18" y="30" fill="#fde68a" font-size="14.5" font-weight="700" class="sans">4. 冲突处理与状态收敛</text>
+      <text x="18" y="56" fill="#e2e8f0" font-size="12.5" class="mono">Applied · Retry · Conflict</text>
+      <text x="18" y="84" fill="#94a3b8" font-size="12" class="sans">• 成功：清理队列条目并提交新缓存</text>
+      <text x="18" y="108" fill="#94a3b8" font-size="12" class="sans">• 网络超时：保留原键退避重试</text>
+      <text x="18" y="132" fill="#94a3b8" font-size="12" class="sans">• 版本冲突：暂停自动覆盖</text>
+      <text x="18" y="156" fill="#94a3b8" font-size="12" class="sans">• 显式选择 KEEP_SERVER / REAPPLY</text>
+      <rect x="18" y="176" width="262" height="28" rx="8" fill="#2b210d"/>
+      <text x="149" y="194" text-anchor="middle" fill="#fde68a" font-size="11.5" class="mono">不静默丢数据 · 冲突可控</text>
+    </g>
+  </g>
+
+  <!-- Lane 2: Downstream Realtime Sync (Bottom Half) -->
+  <g filter="url(#shadow)">
+    <rect x="48" y="484" width="1344" height="342" rx="18" fill="#111b2e" stroke="#2dd4bf" stroke-opacity="0.45" stroke-width="1.4"/>
+    <rect x="74" y="506" width="176" height="26" rx="13" fill="#0f282c" stroke="#2dd4bf" stroke-opacity="0.55"/>
+    <text x="162" y="523" text-anchor="middle" fill="#5eead4" font-size="12" font-weight="700" class="sans">下行实时流 · 多实例同步</text>
+    <text x="268" y="524" fill="#cbd5e1" font-size="14" font-weight="600" class="sans">事务提交后经由分区通知唤醒各实例，按游标有序投递至多设备</text>
+
+    <!-- Right-to-left flow visualized clearly Left-to-Right (Source -> Fanout -> Transport -> Client Apply) -->
+    <g transform="translate(74, 552)">
+      <rect x="0" y="0" width="286" height="248" rx="14" fill="#0b1324" stroke="#2dd4bf" stroke-opacity="0.45"/>
+      <text x="18" y="30" fill="#5eead4" font-size="14.5" font-weight="700" class="sans">① 数据库提交与变更信号</text>
+      <text x="18" y="56" fill="#e2e8f0" font-size="12.5" class="mono">ChangeFeed · LISTEN/NOTIFY</text>
+      <text x="18" y="88" fill="#94a3b8" font-size="12" class="sans">• PostgreSQL：事务提交后发送分区通知</text>
+      <text x="18" y="114" fill="#94a3b8" font-size="12" class="sans">• SQLite / MySQL：仓储写历史 + 轮询</text>
+      <text x="18" y="140" fill="#94a3b8" font-size="12" class="sans">• 通知丢失由心跳定时补读兜底</text>
+      <text x="18" y="166" fill="#94a3b8" font-size="12" class="sans">• Outbox/Inbox 可选广播 Redis 失效</text>
+      <rect x="18" y="198" width="250" height="30" rx="8" fill="#0f282c"/>
+      <text x="143" y="217" text-anchor="middle" fill="#5eead4" font-size="11.5" class="mono">绝不推送未提交或已回滚数据</text>
+    </g>
+
+    <line x1="360" y1="676" x2="404" y2="676" stroke="#2dd4bf" stroke-width="2.2" marker-end="url(#arrTeal)"/>
+
+    <g transform="translate(412, 552)">
+      <rect x="0" y="0" width="286" height="248" rx="14" fill="#0b1324" stroke="#818cf8" stroke-opacity="0.45"/>
+      <text x="18" y="30" fill="#c7d2fe" font-size="14.5" font-weight="700" class="sans">② 多实例独立鉴权与补读</text>
+      <text x="18" y="56" fill="#e2e8f0" font-size="12.5" class="mono">LiveSyncPlugin · 实例 A / B</text>
+      <text x="18" y="88" fill="#94a3b8" font-size="12" class="sans">• 收到分区唤醒后按用户游标查增量</text>
+      <text x="18" y="114" fill="#94a3b8" font-size="12" class="sans">• 每次推送前实时复核会话与权限</text>
+      <text x="18" y="140" fill="#94a3b8" font-size="12" class="sans">• 注销/撤权立即关闭并拒绝继续推送</text>
+      <text x="18" y="166" fill="#94a3b8" font-size="12" class="sans">• 超出 128 条留存窗口自动回退快照</text>
+      <rect x="18" y="198" width="250" height="30" rx="8" fill="#1e1b4b"/>
+      <text x="143" y="217" text-anchor="middle" fill="#c7d2fe" font-size="11.5" class="mono">推送前二次鉴权 · 在线撤权</text>
+    </g>
+
+    <line x1="698" y1="676" x2="742" y2="676" stroke="#818cf8" stroke-width="2.2" marker-end="url(#arrIndigo)"/>
+
+    <g transform="translate(750, 552)">
+      <rect x="0" y="0" width="286" height="248" rx="14" fill="#0b1324" stroke="#38bdf8" stroke-opacity="0.45"/>
+      <text x="18" y="30" fill="#7dd3fc" font-size="14.5" font-weight="700" class="sans">③ 双协议流与 ACK 背压</text>
+      <text x="18" y="56" fill="#e2e8f0" font-size="12.5" class="mono">WS /sync/* · SSE /events/*</text>
+      <text x="18" y="88" fill="#94a3b8" font-size="12" class="sans">• 支持单订阅与多路复用 WebSocket</text>
+      <text x="18" y="114" fill="#94a3b8" font-size="12" class="sans">• 服务端按未确认窗口施加背压</text>
+      <text x="18" y="140" fill="#94a3b8" font-size="12" class="sans">• SSE 携带 Last-Event-ID 断线续传</text>
+      <text x="18" y="166" fill="#94a3b8" font-size="12" class="sans">• 组级订阅并发限流与优雅停机排空</text>
+      <rect x="18" y="198" width="250" height="30" rx="8" fill="#0c2842"/>
+      <text x="143" y="217" text-anchor="middle" fill="#7dd3fc" font-size="11.5" class="mono">Change&lt;T&gt;(cursor, snapshot)</text>
+    </g>
+
+    <line x1="1036" y1="676" x2="1080" y2="676" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arrSky)"/>
+
+    <g transform="translate(1088, 552)">
+      <rect x="0" y="0" width="276" height="248" rx="14" fill="#0b1324" stroke="#34d399" stroke-opacity="0.45"/>
+      <text x="18" y="30" fill="#6ee7b7" font-size="14.5" font-weight="700" class="sans">④ 端侧事务落盘与 UI 刷新</text>
+      <text x="18" y="56" fill="#e2e8f0" font-size="12.5" class="mono">OfflineSync · CursorStore</text>
+      <text x="18" y="88" fill="#94a3b8" font-size="12" class="sans">• Room / SQLite 同事务写入数据+游标</text>
+      <text x="18" y="114" fill="#94a3b8" font-size="12" class="sans">• 落盘成功后再向上游回复 ACK</text>
+      <text x="18" y="140" fill="#94a3b8" font-size="12" class="sans">• 自动去重并检测版本缺口（Gap）</text>
+      <text x="18" y="166" fill="#94a3b8" font-size="12" class="sans">• Compose Flow 即时驱动多端 UI</text>
+      <rect x="18" y="198" width="240" height="30" rx="8" fill="#0b2920"/>
+      <text x="138" y="217" text-anchor="middle" fill="#6ee7b7" font-size="11.5" class="mono">先落盘后 ACK · 断电不丢进度</text>
+    </g>
+  </g>
+</svg>

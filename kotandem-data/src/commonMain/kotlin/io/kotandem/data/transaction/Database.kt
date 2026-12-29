@@ -5,6 +5,7 @@ import io.kotandem.data.dialect.SqlDialect
 import io.kotandem.data.statement.SqlParameter
 import io.kotandem.data.statement.SqlResult
 import io.kotandem.data.statement.SqlRow
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 
 /** 生成仓储的执行上下文。内置连接池优先加入当前事务，独立主键查询可使用单语句事务。 */
@@ -30,6 +31,13 @@ class PrimaryKeyRead<T> internal constructor(
 
 /** 支持用数据库隐式单语句事务读取主键的驱动，返回前须确认连接空闲。 */
 interface SingleReadConnection : SqlConnection {
+    /**
+     * 仅供已空闲的独立主键读取。在池锁内同步检查，不能阻塞或变更连接。
+     * 返回 true 须完成与复用检查等价的验证，并保证查询可在调用方调度器上非阻塞等待。
+     */
+    fun readyForReadOn(dispatcher: CoroutineDispatcher): Boolean = false
+
+
     fun readById(read: PrimaryKeyRead<*>): SqlResult
 }
 

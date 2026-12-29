@@ -1,0 +1,3 @@
+package = io.kotandem.server.transport.ffi
+headers = transport.h
+headerFilter = transport.h

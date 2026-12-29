@@ -115,6 +115,7 @@ def verify_manifest(bundle, version, target, variant):
         "sql/011_message_archive.sql",
         "sql/012_user_update_window.sql",
         "sql/013_active_sessions.sql",
+        "sql/014_idempotency_lookup.sql",
     }
     missing = sorted(required - set(listed))
     assert not missing, "Required release files are missing: {}".format(missing)

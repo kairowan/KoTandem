@@ -1,3 +1,4 @@
+import io.kotandem.gradle.plugin.generation.serverExecutable
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 
 plugins {
@@ -11,6 +12,7 @@ apply(from = "tools/standards.gradle.kts")
 
 val sdkVersion = "0.1.0-SNAPSHOT"
 val coroutineLibrary = libs.coroutines
+val ktorServer = libs.ktor.server
 dependencies { add("kotandemGenerator", "io.kotandem:kotandem-codegen:$sdkVersion") }
 
 val selected = providers.gradleProperty("koTarget").orNull ?: when (System.getProperty("os.name")) {
@@ -30,7 +32,8 @@ subprojects {
             "linuxArm64" -> linuxArm64()
             else -> error("Use ./build.sh or specify -PkoTarget")
         }
-        if (role != "contract") target.binaries.executable { entryPoint = "@pkg@.$role.bootstrap.main" }
+        if (role == "server") project.serverExecutable(target, "@pkg@.server.bootstrap", sdkVersion, ktorServer)
+        if (role == "client") target.binaries.executable { entryPoint = "@pkg@.$role.bootstrap.main" }
         sourceSets.commonMain.dependencies {
             if (role == "contract") {
                 api("io.kotandem:kotandem-contract:$sdkVersion")

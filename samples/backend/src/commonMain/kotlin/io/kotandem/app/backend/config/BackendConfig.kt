@@ -17,10 +17,15 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 internal val backendFields = postgresFields + redisFields + otlpFields + mapOf(
+    "datasource.default.combineProfileRename" to "PG_COMBINE_PROFILE_RENAME",
+    "datasource.default.prepareProfileTransaction" to "PG_PREPARE_PROFILE_TRANSACTION",
+    "datasource.default.reuseProfileTransaction" to "PG_REUSE_PROFILE_TRANSACTION",
     "datasource.default.pool.reloadIntervalMillis" to "POOL_RELOAD_INTERVAL_MS",
     "monitoring.otlp.reloadIntervalMillis" to "OTLP_RELOAD_INTERVAL_MS",
+    "files.directory" to "FILE_DIRECTORY",
     "logging.capacity" to "LOG_CAPACITY",
     "runtime.gcTriggerPercent" to "GC_TRIGGER_PERCENT",
+    "runtime.rustWorkers" to "RUST_WORKERS",
     "auth.mode" to "AUTH",
     "redis.profileCache" to "REDIS_PROFILE_CACHE",
     "redis.profileInvalidation" to "REDIS_PROFILE_INVALIDATION",
@@ -34,6 +39,11 @@ internal val backendFields = postgresFields + redisFields + otlpFields + mapOf(
 internal class BackendConfig(private val source: Configuration, val server: ServerSettings) {
     val environment = source.environment
     val port = server.port
+    val fileDirectory = source["FILE_DIRECTORY"]?.also {
+        if (!it.startsWith('/') || it.trim('/').isBlank() || it.any { c -> c.isISOControl() } ||
+            it.split('/').any { part -> part == "." || part == ".." }
+        ) throw InvalidSetting("FILE_DIRECTORY")
+    }
     val database = BackendDatabase(source)
     private val datasource = database.pool
     val postgres = database.postgres
@@ -57,6 +67,7 @@ internal class BackendConfig(private val source: Configuration, val server: Serv
     val logCapacity = source.integer("LOG_CAPACITY", 1..65536, 256)
     // 当前 Native 自动调堆的目标利用率为 50%，回收触发点需给存活对象留出余量。
     val gcTriggerPercent = source.integer("GC_TRIGGER_PERCENT", 51..100, 60)
+    val rustWorkers = source.integer("RUST_WORKERS", 1..4, 2)
     private val mode = source["AUTH"] ?: if (environment == "production") "accounts" else "demo"
     val accounts = mode == "accounts"
 
@@ -108,6 +119,7 @@ internal class BackendConfig(private val source: Configuration, val server: Serv
         put("driver", database.driver.name.lowercase())
         put("postgres", postgres != null)
         put("redis", redis != null)
+        put("files", fileDirectory != null)
         put("otlp", otlp != null)
         put("otlp_reload_interval_ms", reloadIntervalMillis)
         put("profile_cache", profileCache)
@@ -119,6 +131,9 @@ internal class BackendConfig(private val source: Configuration, val server: Serv
         put("max_subscriptions_per_user", server.maxSubscriptionsPerUser)
         put("request_timeout_ms", server.requestTimeoutMillis)
         put("queue_timeout_ms", server.queueTimeoutMillis)
+        put("pg_combine_profile_rename", database.combineProfileRename)
+        put("pg_prepare_profile_transaction", database.prepareProfileTransaction)
+        put("pg_reuse_profile_transaction", database.reuseProfileTransaction)
         put("pg_pool_size", datasource.poolSize)
         put("pg_acquire_timeout_ms", datasource.acquireTimeoutMillis)
         put("pg_idle_timeout_ms", datasource.idleTimeoutMillis)
@@ -130,6 +145,7 @@ internal class BackendConfig(private val source: Configuration, val server: Serv
         put("pg_trace_transactions", datasource.traceTransactions)
         put("log_capacity", logCapacity)
         put("gc_trigger_percent", gcTriggerPercent)
+        put("rust_workers", rustWorkers)
         put("modules", JsonArray(modules.map { JsonPrimitive(it) }))
     }.toString()
 }

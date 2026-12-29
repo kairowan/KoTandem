@@ -11,6 +11,7 @@ import io.kotandem.app.backend.routing.bindUserApi
 import io.kotandem.app.backend.routing.bindUserUpdates
 import io.kotandem.auth.authentication.AuthService
 import io.kotandem.core.context.Principal
+import io.kotandem.core.context.currentRequestContext
 import io.kotandem.core.health.HealthProbe
 import io.kotandem.core.health.HealthRegistry
 import io.kotandem.core.health.HealthResult
@@ -26,6 +27,7 @@ import io.kotandem.data.postgres.connection.listenPostgresPartitions
 import io.kotandem.data.postgres.schema.SchemaMismatch
 import io.kotandem.data.sqlite.schema.SqliteSchemaMismatch
 import io.kotandem.feature.user.service.repository.UserRepository
+import io.kotandem.file.store.FileLocalStorage
 import io.kotandem.feature.user.service.usecase.UserService
 import io.kotandem.monitoring.export.OtlpJsonTransport
 import io.kotandem.monitoring.lifecycle.Monitoring
@@ -37,30 +39,39 @@ import io.kotandem.server.transport.ChangeSignal
 import io.kotandem.server.transport.IdempotencyStore
 import io.kotandem.server.transport.kotandem
 import io.kotandem.server.transport.toServerLimits
+import kotlin.coroutines.CoroutineContext
 import kotlin.native.runtime.GC
 import kotlin.native.runtime.NativeRuntimeApi
 import kotlin.system.exitProcess
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import platform.posix.fflush
+import platform.posix.puts
 
 /** 入口只登记应用特有的模块与服务，配置预检和资源生命周期由框架统一管理。 */
 @OptIn(ExperimentalForeignApi::class)
-fun main(args: Array<String>) {
+fun main(args: Array<String>) = backendMain(args, null)
+
+internal fun backendMain(args: Array<String>, engine: ((Job, Int) -> CoroutineContext)?) {
     try {
         when (args.firstOrNull()) {
             "--migrate", "--migration-status" -> migrationCommand(args)
-            else -> runBackend(args)
+            else -> runBackend(args, transport = engine)
         }
     } catch (error: SchemaMismatch) {
         invalidSchema(error.field, error.reason)
@@ -80,14 +91,32 @@ private fun invalidSchema(field: String, reason: String): Nothing {
 }
 
 @OptIn(ExperimentalForeignApi::class, NativeRuntimeApi::class)
-private fun runBackend(args: Array<String>) = kotandemApplication(args, backendFields) {
+internal fun runBackend(
+    args: Array<String>,
+    testEngine: CoroutineContext? = null,
+    transport: ((Job, Int) -> CoroutineContext)? = null,
+    testWorkers: ((Int) -> CoroutineDispatcher)? = null,
+) = kotandemApplication(args, backendFields) {
     val config = BackendConfig(configuration, server)
+    if (testEngine != null) {
+        require(config.environment == "test" && server.host == "127.0.0.1" && config.port == 0)
+        require(config.redis == null && config.otlp == null && config.poolReloadMillis == 0)
+        require(config.database.driver == BackendDriver.MEMORY || config.database.driver == BackendDriver.POSTGRESQL)
+    }
+    val poolSize = config.database.pool.poolSize
+    val workers = when {
+        testEngine != null && config.database.driver == BackendDriver.POSTGRESQL -> testWorkers?.invoke(poolSize)
+        transport != null && config.accounts && config.concurrentPostgres && config.poolReloadMillis == 0 ->
+            Dispatchers.IO.limitedParallelism(poolSize + 2)
+        else -> null
+    }
     val monitor = Monitoring(scope, config.logCapacity) { line ->
-        println(line)
+        // Native println 分两次写正文和换行，Ktor 启动日志可能插入两者之间。
+        puts(line)
         fflush(null)
     }
     install(monitor)
-    install { backend(config, monitor) }
+    install { backend(config, monitor, workers) }
     preview(config::summary)
     var changes: ChangeSignal? = null
     var otlpTransport: BackendOtlpTransport? = null
@@ -100,7 +129,7 @@ private fun runBackend(args: Array<String>) = kotandemApplication(args, backendF
             if (next != null) {
                 checkNotNull(pool).replace(next.database.openDatabase(events = monitor)) { next.database.checkSchema(it) }
                 applied = next
-                println("""{"event":"database.pool.reloaded"}""")
+                puts("""{"event":"database.pool.reloaded"}""")
                 fflush(null)
             } else {
                 val endpoint = applied.reloadedEndpoint(candidate.configuration)
@@ -176,7 +205,17 @@ private fun runBackend(args: Array<String>) = kotandemApplication(args, backendF
             )
         }
         val auth = if (config.accounts) this[authenticationKey] else null
-        serve(config, monitor, health, this[profiles], auth, this[updates], this[idempotency], changes)
+        val requests = when {
+            auth == null || !config.concurrentPostgres -> null
+            // 固定池的独立会话与资料查询可由传输线程等待，事务仍由数据库工作线程执行。
+            transport != null && workers != null && config.redis == null -> null
+            else -> workers ?: Dispatchers.IO
+        }
+        suspend fun launchServer() {
+            serve(config, monitor, health, this[profiles], auth, this[updates], this[idempotency], changes, requests)
+        }
+        val selected = testEngine ?: transport?.invoke(currentCoroutineContext().job, config.rustWorkers)
+        if (selected == null) launchServer() else withContext(selected) { launchServer() }
     }
 }
 
@@ -202,7 +241,7 @@ private class BackendOtlpTransport(endpoint: String) : OtlpJsonTransport {
             try {
                 previous.close()
             } catch (_: Exception) {
-                println("""{"event":"otlp.retire.failed"}""")
+                puts("""{"event":"otlp.retire.failed"}""")
                 fflush(null)
             }
         }
@@ -233,25 +272,32 @@ private suspend fun serve(
     mode: UpdateMode,
     idempotency: IdempotencyStore,
     changes: ChangeSignal?,
+    requests: CoroutineDispatcher?,
 ): Unit {
     when (mode) {
         UpdateMode.DISABLED -> monitor.record(SyncEvent.DISABLED)
         UpdateMode.POLLING -> monitor.record(SyncEvent.POLLING)
         UpdateMode.LISTENING -> Unit
     }
+    // 固定令牌模式只用一个不可变身份，仍逐次校验凭证。账号模式每次重新认证。
+    val demo = if (auth == null) Principal("10001", roles = setOf("admin")) else null
     kotandem(
         port = config.port,
         host = config.server.host,
         maxRequestBytes = config.server.maxRequestBytes,
         authenticate = { supplied ->
             if (auth != null) auth.authenticate(supplied)
-            else if (supplied == config.token) Principal("10001", roles = setOf("admin")) else null
+            else if (supplied == config.token) demo else null
         },
         events = monitor,
+        files = config.fileDirectory?.let { FileLocalStorage("$it/data") },
+        fileResumeDirectory = config.fileDirectory?.let { "$it/sessions" },
+        // 本地文件按全局 ID 保存，未提供按租户隔离的存储前只允许无租户的管理员访问。
+        fileAccess = { actor, _, _, _ -> actor.hasRole("admin") && currentRequestContext().tenantId == null },
         changes = changes,
         idempotency = idempotency,
         limits = config.server.toServerLimits().copy(
-            requestDispatcher = if (auth != null && config.concurrentPostgres) Dispatchers.IO else null,
+            requestDispatcher = requests,
         ),
         mapFailure = ::mapDatabaseFailure,
         health = health,
